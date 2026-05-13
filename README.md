@@ -7,10 +7,10 @@ Monorepo for **release workflow alignment**, **operational knowledge**, and (pla
 | Path | Purpose |
 |------|---------|
 | `docs/release-workflow-alignment/` | Step-by-step guides to align an existing app repo with the new workflow (GitHub, Bitbucket, GitLab). |
-| `templates/` | Copy-paste CI templates and shared scripts; adapt paths and images per project. |
+| `templates/` | Copy-paste CI templates, shared scripts, policy vendor notes for app repos. |
 | `core-knowledge/` | Canonical policies, runbooks, MVP specs, and weekly backlogs (Kipi-maintained). |
-| `apps/` | Reserved for the dashboard and control-plane application (to be added). |
-| `scripts/` | Reserved for deploy / traffic / rollout helper scripts (to be added). |
+| `apps/` | Dashboard and control-plane application (see `apps/README.md`; scaffold pending). |
+| `scripts/` | Deploy / traffic / rollout helper scripts (see `scripts/README.md`; scaffold pending). |
 | `.github/workflows/` | CI used **when this repository is hosted on GitHub**. Consumer projects should copy from `templates/github/workflows/` instead. |
 
 ## Quick start for another project

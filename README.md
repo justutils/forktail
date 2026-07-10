@@ -2,6 +2,12 @@
 
 Monorepo for **release workflow alignment**, **operational knowledge**, and (planned) **dashboard / automation code** used to roll out safe progressive deployments across PHP/Laravel stacks.
 
+## Product positioning
+
+- **Not a CI replacement** (not a mini-Jenkins): build, test, and artifact creation stay in GitHub Actions, GitLab CI, Bitbucket Pipelines, or your existing runner.
+- **Release control plane**: orchestrates **how and when** immutable outputs move through staging and production—progressive rollout, gates, pause/resume/rollback, audit, and ties to observability and ticketing.
+- Canonical wording and boundaries: `core-knowledge/architecture/product-positioning.md`.
+
 ## Repository layout
 
 | Path | Purpose |

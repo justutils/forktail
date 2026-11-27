@@ -1,0 +1,125 @@
+import { invoke } from '@tauri-apps/api/core';
+import { logGit } from './output';
+
+type Entry = { sha: string; reference: string; message: string };
+
+export function stashPanel(path: string, refresh: () => void, refreshChanges: () => Promise<void>) {
+  const key = 'stash-open:' + path;
+  const panel = document.createElement('details');
+  panel.className = 'stash-panel';
+  panel.open = localStorage.getItem(key) === 'true';
+  const summary = document.createElement('summary');
+  summary.textContent = 'Stash';
+  const form = document.createElement('form');
+  form.className = 'actions';
+  const name = document.createElement('input');
+  name.placeholder = 'Messaggio facoltativo';
+  name.setAttribute('aria-label', 'Messaggio dello stash');
+  const include = document.createElement('input');
+  include.type = 'checkbox';
+  const label = document.createElement('label');
+  label.append(include, ' Includi file non tracciati');
+  const save = document.createElement('button');
+  save.textContent = 'Salva nello stash';
+  const picker = document.createElement('select');
+  picker.setAttribute('aria-label', 'Stash salvati');
+  const apply = document.createElement('button');
+  apply.type = 'button';
+  apply.textContent = 'Applica al worktree';
+  const patch = document.createElement('pre');
+  patch.hidden = true;
+  const message = document.createElement('p');
+  message.setAttribute('role', 'status');
+  const list = document.createElement('div');
+  list.className = 'actions';
+  const reload = document.createElement('button');
+  reload.type = 'button';
+  reload.textContent = 'Aggiorna stash';
+  form.append(name, label, save);
+  list.append(picker, apply, reload);
+  panel.append(summary, form, list, patch, message);
+  let busy = false;
+  let revision = 0;
+
+  function update() {
+    save.disabled = busy;
+    apply.disabled = busy || !picker.value;
+    picker.disabled = busy || picker.options.length <= 1;
+    reload.disabled = busy;
+    name.disabled = busy;
+    include.disabled = busy;
+  }
+
+  async function run(task: () => Promise<void>) {
+    if (busy) return;
+    busy = true;
+    message.textContent = '';
+    update();
+    try {
+      await task();
+    } catch (error) {
+      message.textContent = String(error);
+    } finally {
+      busy = false;
+      update();
+    }
+  }
+
+  async function load() {
+    const current = ++revision;
+    const previous = picker.value;
+    const entries = await invoke<Entry[]>('list_stashes', { path });
+    if (current !== revision) return;
+    picker.replaceChildren(new Option(entries.length ? 'Seleziona uno stash per vedere il diff' : 'Nessuno stash salvato', ''));
+    for (const entry of entries) picker.append(new Option(entry.reference + ' · ' + entry.message, entry.sha));
+    picker.value = entries.some(entry => entry.sha === previous) ? previous : '';
+    await preview();
+  }
+
+  async function preview() {
+    const current = ++revision;
+    const sha = picker.value;
+    patch.hidden = !sha;
+    patch.textContent = sha ? 'Caricamento del diff…' : '';
+    if (!sha) return;
+    try {
+      const diff = await invoke<string>('preview_stash', { path, sha });
+      if (current === revision) patch.textContent = diff || 'Diff vuoto.';
+    } catch (error) {
+      if (current === revision) patch.textContent = String(error);
+    }
+  }
+
+  picker.onchange = () => {
+    update();
+    void preview();
+  };
+  reload.onclick = () => void run(load);
+  form.onsubmit = event => {
+    event.preventDefault();
+    void run(async () => {
+      await logGit(path, 'git stash push' + (include.checked ? ' --include-untracked' : ''),
+        'save_stash', { path, message: name.value, includeUntracked: include.checked });
+      refresh();
+    });
+  };
+  apply.onclick = () => void run(async () => {
+    const sha = picker.value;
+    if (!sha) return;
+    try {
+      await logGit(path, 'git stash apply ' + sha.slice(0, 12), 'apply_stash', { path, sha });
+    } catch (error) {
+      // A conflicted apply can still update the working copy and the index.
+      await refreshChanges().catch(() => {});
+      throw error;
+    }
+    refresh();
+  });
+  panel.ontoggle = () => {
+    localStorage.setItem(key, String(panel.open));
+    if (panel.open) void run(load);
+  };
+  update();
+  if (panel.open) void run(load);
+  return panel;
+}

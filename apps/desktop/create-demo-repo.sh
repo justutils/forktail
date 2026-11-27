@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+fixture=$(mktemp -d "${TMPDIR:-/tmp}/progressive-delivery-demo.XXXXXX")
+repo="$fixture/demo"
+linked="$fixture/worktree-demo"
+origin="$fixture/origin.git"
+
+git init -q -b main "$repo"
+git -C "$repo" config user.name 'Demo'
+git -C "$repo" config user.email 'demo@example.invalid'
+git -C "$repo" config commit.gpgsign false
+
+printf 'timeout=30\n' > "$repo/settings.conf"
+printf '# Repository di prova\n' > "$repo/README.md"
+git -C "$repo" add README.md settings.conf
+git -C "$repo" commit -qm 'Aggiunge la configurazione iniziale'
+
+git -C "$repo" switch -qc feature/docs
+printf '\nNote operative per la demo.\n' >> "$repo/README.md"
+git -C "$repo" commit -qam 'Documenta le impostazioni'
+git -C "$repo" switch -q main
+
+git -C "$repo" switch -qc feature/timeout
+printf 'timeout=45\n' > "$repo/settings.conf"
+git -C "$repo" commit -qam 'Imposta il timeout a 45 secondi'
+git -C "$repo" switch -q main
+printf 'timeout=60\n' > "$repo/settings.conf"
+git -C "$repo" commit -qam 'Imposta il timeout a 60 secondi'
+
+git -C "$repo" worktree add -qb prova "$linked"
+printf '\nAppunti di lavoro salvati nello stash.\n' >> "$repo/README.md"
+printf 'Promemoria locale\n' > "$repo/notes.txt"
+git -C "$repo" stash push -q --include-untracked --message 'Appunti della demo'
+
+git init -q --bare -b main "$origin"
+git -C "$repo" remote add origin "$origin"
+git -C "$repo" push -qu origin main
+git -C "$repo" push -q origin feature/docs feature/timeout
+
+printf 'Repository: %s\nWorktree di prova: %s\nRemote locale: %s\n' "$repo" "$linked" "$origin"

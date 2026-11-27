@@ -1,6 +1,6 @@
 # Progressive delivery
 
-Monorepo for **release workflow alignment**, **operational knowledge**, and (planned) **dashboard / automation code** used to roll out safe progressive deployments across PHP/Laravel stacks.
+Monorepo for a **desktop Git client**, release workflow alignment, and operational knowledge for progressive deployments. The first client targets Linux. See the [desktop README](apps/desktop/README.md) for local setup.
 
 ## Product positioning
 
@@ -15,7 +15,7 @@ Monorepo for **release workflow alignment**, **operational knowledge**, and (pla
 | `docs/release-workflow-alignment/` | Step-by-step guides to align an existing app repo with the new workflow (GitHub, Bitbucket, GitLab). |
 | `templates/` | Copy-paste CI templates, shared scripts, policy vendor notes for app repos. |
 | `core-knowledge/` | Canonical policies, runbooks, MVP specs, and weekly backlogs (Kipi-maintained). |
-| `apps/` | Dashboard and control-plane application (see `apps/README.md`; scaffold pending). |
+| `apps/` | Desktop Git client and planned release control-plane application. |
 | `scripts/` | Deploy / traffic / rollout helper scripts (see `scripts/README.md`; scaffold pending). |
 | `.github/workflows/` | CI used **when this repository is hosted on GitHub**. Consumer projects should copy from `templates/github/workflows/` instead. |
 

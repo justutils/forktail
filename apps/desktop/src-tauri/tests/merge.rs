@@ -1,0 +1,140 @@
+use progressive_delivery_desktop::merge::{self, MergeStatus};
+use std::{fs, path::Path, process::Command};
+
+fn git(path: &Path, args: &[&str]) {
+    assert!(
+        Command::new("git")
+            .current_dir(path)
+            .args(args)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn rejects_stale_preview_and_resumes_an_existing_conflict() {
+    let path = std::env::temp_dir().join(format!("pd-merge-{}", std::process::id()));
+    fs::create_dir_all(&path).unwrap();
+    git(&path, &["init", "-q", "-b", "main"]);
+    git(&path, &["config", "user.name", "Test"]);
+    git(&path, &["config", "user.email", "test@example.invalid"]);
+    fs::write(path.join("conflict.txt"), "base\n").unwrap();
+    git(&path, &["add", "."]);
+    git(&path, &["commit", "-qm", "Base"]);
+    git(&path, &["switch", "-qc", "change"]);
+    fs::write(path.join("conflict.txt"), "source\n").unwrap();
+    git(&path, &["commit", "-qam", "Source"]);
+    git(&path, &["switch", "-q", "main"]);
+    let preview = merge::preview(&path, "refs/heads/change").unwrap();
+    fs::write(path.join("conflict.txt"), "target\n").unwrap();
+    git(&path, &["commit", "-qam", "Target"]);
+    assert!(merge::start(&path, &preview).is_err());
+
+    let fresh = merge::preview(&path, "refs/heads/change").unwrap();
+    let outcome = merge::start(&path, &fresh).unwrap();
+    assert_eq!(outcome.status, MergeStatus::Conflict);
+    assert!(outcome.output.contains("CONFLICT"));
+    let state = merge::state(&path).unwrap();
+    assert_eq!(state.status, MergeStatus::Conflict);
+    let versions = merge::versions(&path, "conflict.txt").unwrap();
+    assert_eq!(versions.current.as_deref(), Some("target\n"));
+    assert_eq!(versions.incoming.as_deref(), Some("source\n"));
+    fs::write(path.join("conflict.txt"), "external edit\n").unwrap();
+    assert!(
+        merge::resolve(
+            &path,
+            "conflict.txt",
+            versions.result.as_deref(),
+            Some("stale\n")
+        )
+        .is_err()
+    );
+    assert_eq!(
+        fs::read_to_string(path.join("conflict.txt")).unwrap(),
+        "external edit\n"
+    );
+    merge::resolve(
+        &path,
+        "conflict.txt",
+        Some("external edit\n"),
+        Some("resolved\n"),
+    )
+    .unwrap();
+    let finished = merge::finish(&path, Some(merge::Operation::Merge)).unwrap();
+    assert_eq!(finished.status, MergeStatus::Idle);
+    assert!(!finished.output.is_empty());
+    assert_eq!(
+        fs::read_to_string(path.join("conflict.txt")).unwrap(),
+        "resolved\n"
+    );
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn linked_worktree_merge_preserves_unrelated_changes() {
+    let root = std::env::temp_dir().join(format!("pd-linked-merge-{}", std::process::id()));
+    let repo = root.join("repo");
+    let linked = root.join("linked");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Test"]);
+    git(&repo, &["config", "user.email", "test@example.invalid"]);
+    fs::write(repo.join("incoming.txt"), "base\n").unwrap();
+    fs::write(repo.join("local.txt"), "base\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "Base"]);
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-qb",
+            "destination",
+            linked.to_str().unwrap(),
+        ],
+    );
+    git(&repo, &["switch", "-qc", "source"]);
+    fs::write(repo.join("incoming.txt"), "incoming\n").unwrap();
+    git(&repo, &["commit", "-qam", "Source"]);
+
+    fs::write(linked.join("notes.txt"), "untracked\n").unwrap();
+    fs::write(linked.join("local.txt"), "unstaged\n").unwrap();
+    let preview = merge::preview(&linked, "refs/heads/source").unwrap();
+    assert_eq!(preview.target, "refs/heads/destination");
+    assert!(preview.blockers.is_empty());
+    assert_eq!(preview.warnings.len(), 1);
+    git(&linked, &["add", "--", "local.txt"]);
+    assert!(
+        !merge::preview(&linked, "refs/heads/source")
+            .unwrap()
+            .blockers
+            .is_empty()
+    );
+    git(&linked, &["restore", "--staged", "--", "local.txt"]);
+    fs::write(linked.join("incoming.txt"), "overlap\n").unwrap();
+    assert!(merge::start(&linked, &preview).is_err());
+    assert_eq!(
+        fs::read_to_string(linked.join("incoming.txt")).unwrap(),
+        "overlap\n"
+    );
+
+    git(&linked, &["restore", "--", "incoming.txt"]);
+    assert_eq!(
+        merge::start(&linked, &preview).unwrap().status,
+        MergeStatus::Idle
+    );
+    assert_eq!(
+        fs::read_to_string(linked.join("incoming.txt")).unwrap(),
+        "incoming\n"
+    );
+    assert_eq!(
+        fs::read_to_string(linked.join("local.txt")).unwrap(),
+        "unstaged\n"
+    );
+    assert_eq!(
+        fs::read_to_string(linked.join("notes.txt")).unwrap(),
+        "untracked\n"
+    );
+    fs::remove_dir_all(root).unwrap();
+}

@@ -1,7 +1,4 @@
-# Applications (`apps/`)
+# Applicazioni
 
-This directory will host the **dashboard** and related **control-plane** service code (API + worker) for progressive delivery visibility and actions (`pause` / `resume` / `rollback`).
-
-Specifications live in `core-knowledge/architecture/dashboard-and-backend-mvp-spec.md`.
-
-Until the first application is scaffolded, this folder only contains placeholders.
+- [Client desktop Linux](desktop/README.md) — repository Git locali, grafo, diff, staging, branch, merge e terminale integrato.
+- Il control plane per progressive delivery è descritto nella [specifica di dashboard e backend](../core-knowledge/architecture/dashboard-and-backend-mvp-spec.md).

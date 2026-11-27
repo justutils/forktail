@@ -1,0 +1,320 @@
+use crate::history::{combined_output, git_output, run_git, run_git_write};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Component, Path},
+};
+
+#[derive(Deserialize, Serialize)]
+pub struct MergePreview {
+    pub source: String,
+    pub target: String,
+    pub incoming: String,
+    pub head: String,
+    pub base: String,
+    pub commits: Vec<IncomingCommit>,
+    pub blockers: Vec<String>,
+    pub warnings: Vec<String>,
+    pub prediction: String,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct IncomingCommit {
+    pub sha: String,
+    pub subject: String,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeStatus {
+    Idle,
+    Conflict,
+    Resolved,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Operation {
+    Merge,
+    CherryPick,
+    Revert,
+}
+
+#[derive(Serialize)]
+pub struct MergeState {
+    pub status: MergeStatus,
+    pub operation: Option<Operation>,
+    pub files: Vec<String>,
+    pub output: String,
+}
+
+#[derive(Serialize)]
+pub struct Versions {
+    pub current: Option<String>,
+    pub incoming: Option<String>,
+    pub result: Option<String>,
+}
+
+pub fn branches(path: &Path) -> Result<Vec<String>, String> {
+    Ok(run_git(
+        path,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+    )?
+    .lines()
+    .filter(|name| !name.ends_with("/HEAD"))
+    .map(str::to_owned)
+    .collect())
+}
+
+pub fn preview(path: &Path, source: &str) -> Result<MergePreview, String> {
+    if !branches(path)?.iter().any(|branch| branch == source) {
+        return Err("Branch sorgente non disponibile.".into());
+    }
+    let target = run_git(path, &["symbolic-ref", "--quiet", "HEAD"])?
+        .trim()
+        .to_owned();
+    let head = run_git(path, &["rev-parse", "--verify", "HEAD"])?
+        .trim()
+        .to_owned();
+    let incoming = run_git(path, &["rev-parse", "--verify", source])?
+        .trim()
+        .to_owned();
+    let base = run_git(path, &["merge-base", &head, &incoming])?
+        .trim()
+        .to_owned();
+    let range = format!("{head}..{incoming}");
+    let commits = run_git(path, &["log", "--format=%H%x09%s", &range])?
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(sha, subject)| IncomingCommit {
+            sha: sha.into(),
+            subject: subject.into(),
+        })
+        .collect::<Vec<_>>();
+    let mut blockers = Vec::new();
+    if state(path)?.status != MergeStatus::Idle {
+        blockers.push("C'è già un’operazione Git in corso.".into());
+    }
+    let mut warnings = Vec::new();
+    if !run_git(path, &["diff", "--cached", "--name-only", "-z"])?.is_empty() {
+        blockers.push("Ci sono modifiche nello staging. Fai un commit o rimuovile dallo staging prima di unire.".into());
+    } else if !run_git(path, &["diff", "--name-only", "-z"])?.is_empty() {
+        warnings.push(
+            "Ci sono modifiche locali. Git interromperà il merge se rischia di sovrascriverle."
+                .into(),
+        );
+    }
+    if commits.is_empty() {
+        blockers.push("Il branch di destinazione contiene già i commit.".into());
+    }
+    let prediction = if base == head {
+        "Fast-forward"
+    } else {
+        "Verrà eseguito un merge a tre vie"
+    }
+    .into();
+    Ok(MergePreview {
+        source: source.into(),
+        target,
+        incoming,
+        head,
+        base,
+        commits,
+        blockers,
+        warnings,
+        prediction,
+    })
+}
+
+pub fn start(path: &Path, expected: &MergePreview) -> Result<MergeState, String> {
+    let live = preview(path, &expected.source)?;
+    if live.head != expected.head
+        || live.target != expected.target
+        || live.incoming != expected.incoming
+    {
+        return Err("Il repository è cambiato. Riapri il confronto prima di unire.".into());
+    }
+    if !live.blockers.is_empty() {
+        return Err(live.blockers.join("\n"));
+    }
+    run_operation(path, &["merge", "--no-edit", "--", &live.incoming])
+}
+
+pub fn cherry_pick(path: &Path, sha: &str, target: &str) -> Result<MergeState, String> {
+    apply_commit(path, "cherry-pick", sha, target)
+}
+
+pub fn revert(path: &Path, sha: &str, target: &str) -> Result<MergeState, String> {
+    apply_commit(path, "revert", sha, target)
+}
+
+fn apply_commit(path: &Path, command: &str, sha: &str, target: &str) -> Result<MergeState, String> {
+    crate::history::check_sha(sha)?;
+    let branch = run_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .map_err(|_| "Seleziona un branch di destinazione prima di continuare.")?;
+    if branch.trim() != target {
+        return Err(
+            "Il branch di destinazione è cambiato. Riapri il commit prima di applicarlo.".into(),
+        );
+    }
+    if state(path)?.operation.is_some() {
+        return Err(
+            "Completa l’operazione Git in corso prima di applicare un altro commit.".into(),
+        );
+    }
+    let parents = run_git(path, &["show", "-s", "--format=%P", sha])?;
+    if parents.split_whitespace().count() > 1 {
+        return Err(
+            "Questo commit di merge richiede la scelta del genitore da usare come base.".into(),
+        );
+    }
+    run_operation(path, &[command, "--no-edit", "--", sha])
+}
+
+fn run_operation(path: &Path, args: &[&str]) -> Result<MergeState, String> {
+    let result = git_output(path, args)?;
+    let mut current = state(path)?;
+    current.output = combined_output(&result);
+    if current.status == MergeStatus::Idle && !result.status.success() {
+        return Err(if current.output.is_empty() {
+            result.status.to_string()
+        } else {
+            current.output
+        });
+    }
+    Ok(current)
+}
+
+pub fn state(path: &Path) -> Result<MergeState, String> {
+    let operation = if run_git(path, &["rev-parse", "--verify", "MERGE_HEAD"]).is_ok() {
+        Some(Operation::Merge)
+    } else if run_git(path, &["rev-parse", "--verify", "CHERRY_PICK_HEAD"]).is_ok() {
+        Some(Operation::CherryPick)
+    } else if run_git(path, &["rev-parse", "--verify", "REVERT_HEAD"]).is_ok() {
+        Some(Operation::Revert)
+    } else {
+        None
+    };
+    if operation.is_none() {
+        return Ok(MergeState {
+            status: MergeStatus::Idle,
+            operation,
+            files: Vec::new(),
+            output: String::new(),
+        });
+    }
+    let output = run_git(path, &["diff", "--name-only", "--diff-filter=U", "-z"])?;
+    let files: Vec<String> = output.split_terminator('\0').map(str::to_owned).collect();
+    let status = if files.is_empty() {
+        MergeStatus::Resolved
+    } else {
+        MergeStatus::Conflict
+    };
+    Ok(MergeState {
+        status,
+        operation,
+        files,
+        output: String::new(),
+    })
+}
+
+fn checked_file(path: &Path, file: &str) -> Result<std::path::PathBuf, String> {
+    if !state(path)?.files.iter().any(|name| name == file)
+        || !Path::new(file)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err("Il file non è tra i conflitti dell’operazione attiva.".into());
+    }
+    let mut destination = path.to_path_buf();
+    for part in Path::new(file).components() {
+        destination.push(part.as_os_str());
+        if fs::symlink_metadata(&destination).is_ok_and(|metadata| metadata.is_symlink()) {
+            return Err("Risolvi il collegamento simbolico da terminale.".into());
+        }
+    }
+    Ok(destination)
+}
+
+pub fn versions(path: &Path, file: &str) -> Result<Versions, String> {
+    let destination = checked_file(path, file)?;
+    let result = match fs::read_to_string(destination) {
+        Ok(contents) if !contents.contains('\0') => Some(contents),
+        Ok(_) => return Err("Risolvi il file binario da terminale.".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.to_string()),
+    };
+    let current = run_git(path, &["show", &format!(":2:{file}")]).ok();
+    let incoming = run_git(path, &["show", &format!(":3:{file}")]).ok();
+    Ok(Versions {
+        current,
+        incoming,
+        result,
+    })
+}
+
+pub fn resolve(
+    path: &Path,
+    file: &str,
+    expected: Option<&str>,
+    result: Option<&str>,
+) -> Result<MergeState, String> {
+    let destination = checked_file(path, file)?;
+    let live = match fs::read_to_string(&destination) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.to_string()),
+    };
+    if live.as_deref() != expected {
+        return Err("Il file è cambiato. Riapri il conflitto prima di salvare.".into());
+    }
+    let output = if let Some(text) = result {
+        fs::write(destination, text).map_err(|error| error.to_string())?;
+        run_git_write(path, &["add", "--", file])?
+    } else {
+        run_git_write(path, &["rm", "-f", "--", file])?
+    };
+    with_output(path, output)
+}
+
+fn with_output(path: &Path, output: String) -> Result<MergeState, String> {
+    let mut current = state(path)?;
+    current.output = output;
+    Ok(current)
+}
+
+pub fn finish(path: &Path, expected: Option<Operation>) -> Result<MergeState, String> {
+    let current = state(path)?;
+    if current.status != MergeStatus::Resolved {
+        return Err("Risolvi tutti i conflitti prima di continuare.".into());
+    }
+    if current.operation != expected {
+        return Err("L’operazione Git è cambiata. Riapri il riepilogo.".into());
+    }
+    let args: &[&str] = match current.operation {
+        Some(Operation::Merge) => &["commit", "--no-edit"],
+        Some(Operation::CherryPick) => &["-c", "core.editor=true", "cherry-pick", "--continue"],
+        Some(Operation::Revert) => &["-c", "core.editor=true", "revert", "--continue"],
+        None => return Err("Nessuna operazione in corso.".into()),
+    };
+    with_output(path, run_git_write(path, args)?)
+}
+
+pub fn abort(path: &Path, expected: Option<Operation>) -> Result<MergeState, String> {
+    let current = state(path)?;
+    if current.operation != expected {
+        return Err("L’operazione Git è cambiata. Riapri il riepilogo.".into());
+    }
+    let args: &[&str] = match current.operation {
+        Some(Operation::Merge) => &["merge", "--abort"],
+        Some(Operation::CherryPick) => &["cherry-pick", "--abort"],
+        Some(Operation::Revert) => &["revert", "--abort"],
+        None => return Err("Nessuna operazione in corso.".into()),
+    };
+    with_output(path, run_git_write(path, args)?)
+}

@@ -14,6 +14,7 @@
 
 - Linux è la prima piattaforma. macOS e Windows sono obiettivi del prodotto.
 - Il primo client copre apertura, clone, importazione, grafo, diff, staging, commit, sync, branch, merge, risoluzione dei conflitti e terminale.
+- La modalità minimal, pensata per chi non usa Git, è descritta nella [specifica](../specs/2026-11-27-client-git-linux-design.md#modalità-minimal). Non ha task in questo piano finché non viene confermata.
 - Git avanzato, integrazioni specifiche per Codex e Claude Code, CI e progressive delivery hanno piani successivi. La prova tecnica include comunque l'avvio manuale di un agente nel terminale.
 - Le prove che scrivono sul filesystem o fanno push usano repository temporanei e un remote locale.
 

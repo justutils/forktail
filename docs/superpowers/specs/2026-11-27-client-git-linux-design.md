@@ -37,6 +37,68 @@ Il terminale si apre nel repository o worktree attivo. Le azioni per Codex e Cla
 
 Ogni repo ha un riepilogo persistente per le attività che richiedono intervento. Nell'elenco dei progetti si vede un pallino per un avviso e pallino con numero da due in su. Il colore indica lo stato più urgente e l'etichetta ne spiega il significato. Il clic apre il riepilogo, da cui si raggiungono il conflitto, il job fallito, la sessione in attesa o il rollout. La copertura degli aggiornamenti per i repository chiusi resta da decidere.
 
+## Modalità minimal
+
+Una vista alternativa per chi non sa usare Git. Serve a tenere allineati i repository tra più computer. Usa lo stesso core Git della vista completa e gli stessi comandi tipizzati. Passare da una vista all'altra non cambia i dati registrati.
+
+### Finestra
+
+- Mostra solo l'elenco dei repository importati.
+- Ogni riga ha il nome del repository, il pulsante **Pull** e il pulsante **Push**.
+- Non ci sono altri pannelli. Niente grafo, terminale, stash, branch o log.
+- Il risultato di ogni azione compare in una riga di messaggio in fondo alla finestra.
+- Un errore apre una finestra con una frase in linguaggio semplice e il pulsante **Chiudi**. Il dettaglio tecnico sta in una sezione chiusa per default.
+- Se l'elenco è vuoto, la finestra mostra una frase che rimanda al menu.
+
+### Pull
+
+- Scarica le modifiche dal remoto e le applica al branch corrente.
+- Se ci sono modifiche locali non inviate, il pull non parte. Il messaggio chiede di fare prima **Push**.
+- Se il pull genera un conflitto, si ferma. Il messaggio rimanda alla vista completa per risolverlo.
+- Senza remoto collegato, **Pull** è disattivato.
+
+### Push
+
+**Push** apre un popup di commit. Il popup contiene, in quest'ordine:
+
+- **Elenco dei file.** È nascosto per default. Il pulsante **Mostra file** lo apre e indica quanti file sono cambiati. Ogni file mostra il nome e lo stato in parole semplici: modificato, nuovo, eliminato. Con l'elenco aperto, ogni file ha una casella per includerlo.
+- **Includi tutti.** Seleziona tutti i file cambiati. Nel codice l'azione corrisponde allo stage di tutti i file.
+- **Messaggio.** Campo di testo precompilato con data e ora locali, nel formato `Sync 2026-11-28 14:05`. L'utente lo modifica a piacere.
+- **Annulla** e **Conferma**.
+
+Regole del popup:
+
+- **Conferma** include i file selezionati, crea il commit e lo invia al remoto.
+- **Conferma** si attiva solo con almeno un file incluso e un messaggio non vuoto.
+- Se non ci sono modifiche né commit da inviare, il popup mostra **Nessuna modifica da inviare** e **Conferma** resta disattivato.
+- Se ci sono solo commit non ancora inviati, **Conferma** li invia senza creare un nuovo commit.
+- Senza remoto collegato, **Conferma** crea solo il commit locale.
+- Il push non forza mai il remoto. Se il remoto ha modifiche più recenti, l'app prova a integrarle prima di inviare. Se non ci riesce, mostra un messaggio e non cambia nulla.
+
+### Menu
+
+Il menu a tre linee contiene solo queste voci:
+
+- **Clona da URL…**
+- **Importa repository…**, con lo stesso popup della vista completa. Se la cartella è già un repository, lo apre direttamente.
+- **Opzioni.** Contiene nome ed email usati nei commit, il testo predefinito del messaggio e la rimozione di un repository dall'elenco. Rimuovere un repository dall'elenco non cancella i file.
+- **Passa alla vista completa.**
+
+Al primo commit, se mancano nome ed email, l'app li chiede prima di procedere.
+
+### Regole
+
+- Nessuna azione cancella file. Il pull non sovrascrive modifiche locali. Il push non forza il remoto.
+- Pull e push lavorano sul branch corrente. La vista minimal non cambia branch.
+- La vista minimal usa i contratti già previsti per importazione, stato, stage, commit, pull e push. Non introduce comandi nuovi.
+
+### Da decidere
+
+1. Pull con modifiche locali: bloccarlo come descritto, oppure salvare in automatico prima.
+2. Conflitti: fermarsi e rimandare alla vista completa, oppure conservare entrambe le versioni.
+3. Credenziali: usare quelle già configurate nel sistema, oppure chiederle dentro l'app.
+4. Rilascio: proposta di includere la modalità minimal nel macro step 2, insieme a importazione, pull e push.
+
 ## Macro step
 
 1. **Progettazione e UX.** Verificare il percorso da importazione e cambio progetto a confronto, merge e ripresa del conflitto. Il mockup ha già coperto il percorso dal grafo al merge con conflitto simulato.

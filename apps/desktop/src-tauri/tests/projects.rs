@@ -40,3 +40,71 @@ fn imported_paths_are_canonical_and_existing_groups_are_preserved() {
     assert!(direct[0].relative_path.as_os_str().is_empty());
     fs::remove_dir_all(base).unwrap();
 }
+
+#[test]
+fn initializes_a_repository_and_preserves_existing_files() {
+    let fixture = tempfile::tempdir().unwrap();
+    let path = fixture.path().join("project");
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("notes.txt"), "hello").unwrap();
+    let created = progressive_delivery_desktop::projects::initialize(&path).unwrap();
+    assert!(created.join(".git").is_dir());
+    assert_eq!(fs::read_to_string(path.join("notes.txt")).unwrap(), "hello");
+    assert!(progressive_delivery_desktop::projects::initialize(&path.join("nested")).is_err());
+}
+
+#[test]
+fn refreshes_imported_provider_from_named_and_ssh_remotes() {
+    use progressive_delivery_desktop::projects::{list_projects, refresh_providers};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let repo = fixture.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            Command::new("git")
+                .current_dir(&repo)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git(&["init", "-q"]);
+    let store = fixture.path().join("projects.json");
+    assert_eq!(
+        import_projects(&store, vec![repo.clone()], "").unwrap()[0].provider,
+        "Git"
+    );
+    git(&[
+        "remote",
+        "add",
+        "lavoro",
+        "https://user:example@bitbucket.org/team/project.git",
+    ]);
+    assert_eq!(
+        refresh_providers(list_projects(&store).unwrap())[0].provider,
+        "Bitbucket"
+    );
+    git(&[
+        "remote",
+        "add",
+        "origin",
+        "ssh://git@altssh.bitbucket.org:443/team/project.git",
+    ]);
+    assert_eq!(
+        refresh_providers(list_projects(&store).unwrap())[0].provider,
+        "Bitbucket"
+    );
+    git(&["remote", "remove", "lavoro"]);
+    git(&[
+        "remote",
+        "set-url",
+        "origin",
+        "git@ssh.bitbucket.org:team/project.git",
+    ]);
+    assert_eq!(
+        refresh_providers(list_projects(&store).unwrap())[0].provider,
+        "Bitbucket"
+    );
+}

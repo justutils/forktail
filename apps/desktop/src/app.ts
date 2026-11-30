@@ -6,12 +6,19 @@ import { renderAgentAttention, renderAgentBadges } from './agent-badges';
 import { showMerge } from './merge';
 import { showChanges } from './changes';
 import { showOutput } from './output';
+import { showRecovery } from './commit-tools';
 import { listWorktrees, showWorktrees } from './linked-worktrees';
+import { showMinimal } from './minimal';
+import { showCollaboration } from './collaboration';
+import { showRollout } from './rollout';
+import { decorateIcons, icon, providerLogo } from './icons';
 import './style.css';
+
+decorateIcons();
 
 type Project = { path: string; name: string; group: string; provider: string };
 type Candidate = Project & { imported: boolean; relative_path: string };
-type Mode = 'scan' | 'clone' | 'move';
+type Mode = 'scan' | 'clone' | 'move' | 'init';
 
 function byId<T extends HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
@@ -35,8 +42,29 @@ let activeWorktree: string | undefined;
 const worktreeProjects = new Map<string, string>();
 const worktreeNames = new Map<string, string>();
 
+const workspacePanes = { history: 'history', work: 'working-copy', terminal: 'terminal', delivery: 'delivery' } as const;
+type WorkspaceView = keyof typeof workspacePanes;
+let workspaceView: WorkspaceView = 'history';
+const workspaceButtons = byId('workspace-views').querySelectorAll<HTMLButtonElement>('button');
+
+function showWorkspaceView(view: WorkspaceView) {
+  workspaceView = view;
+  for (const button of workspaceButtons) {
+    button.setAttribute('aria-pressed', String(button.dataset.view === view));
+  }
+  for (const [key, pane] of Object.entries(workspacePanes)) {
+    byId(pane).hidden = key !== view;
+  }
+}
+
+for (const button of workspaceButtons) {
+  button.onclick = () => showWorkspaceView(button.dataset.view as WorkspaceView);
+}
+document.addEventListener('show-commit-pipelines', () => showWorkspaceView('delivery'));
+
 function openAgent(project: string, session: AgentSession) {
   selectAgent(session);
+  showWorkspaceView('terminal');
   active = project;
   localStorage.setItem('active-project', project);
   localStorage.setItem('active-worktree:' + project, session.worktree);
@@ -86,19 +114,64 @@ document.addEventListener('merge-status', event => {
 });
 const collapsed = new Set<string>(JSON.parse(localStorage.getItem('collapsed-project-groups') ?? '[]'));
 
-function providerIcon(provider: string): HTMLElement {
-  const icon = document.createElement('span');
-  icon.className = 'provider';
-  icon.dataset.provider = provider;
-  icon.textContent = ({ GitHub: 'GH', Bitbucket: 'BB', GitLab: 'GL', Git: '◆' })[provider] ?? '◆';
-  icon.title = provider;
-  icon.setAttribute('aria-label', provider);
-  return icon;
+function providerIcon(provider: string, showName = false): HTMLElement {
+  const badge = document.createElement('span');
+  badge.className = 'provider';
+  badge.dataset.provider = provider;
+  badge.append(providerLogo(provider));
+  if (showName) {
+    const name = document.createElement('span');
+    name.className = 'provider-name';
+    name.textContent = provider;
+    badge.append(name);
+  } else {
+    badge.setAttribute('role', 'img');
+    badge.setAttribute('aria-label', provider);
+    badge.title = provider;
+  }
+  return badge;
 }
 
 let projectRevision = 0;
 
+let minimal = localStorage.getItem('client-view') === 'minimal';
+
+function setView(value: boolean) {
+  minimal = value;
+  localStorage.setItem('client-view', minimal ? 'minimal' : 'full');
+  renderProjects();
+}
+
+byId('minimal-toggle').onclick = () => setView(true);
+
+async function removeProject(path: string) {
+  projects = await invoke<Project[]>('remove_project', { path });
+  if (active === path) {
+    active = null;
+    localStorage.removeItem('active-project');
+  }
+  renderProjects();
+}
+
 function renderProjects() {
+  for (const id of ['full-header', 'full-workspace', 'full-footer']) byId(id).hidden = minimal;
+  const minimalHost = byId('minimal-view');
+  minimalHost.hidden = !minimal;
+  if (minimal) {
+    projectRevision++;
+    activeWorktree = undefined;
+    showMerge(byId('merge'), undefined, () => {});
+    showTerminal(byId('terminal'));
+    showMinimal(minimalHost, projects, {
+      clone: () => showDialog('clone'),
+      import: () => showDialog('scan'),
+      full: () => setView(false),
+      remove: removeProject,
+    });
+    return;
+  }
+  minimalHost.replaceChildren();
+
   const nav = byId('projects');
   nav.replaceChildren();
   const grouped = new Map<string, Project[]>();
@@ -127,14 +200,39 @@ function renderProjects() {
       button.append(providerIcon(project.provider), project.name);
       button.title = project.path;
       button.onclick = () => {
+        if (active !== project.path) showWorkspaceView('history');
         active = project.path;
         localStorage.setItem('active-project', project.path);
         renderProjects();
       };
+      const menu = document.createElement('details');
+      menu.className = 'project-menu';
+      const trigger = document.createElement('summary');
+      trigger.append(icon('more'));
+      trigger.setAttribute('aria-label', 'Azioni per ' + project.name);
+      const options = document.createElement('div');
       const move = document.createElement('button');
-      move.textContent = '⋯';
-      move.setAttribute('aria-label', 'Sposta ' + project.name + ' in un gruppo');
-      move.onclick = () => showDialog('move', project);
+      move.textContent = 'Sposta in un gruppo…';
+      move.onclick = () => {
+        menu.open = false;
+        showDialog('move', project);
+      };
+      const remove = document.createElement('button');
+      remove.textContent = 'Rimuovi dall’elenco…';
+      remove.onclick = async () => {
+        if (!window.confirm('Rimuovere «' + project.name + '» dall’elenco? I file resteranno nella cartella.')) return;
+        menu.open = false;
+        remove.disabled = true;
+        try {
+          await removeProject(project.path);
+        } catch (error) {
+          byId('app-error').textContent = String(error);
+        } finally {
+          remove.disabled = false;
+        }
+      };
+      options.append(move, remove);
+      menu.append(trigger, options);
       const badge = document.createElement('button');
       badge.className = 'pending-badge';
       badge.dataset.pendingFor = project.path;
@@ -142,6 +240,7 @@ function renderProjects() {
       badge.title = 'Operazione Git in sospeso';
       badge.setAttribute('aria-label', 'Attività da gestire per ' + project.name);
       badge.onclick = () => {
+        showWorkspaceView('work');
         active = project.path;
         localStorage.setItem('active-project', project.path);
         const pending = pendingFor(project.path)[0] ?? project.path;
@@ -152,7 +251,7 @@ function renderProjects() {
       const agentBadges = document.createElement('div');
       agentBadges.className = 'agent-badges';
       agentBadges.dataset.agentsFor = project.path;
-      row.append(button, agentBadges, badge, move);
+      row.append(button, agentBadges, badge, menu);
       details.append(row);
     }
     nav.append(details);
@@ -161,7 +260,8 @@ function renderProjects() {
   const project = projects.find(item => item.path === active);
   const revision = ++projectRevision;
   byId('title').textContent = project?.name ?? 'Seleziona un progetto';
-  byId('active-name').textContent = project?.name ?? 'Progressive Delivery';
+  const provider = byId('repository-provider');
+  provider.replaceChildren(...(project ? [providerIcon(project.provider, true)] : []));
   const host = byId('worktrees');
   host.replaceChildren();
   renderWorkspace();
@@ -201,12 +301,20 @@ function renderProjects() {
 function renderWorkspace(path?: string) {
   activeWorktree = path;
   showOutput(path);
+  showRecovery(byId('recovery'), path, renderProjects);
+  showCollaboration(byId('collaboration'), path);
+  showRollout(byId('rollout'), path ? worktreeProjects.get(path) ?? path : undefined);
   byId('path').textContent = path ?? '';
   byId('branch-bar').hidden = !path;
+  byId('workspace-views').hidden = !path;
+  showWorkspaceView(workspaceView);
   byId('current-branch').textContent = '';
   const setBranch = (branch: string) => { byId('current-branch').textContent = 'Branch corrente: ' + branch; };
   const onCommitOperation = (conflict: boolean) => {
-    if (path && conflict) localStorage.setItem('merge-view:' + path, 'conflicts');
+    if (path && conflict) {
+      localStorage.setItem('merge-view:' + path, 'conflicts');
+      showWorkspaceView('work');
+    }
     renderWorkspace(path);
   };
   showHistory(byId('history'), path, setBranch, onCommitOperation);
@@ -252,7 +360,7 @@ function renderDialog() {
       location.textContent = candidate.relative_path;
       name.append(location);
     }
-    label.append(checkbox, providerIcon(candidate.provider), name);
+    label.append(checkbox, providerIcon(candidate.provider, candidate.provider !== 'Git'), name);
     if (candidate.imported) {
       const badge = document.createElement('small');
       badge.textContent = 'Già importato';
@@ -272,7 +380,7 @@ function updateConfirm() {
   confirm.disabled = busy || (scanned && total === 0);
   confirm.textContent = mode === 'scan'
     ? scanned ? `Importa ${total} repository` : 'Cerca repository'
-    : ({ clone: 'Clona', move: 'Salva gruppo' })[mode];
+    : ({ clone: 'Clona', init: 'Crea repository', move: 'Salva gruppo' })[mode];
 }
 
 function showDialog(next: Mode, project?: Project) {
@@ -284,7 +392,7 @@ function showDialog(next: Mode, project?: Project) {
   group.value = project?.group ?? '';
   remote.value = '';
   byId('error').textContent = '';
-  byId('dialog-title').textContent = ({ scan: 'Importa repository', clone: 'Clona repository', move: 'Sposta in un gruppo' })[mode];
+  byId('dialog-title').textContent = ({ scan: 'Importa repository', clone: 'Clona repository', init: 'Nuovo repository', move: 'Sposta in un gruppo' })[mode];
   byId('folder-label').textContent = mode === 'clone' ? 'Percorso della nuova cartella' : 'Cartella';
   byId('groups').replaceChildren(...[...new Set(projects.map(project => project.group).filter(Boolean))].map(name => {
     const option = document.createElement('option');
@@ -326,7 +434,11 @@ async function run(action: () => Promise<void>) {
 }
 
 for (const button of document.querySelectorAll<HTMLButtonElement>('[data-mode]')) {
-  button.onclick = () => showDialog(button.dataset.mode as Mode);
+  button.onclick = () => {
+    const menu = button.closest('details');
+    if (menu) menu.open = false;
+    showDialog(button.dataset.mode as Mode);
+  };
 }
 for (const id of ['cancel', 'dismiss']) byId(id).onclick = () => dialog.close();
 dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
@@ -345,6 +457,15 @@ byId('import-form').onsubmit = event => {
     const folder = pathInput.value.trim();
     if (mode === 'scan' && !scanned) return scan(folder);
     const args = { group: group.value };
+    if (mode === 'init') {
+      const [entries, created] = await invoke<[Project[], string]>('initialize_repository', { ...args, destination: folder });
+      projects = entries;
+      active = created;
+      localStorage.setItem('active-project', created);
+      renderProjects();
+      dialog.close();
+      return;
+    }
     projects = mode === 'clone'
       ? await invoke('clone_repository', { ...args, url: remote.value.trim(), destination: folder })
       : mode === 'move'

@@ -30,6 +30,31 @@ pub fn list_projects(store: &Path) -> Result<Vec<Project>, String> {
     }
 }
 
+fn detect_provider(path: &Path) -> &'static str {
+    use crate::collaboration::Provider;
+
+    let remotes = crate::collaboration::remotes(path).unwrap_or_default();
+    let remote = remotes
+        .iter()
+        .find(|remote| remote.remote == "origin")
+        .or_else(|| remotes.first());
+    match remote.map(|remote| remote.provider) {
+        Some(Provider::GitHub) => "GitHub",
+        Some(Provider::Bitbucket) => "Bitbucket",
+        Some(Provider::GitLab) => "GitLab",
+        None => "Git",
+    }
+}
+
+pub fn refresh_providers(mut projects: Vec<Project>) -> Vec<Project> {
+    for project in &mut projects {
+        if project.path.join(".git").exists() {
+            project.provider = detect_provider(&project.path).into();
+        }
+    }
+    projects
+}
+
 fn project(path: &Path, group: &str) -> Result<Project, String> {
     let path = path.canonicalize().map_err(|error| error.to_string())?;
     let valid = path.join(".git").exists()
@@ -42,27 +67,7 @@ fn project(path: &Path, group: &str) -> Result<Project, String> {
     if !valid {
         return Err(format!("Repository Git non valido: {}", path.display()));
     }
-    let provider = Command::new("git")
-        .current_dir(&path)
-        .args(["remote", "get-url", "origin"])
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| {
-            let url = String::from_utf8_lossy(&output.stdout);
-            let location = url
-                .trim()
-                .split_once("://")
-                .map_or(url.trim(), |(_, location)| location);
-            let host = location.split(['/', ':']).next().unwrap_or_default();
-            match host.rsplit('@').next().unwrap_or_default() {
-                "github.com" => "GitHub",
-                "bitbucket.org" => "Bitbucket",
-                "gitlab.com" => "GitLab",
-                _ => "Git",
-            }
-        })
-        .unwrap_or("Git");
+    let provider = detect_provider(&path);
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
@@ -146,4 +151,37 @@ fn persist(store: &Path, projects: &[Project]) -> Result<(), String> {
     let data = serde_json::to_vec_pretty(projects).map_err(|error| error.to_string())?;
     fs::write(&temporary, data).map_err(|error| error.to_string())?;
     fs::rename(temporary, store).map_err(|error| error.to_string())
+}
+
+pub fn initialize(destination: &Path) -> Result<PathBuf, String> {
+    if !destination.is_absolute() {
+        return Err("Indica un percorso assoluto.".into());
+    }
+    let probe = if destination.exists() {
+        destination
+    } else {
+        destination
+            .parent()
+            .ok_or("Cartella di destinazione non valida.")?
+    };
+    if !probe.is_dir() {
+        return Err("La cartella o il suo percorso padre non esistono.".into());
+    }
+    if destination.join(".git").exists()
+        || crate::history::run_git(probe, &["rev-parse", "--git-dir"]).is_ok()
+    {
+        return Err("Scegli una cartella esterna a un repository Git esistente.".into());
+    }
+    let target = destination.to_str().ok_or("Percorso non valido.")?;
+    crate::history::run_git_write(probe, &["init", "-b", "main", "--", target])?;
+    destination
+        .canonicalize()
+        .map_err(|error| error.to_string())
+}
+
+pub fn remove_project(store: &Path, path: &Path) -> Result<Vec<Project>, String> {
+    let mut projects = list_projects(store)?;
+    projects.retain(|project| project.path != path);
+    persist(store, &projects)?;
+    Ok(projects)
 }

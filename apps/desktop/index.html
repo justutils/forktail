@@ -3,24 +3,64 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Progressive Delivery</title>
-  <header><button id="sidebar-toggle" aria-controls="sidebar" aria-expanded="true">Progetti</button><strong id="active-name">Progressive Delivery</strong></header>
-  <div class="workspace">
+  <header id="full-header">
+    <span class="app-mark" aria-hidden="true" data-icon="history"></span>
+    <strong>Progressive Delivery</strong>
+    <button id="sidebar-toggle" data-icon="sidebar" aria-controls="sidebar" aria-expanded="true">Progetti</button>
+    <button id="minimal-toggle" data-icon="minimal" type="button">Vista minimal</button>
+  </header>
+  <div class="workspace" id="full-workspace">
     <aside id="sidebar">
-      <div class="actions">
-        <button data-mode="clone">Clona da URL…</button>
-        <button data-mode="scan">Importa repository…</button>
+      <div class="project-library">
+        <h2>Repository</h2>
+        <details class="project-menu library-menu">
+          <summary aria-label="Aggiungi repository" data-icon="plus"></summary>
+          <div>
+            <button data-mode="scan">Importa repository…</button>
+            <button data-mode="clone">Clona da URL…</button>
+            <button data-mode="init">Nuovo repository…</button>
+          </div>
+        </details>
       </div>
       <nav id="projects" aria-label="Progetti"></nav>
     </aside>
-    <main><h1 id="title">Seleziona un progetto</h1><p id="path"></p><p id="app-error" role="alert"></p><div id="agent-attention"></div><div id="worktrees" class="actions branch-controls"></div><div id="branch-bar" class="actions branch-controls" hidden><strong id="current-branch"></strong><div id="branches" class="actions" aria-label="Branch"></div></div><div id="changes"></div><div id="terminal"><div class="actions"></div></div><div id="merge"></div><div id="history"></div></main>
+    <main class="repository-workspace">
+      <div class="repository-toolbar">
+        <div class="repository-heading"><h1 id="title">Seleziona un progetto</h1><span id="repository-provider"></span><p id="path"></p></div>
+        <div class="repository-controls">
+        <div id="worktrees" class="actions branch-controls"></div>
+        <div id="branch-bar" class="actions branch-controls" hidden>
+          <strong id="current-branch"></strong>
+          <div id="branches" class="actions" aria-label="Branch"></div>
+        </div>
+        </div>
+        <div id="agent-attention"></div>
+        <p id="app-error" role="alert"></p>
+      </div>
+      <nav id="workspace-views" aria-label="Vista del repository" hidden>
+        <button type="button" data-view="history" data-icon="history" aria-controls="history" aria-pressed="true">Cronologia</button>
+        <button type="button" data-view="work" data-icon="work" aria-controls="working-copy" aria-pressed="false">Modifiche e merge</button>
+        <button type="button" data-view="terminal" data-icon="terminal" aria-controls="terminal" aria-pressed="false">Terminale e agenti</button>
+        <button type="button" data-view="delivery" data-icon="delivery" aria-controls="delivery" aria-pressed="false">Pipeline e rollout</button>
+      </nav>
+      <div id="history" class="workspace-pane"></div>
+      <section id="working-copy" class="workspace-pane" aria-label="Modifiche e merge" hidden>
+        <div id="merge"></div><div id="changes"></div><div id="recovery"></div>
+      </section>
+      <section id="terminal" class="workspace-pane" aria-label="Terminale e agenti" hidden><div class="actions"></div></section>
+      <section id="delivery" class="workspace-pane" aria-label="Pipeline e rollout" hidden>
+        <div id="collaboration"></div><div id="rollout"></div>
+      </section>
+    </main>
   </div>
-  <footer class="output-footer">
+  <footer class="output-footer" id="full-footer">
     <section id="git-output" aria-label="Output Git" hidden><div id="git-output-log"></div></section>
     <div class="output-bar">
-      <button id="output-toggle" aria-controls="git-output" aria-expanded="false" disabled>Output</button>
+      <button id="output-toggle" data-icon="terminal" aria-controls="git-output" aria-expanded="false" disabled>Output</button>
       <span id="git-output-recent" role="status"></span>
     </div>
   </footer>
+  <section id="minimal-view" hidden></section>
   <dialog id="import-dialog" aria-labelledby="dialog-title">
     <form id="import-form">
       <div class="dialog-header"><h2 id="dialog-title"></h2><button type="button" id="dismiss" aria-label="Chiudi">×</button></div>

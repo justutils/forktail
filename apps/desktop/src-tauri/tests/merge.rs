@@ -138,3 +138,29 @@ fn linked_worktree_merge_preserves_unrelated_changes() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn rebase_conflict_is_detected_and_can_be_aborted() {
+    let fixture = tempfile::tempdir().unwrap();
+    let path = fixture.path();
+    git(path, &["init", "-qb", "main"]);
+    git(path, &["config", "user.name", "Test"]);
+    git(path, &["config", "user.email", "test@example.invalid"]);
+    fs::write(path.join("file"), "base").unwrap();
+    git(path, &["add", "."]);
+    git(path, &["commit", "-qm", "Base"]);
+    git(path, &["switch", "-qc", "feature"]);
+    fs::write(path.join("file"), "feature").unwrap();
+    git(path, &["commit", "-qam", "Feature"]);
+    git(path, &["switch", "-q", "main"]);
+    fs::write(path.join("file"), "main").unwrap();
+    git(path, &["commit", "-qam", "Main"]);
+    git(path, &["switch", "-q", "feature"]);
+    let preview = merge::preview(path, "refs/heads/main").unwrap();
+    let conflict = merge::rebase(path, &preview).unwrap();
+    assert_eq!(conflict.operation, Some(merge::Operation::Rebase));
+    assert_eq!(conflict.status, MergeStatus::Conflict);
+    let result = merge::abort(path, Some(merge::Operation::Rebase)).unwrap();
+    assert_eq!(result.status, MergeStatus::Idle);
+    assert_eq!(fs::read_to_string(path.join("file")).unwrap(), "feature");
+}

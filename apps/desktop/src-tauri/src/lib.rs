@@ -1,8 +1,13 @@
 mod agent_status;
+mod collaboration;
+mod platform;
+mod rollout;
 pub mod history;
 pub mod linked_worktrees;
 pub mod merge;
+pub mod minimal_sync;
 pub mod projects;
+pub mod recovery;
 pub mod stash;
 pub mod terminal;
 pub mod worktree;
@@ -21,34 +26,20 @@ struct Registry(Mutex<PathBuf>);
 #[tauri::command]
 async fn choose_folder() -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        let result = Command::new("zenity")
-            .args([
-                "--file-selection",
-                "--directory",
-                "--title=Seleziona una cartella",
-            ])
-            .output()
-            .map_err(
-                |_| "Selettore di cartelle non disponibile. Inserisci il percorso nel campo.",
-            )?;
-        match result.status.code() {
-            Some(0) => Ok(Some(
-                String::from_utf8(result.stdout)
-                    .map_err(|error| error.to_string())?
-                    .trim_end_matches('\n')
-                    .into(),
-            )),
-            Some(1) => Ok(None),
-            _ => Err("Impossibile aprire il selettore di cartelle.".into()),
-        }
+        platform::choose_folder()
     })
     .await
     .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-fn list_projects(state: tauri::State<'_, Registry>) -> Result<Vec<Project>, String> {
-    projects::list_projects(&state.0.lock().map_err(|error| error.to_string())?)
+async fn list_projects(state: tauri::State<'_, Registry>) -> Result<Vec<Project>, String> {
+    let store = state.0.lock().map_err(|error| error.to_string())?.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        projects::list_projects(&store).map(projects::refresh_providers)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -73,11 +64,12 @@ fn import_repositories(
     paths: Vec<PathBuf>,
     group: String,
 ) -> Result<Vec<Project>, String> {
-    projects::import_projects(
+    let projects = projects::import_projects(
         &state.0.lock().map_err(|error| error.to_string())?,
         paths,
         &group,
-    )
+    )?;
+    Ok(projects::refresh_providers(projects))
 }
 
 #[tauri::command]
@@ -86,11 +78,12 @@ fn move_project(
     path: PathBuf,
     group: String,
 ) -> Result<Vec<Project>, String> {
-    projects::move_project(
+    let projects = projects::move_project(
         &state.0.lock().map_err(|error| error.to_string())?,
         &path,
         &group,
-    )
+    )?;
+    Ok(projects::refresh_providers(projects))
 }
 
 #[tauri::command]
@@ -119,6 +112,21 @@ async fn clone_repository(
 }
 
 #[tauri::command]
+async fn initialize_repository(
+    app: tauri::AppHandle,
+    destination: PathBuf,
+    group: String,
+) -> Result<(Vec<Project>, PathBuf), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = projects::initialize(&destination)?;
+        let entries = import_repositories(app.state(), vec![path.clone()], group)?;
+        Ok((entries, path))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 async fn read_graph(path: PathBuf, offset: usize) -> Result<history::GraphPage, String> {
     tauri::async_runtime::spawn_blocking(move || history::graph(&path, offset))
         .await
@@ -126,17 +134,60 @@ async fn read_graph(path: PathBuf, offset: usize) -> Result<history::GraphPage, 
 }
 
 #[tauri::command]
-async fn read_commit_files(path: PathBuf, sha: String) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || history::commit_files(&path, &sha))
+async fn read_commit_parents(path: PathBuf, sha: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || history::parents(&path, &sha))
         .await
         .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-async fn read_patch(path: PathBuf, sha: String, file: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || history::patch(&path, &sha, &file))
-        .await
-        .map_err(|error| error.to_string())?
+async fn read_commit_files(
+    path: PathBuf,
+    sha: String,
+    parent: Option<usize>,
+) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(number) = parent {
+            let base = history::parent(&path, &sha, number)?;
+            let output = history::run_git(&path, &["diff", "--name-only", "-z", &base, &sha])?;
+            Ok(output.split_terminator('\0').map(str::to_owned).collect())
+        } else {
+            history::commit_files(&path, &sha)
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn read_patch(
+    path: PathBuf,
+    sha: String,
+    file: String,
+    parent: Option<usize>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(number) = parent {
+            let base = history::parent(&path, &sha, number)?;
+            history::run_git(
+                &path,
+                &[
+                    "diff",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    &base,
+                    &sha,
+                    "--",
+                    &file,
+                ],
+            )
+        } else {
+            history::patch(&path, &sha, &file)
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 type Terminals = Mutex<HashMap<String, terminal::Session>>;
@@ -271,9 +322,10 @@ async fn start_cherry_pick(
     path: PathBuf,
     sha: String,
     target: String,
+    mainline: Option<usize>,
 ) -> Result<merge::MergeState, String> {
     mutate(app, path, move |path| {
-        merge::cherry_pick(path, &sha, &target)
+        merge::apply_commit(path, "cherry-pick", &sha, &target, mainline)
     })
     .await
 }
@@ -284,8 +336,21 @@ async fn start_revert(
     path: PathBuf,
     sha: String,
     target: String,
+    mainline: Option<usize>,
 ) -> Result<merge::MergeState, String> {
-    mutate(app, path, move |path| merge::revert(path, &sha, &target)).await
+    mutate(app, path, move |path| {
+        merge::apply_commit(path, "revert", &sha, &target, mainline)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn start_rebase(
+    app: tauri::AppHandle,
+    path: PathBuf,
+    preview: merge::MergePreview,
+) -> Result<merge::MergeState, String> {
+    mutate(app, path, move |path| merge::rebase(path, &preview)).await
 }
 
 #[tauri::command]
@@ -430,6 +495,242 @@ async fn apply_stash(app: tauri::AppHandle, path: PathBuf, sha: String) -> Resul
     mutate(app, path, move |path| stash::apply(path, &sha)).await
 }
 
+#[tauri::command]
+async fn read_commit_tags(path: PathBuf, sha: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || history::tags_at(&path, &sha))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn create_tag(
+    app: tauri::AppHandle,
+    path: PathBuf,
+    sha: String,
+    name: String,
+    message: String,
+) -> Result<String, String> {
+    mutate(app, path, move |path| {
+        history::create_tag(path, &sha, &name, &message)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn list_checkpoints(path: PathBuf) -> Result<Vec<recovery::Checkpoint>, String> {
+    tauri::async_runtime::spawn_blocking(move || recovery::list(&path))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn restore_checkpoint(
+    app: tauri::AppHandle,
+    path: PathBuf,
+    reference: String,
+    branch: String,
+) -> Result<String, String> {
+    mutate(app, path, move |path| {
+        recovery::restore_branch(path, &reference, &branch)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn preview_squash(path: PathBuf, first: String) -> Result<recovery::SquashPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || recovery::preview_squash(&path, &first))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn squash_commits(
+    app: tauri::AppHandle,
+    path: PathBuf,
+    first: String,
+    head: String,
+    branch: String,
+    message: String,
+) -> Result<String, String> {
+    mutate(app, path, move |path| {
+        recovery::squash(path, &first, &head, &branch, &message)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn minimal_summary(path: PathBuf) -> Result<minimal_sync::Summary, String> {
+    tauri::async_runtime::spawn_blocking(move || minimal_sync::summary(&path))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn minimal_pull(app: tauri::AppHandle, path: PathBuf) -> Result<(), String> {
+    mutate(app, path, minimal_sync::pull).await
+}
+
+#[tauri::command]
+async fn minimal_push(
+    app: tauri::AppHandle,
+    path: PathBuf,
+    selected: Vec<String>,
+    message: String,
+) -> Result<String, String> {
+    mutate(app, path, move |path| {
+        minimal_sync::push(path, &selected, &message)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn minimal_identity(
+    app: tauri::AppHandle,
+    path: PathBuf,
+    name: String,
+    email: String,
+) -> Result<(), String> {
+    mutate(app, path, move |path| {
+        minimal_sync::save_identity(path, &name, &email)
+    })
+    .await
+}
+
+#[tauri::command]
+fn remove_project(
+    state: tauri::State<'_, Registry>,
+    path: PathBuf,
+) -> Result<Vec<Project>, String> {
+    let projects = projects::remove_project(&state.0.lock().map_err(|error| error.to_string())?, &path)?;
+    Ok(projects::refresh_providers(projects))
+}
+
+#[tauri::command]
+async fn demo_ci_commit(path: PathBuf) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let output = Command::new("git")
+            .args(["config", "--local", "--get", "progressive-delivery.demo-ci-commit"])
+            .current_dir(path)
+            .output()
+            .map_err(|error| error.to_string())?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let sha = String::from_utf8_lossy(&output.stdout);
+        let sha = sha.trim();
+        Ok((matches!(sha.len(), 40 | 64) && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .then(|| sha.to_owned()))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn collaboration_remotes(path: PathBuf) -> Result<Vec<collaboration::Repository>, String> {
+    tauri::async_runtime::spawn_blocking(move || collaboration::remotes(&path))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn collaboration_runs(
+    path: PathBuf,
+    remote: String,
+    commit: Option<String>,
+) -> Result<Vec<collaboration::Item>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        collaboration::runs(
+            &collaboration::repository(&path, &remote)?,
+            commit.as_deref(),
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn collaboration_pulls(
+    path: PathBuf,
+    remote: String,
+) -> Result<Vec<collaboration::Item>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        collaboration::pull_requests(&collaboration::repository(&path, &remote)?)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn collaboration_jobs(
+    path: PathBuf,
+    remote: String,
+    run: String,
+) -> Result<Vec<collaboration::Item>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        collaboration::jobs(&collaboration::repository(&path, &remote)?, &run)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn collaboration_artifacts(
+    path: PathBuf,
+    remote: String,
+    run: String,
+) -> Result<Vec<collaboration::Item>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        collaboration::artifacts(&collaboration::repository(&path, &remote)?, &run)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn collaboration_logs(
+    path: PathBuf,
+    remote: String,
+    run: String,
+    job: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        collaboration::logs(&collaboration::repository(&path, &remote)?, &run, &job)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn collaboration_control(
+    path: PathBuf,
+    remote: String,
+    run: String,
+    action: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        collaboration::control_run(&collaboration::repository(&path, &remote)?, &run, &action)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn open_collaboration_link(link: String) -> Result<(), String> {
+    let url = url::Url::parse(&link).map_err(|error| error.to_string())?;
+    if url.scheme() != "https"
+        || !matches!(
+            url.host_str(),
+            Some("github.com" | "bitbucket.org" | "gitlab.com")
+        )
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return Err("Collegamento al provider non valido.".into());
+    }
+    platform::open_url(url.as_str())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(Terminals::default())
@@ -443,11 +744,34 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             choose_folder,
             list_projects,
+            remove_project,
+            minimal_summary,
+            minimal_pull,
+            minimal_push,
+            minimal_identity,
             scan_repositories,
             import_repositories,
             move_project,
             clone_repository,
+            initialize_repository,
             read_graph,
+            demo_ci_commit,
+            collaboration_remotes,
+            rollout::demo_rollout,
+            collaboration_runs,
+            collaboration_pulls,
+            collaboration_jobs,
+            collaboration_artifacts,
+            collaboration_logs,
+            collaboration_control,
+            open_collaboration_link,
+            read_commit_tags,
+            list_checkpoints,
+            restore_checkpoint,
+            preview_squash,
+            squash_commits,
+            create_tag,
+            read_commit_parents,
             read_commit_files,
             list_stashes,
             preview_stash,
@@ -465,6 +789,7 @@ pub fn run() {
             preview_merge,
             read_merge_state,
             start_merge,
+            start_rebase,
             start_cherry_pick,
             start_revert,
             read_conflict,

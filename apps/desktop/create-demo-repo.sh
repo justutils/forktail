@@ -28,6 +28,14 @@ git -C "$repo" switch -q main
 printf 'timeout=60\n' > "$repo/settings.conf"
 git -C "$repo" commit -qam 'Imposta il timeout a 60 secondi'
 
+git -C "$repo" switch -qc feature/squash
+printf 'Prima modifica locale\n' > "$repo/squash.txt"
+git -C "$repo" add squash.txt
+git -C "$repo" commit -qm 'Aggiunge un appunto'
+printf 'Seconda modifica locale\n' >> "$repo/squash.txt"
+git -C "$repo" commit -qam 'Completa l’appunto'
+git -C "$repo" switch -q main
+
 git -C "$repo" worktree add -qb prova "$linked"
 printf '\nAppunti di lavoro salvati nello stash.\n' >> "$repo/README.md"
 printf 'Promemoria locale\n' > "$repo/notes.txt"
@@ -37,5 +45,6 @@ git init -q --bare -b main "$origin"
 git -C "$repo" remote add origin "$origin"
 git -C "$repo" push -qu origin main
 git -C "$repo" push -q origin feature/docs feature/timeout
+git -C "$repo" config --local progressive-delivery.demo-ci-commit "$(git -C "$repo" rev-parse HEAD)"
 
 printf 'Repository: %s\nWorktree di prova: %s\nRemote locale: %s\n' "$repo" "$linked" "$origin"

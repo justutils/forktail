@@ -1,4 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { icon } from './icons';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 
@@ -73,7 +74,8 @@ export function showTerminal(host: HTMLElement, path?: string) {
       const selected = program === tab.program && !!session;
       const status = session?.status;
       const state = session?.ended ? 'Terminata' : status ? statusLabels[status] : null;
-      tab.button.textContent = !session ? 'Apri ' + label : state ? label + ' · ' + state : '● ' + label;
+      tab.button.replaceChildren(icon(tab.program === 'shell' ? 'terminal' : tab.program),
+        !session ? 'Apri ' + label : state ? label + ' · ' + state : label);
       tab.button.dataset.agentStatus = session?.ended ? '' : status ?? '';
       tab.button.setAttribute('aria-pressed', String(selected));
       if (session) session.element.hidden = !selected;

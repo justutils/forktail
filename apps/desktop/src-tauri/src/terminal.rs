@@ -16,6 +16,7 @@ pub enum Program {
 impl Program {
     pub fn executable(&self) -> String {
         match self {
+            Self::Shell if cfg!(windows) => std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into()),
             Self::Shell => std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()),
             Self::Codex => "codex".into(),
             Self::Claude => "claude".into(),

@@ -74,6 +74,8 @@ pub fn graph(path: &Path, offset: usize) -> Result<GraphPage, String> {
     let max = format!("--max-count={}", PAGE_SIZE + 1);
     let mut args = vec![
         "log",
+        "--exclude=refs/stash",
+        "--exclude=refs/progressive-delivery/recovery/*",
         "--all",
         "--graph",
         "--no-color",
@@ -157,4 +159,41 @@ pub fn patch(path: &Path, sha: &str, file: &str) -> Result<String, String> {
             file,
         ],
     )
+}
+
+pub fn tags_at(path: &Path, sha: &str) -> Result<Vec<String>, String> {
+    check_sha(sha)?;
+    Ok(run_git(path, &["tag", "--points-at", sha])?
+        .lines()
+        .map(str::to_owned)
+        .collect())
+}
+
+pub fn create_tag(path: &Path, sha: &str, name: &str, message: &str) -> Result<String, String> {
+    check_sha(sha)?;
+    if name.is_empty() || name.starts_with('-') {
+        return Err("Nome del tag non valido.".into());
+    }
+    run_git(path, &["check-ref-format", &format!("refs/tags/{name}")])?;
+    let mut args = vec!["tag"];
+    if !message.trim().is_empty() {
+        args.extend(["--annotate", "--message", message]);
+    }
+    args.extend(["--", name, sha]);
+    run_git_write(path, &args)
+}
+
+pub fn parents(path: &Path, sha: &str) -> Result<Vec<String>, String> {
+    check_sha(sha)?;
+    Ok(run_git(path, &["show", "-s", "--format=%P", sha])?
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect())
+}
+
+pub fn parent(path: &Path, sha: &str, number: usize) -> Result<String, String> {
+    number
+        .checked_sub(1)
+        .and_then(|index| parents(path, sha).ok()?.into_iter().nth(index))
+        .ok_or("Genitore del commit non valido.".into())
 }

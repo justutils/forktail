@@ -1,24 +1,29 @@
-:root { color-scheme: dark; font: 14px system-ui, sans-serif; background: #101923; color: #e8f0f8; }
+:root { color-scheme: dark; font: 14px system-ui, sans-serif; background: #0f1823; color: #e8f0f8; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; display: flex; flex-direction: column; height: 100vh; }
 header, .dialog-header, .dialog-footer, .actions, .folder, .candidate, .project-row { display: flex; align-items: center; gap: .6rem; }
-header { padding: .8rem 1rem; border-bottom: 1px solid #34465b; }
-.workspace { display: flex; flex: 1; min-height: 0; overflow: auto; }
-aside { width: 285px; padding: 1rem; background: #172433; border-right: 1px solid #34465b; }
+header { padding: .46rem .9rem; border-bottom: 1px solid #34465b; background: #152130; }
+.workspace { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+#sidebar { flex: 0 0 clamp(190px, 24vw, 280px); min-width: 0; overflow: auto; padding: .9rem; background: #161f2b; border-right: 1px solid #34465b; }
 aside .actions { align-items: stretch; flex-direction: column; margin-bottom: 1rem; }
-main { flex: 1; padding: 2rem; }
+main { flex: 1; }
 button, input { padding: .55rem .75rem; border: 1px solid #415771; background: #213248; border-radius: .45rem; color: inherit; font: inherit; }
 button { cursor: pointer; }
 button:disabled { opacity: .58; cursor: default; }
 button:hover:not(:disabled), button[aria-pressed=true] { background: #314c69; }
 .project { flex: 1; min-width: 0; display: flex; align-items: center; gap: .6rem; text-align: left; overflow-wrap: anywhere; }
-.project-row { margin: .35rem 0; }
+.project-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; margin: .35rem 0; }
+.project-row > .project-menu { grid-column: 3; grid-row: 1; }
+.project-row > .pending-badge { grid-column: 2; grid-row: 1; }
+.project-row > .agent-badges { grid-area: 2 / 1 / 3 / -1; padding-inline-start: .65rem; flex-wrap: wrap; }
+.project-row > .agent-badges:empty { display: none; }
 summary { cursor: pointer; padding: .5rem 0; font-weight: 600; }
-.provider { flex: 0 0 auto; width: 2.25em; text-align: center; border-radius: .3rem; padding: .12rem; font-size: .8rem; font-weight: 750; background: #36475a; }
-.provider[data-provider=Bitbucket] { background: #1958a7; }
-.provider[data-provider=GitLab] { background: #824019; }
-.provider[data-provider=GitHub] { background: #474580; }
+.provider { flex: 0 0 auto; display: inline-flex; align-items: center; gap: .25rem; color: #a8bacd; }
+.provider-name { padding: .12rem .32rem; border-radius: .3rem; font-size: .7rem; font-weight: 650; background: #28394b; }
+.provider[data-provider="Bitbucket"] .provider-name { background: #173654; color: #a4d2ff; }
+.provider[data-provider="GitLab"] .provider-name { background: #4b3026; color: #ffc3a2; }
+.provider[data-provider="GitHub"] .provider-name { background: #37324d; color: #dfd5ff; }
 dialog { width: min(640px, 94vw); border: 1px solid #4a6179; background: #172433; border-radius: .9rem; padding: 1.3rem; }
 dialog::backdrop { background: #080e17b8; }
 .dialog-header, .dialog-footer { justify-content: space-between; }
@@ -33,15 +38,55 @@ form > label { display: grid; gap: .4rem; margin-top: 1rem; }
 .primary:hover:not(:disabled) { background: #b2efe5; }
 #error, #app-error { color: #ffb4a9; white-space: pre-wrap; }
 main { min-width: 0; }
-.history-layout { display: flex; gap: 1rem; align-items: flex-start; }
-.graph, .commit-detail { flex: 1; min-width: 0; overflow: auto; }
-.graph-row { display: flex; align-items: center; min-height: 1.3rem; gap: .45rem; }
-.graph-row button { max-width: 100%; text-align: left; margin: .1rem 0; }
-.lanes { white-space: pre; font: 15px monospace; color: #8de1d5; }
-.commit-detail { padding: 1rem; background: #172433; border: 1px solid #34465b; border-radius: .5rem; }
+.repository-workspace { display: flex; flex-direction: column; overflow: hidden; }
+.repository-toolbar { flex-shrink: 0; padding: .85rem 1.25rem .45rem; background: #141e2a; }
+.repository-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: .4rem 1rem; }
+#repository-provider:empty { display: none; }
+#repository-provider { align-self: center; }
+.repository-heading h1 { margin: 0; font-size: 1.25rem; }
+#path { margin: 0; color: #a8bacd; overflow-wrap: anywhere; font-size: .82rem; }
+#path:empty, #app-error:empty, #worktrees:empty, .history-status:empty { display: none; }
+.repository-toolbar .branch-controls { margin: .45rem 0; }
+#workspace-views {
+  display: flex; flex: 0 0 auto; gap: .25rem; padding: .15rem .9rem 0;
+  border-bottom: 1px solid #34465b; background: #141e2a; overflow-x: auto;
+}
+#workspace-views button { border: 0; border-radius: .35rem .35rem 0 0; background: transparent; white-space: nowrap; }
+#workspace-views button:hover { background: #213248; }
+#workspace-views button[aria-pressed=true] { box-shadow: inset 0 -2px #8de1d5; background: #203242; }
+.workspace-pane { min-height: 0; overflow: auto; flex: 1; padding: .9rem 1.25rem; }
+#history { display: flex; flex-direction: column; overflow: hidden; }
+.history-heading { font-size: .95rem; margin: 0 0 .6rem; }
+.history-status { margin: 0 0 .6rem; color: #f6bd71; }
+.history-layout { display: flex; align-items: stretch; flex: 1; min-height: 0; }
+.graph, .commit-detail { min-width: 0; overflow: auto; scrollbar-gutter: stable; }
+.graph { flex: 1; }
+.graph-row { display: flex; align-items: center; min-height: 32px; gap: .45rem; }
+.graph-transition { min-height: 13px; height: 13px; }
+.graph-gutter { flex: 0 0 var(--lane-width, 26px); align-self: stretch; position: relative; }
+.graph-lanes { display: block; position: absolute; height: 100%; top: 0; left: 0; }
+.graph-lanes path { fill: none; stroke-width: 1.75; vector-effect: non-scaling-stroke; }
+.graph-lanes circle { stroke: #0f1823; stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+.graph-row button {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: .45rem;
+  text-align: left; padding: .35rem .45rem; background: transparent; border-color: transparent;
+}
+.graph-row button:hover, .graph-row button[aria-pressed=true] { background: #26394b; }
+.commit-subject, .commit-refs { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.commit-refs { font-size: .76rem; color: #9ce4d8; max-width: 35%; }
+.commit-hash { flex-shrink: 0; margin-left: auto; color: #a8bacd; font-size: .8rem; }
+.commit-detail { flex: 0 0 clamp(280px, 40%, 530px); padding: .85rem; background: #172433; border-left: 1px solid #34465b; }
+.commit-detail h2 { margin: 0 0 .35rem; font-size: 1rem; overflow-wrap: anywhere; }
+.close-detail { float: right; padding: .15rem .55rem; margin-left: .4rem; }
+.commit-detail .actions { flex-wrap: wrap; margin: .65rem 0; }
 .files { display: grid; gap: .4rem; }
 .files button { text-align: left; overflow-wrap: anywhere; }
 .commit-detail pre { overflow: auto; max-height: 55vh; }
+@media (max-width: 790px) {
+  #history { overflow: auto; }
+  .history-layout { display: block; }
+  .commit-detail { border-left: 0; border-top: 1px solid #34465b; }
+}
 .added { color: #9ee9cc; }
 .removed { color: #ffb4a9; }
 
@@ -88,3 +133,75 @@ button[data-agent-status="waiting"] { border-color: #f6bd71; color: #f6bd71; }
 #agent-attention summary { color: #f6bd71; }
 .stash-panel { margin: .65rem 0; border-top: 1px solid #34465b; padding-top: .3rem; }
 .stash-panel select { max-width: 100%; }
+
+#minimal-toggle { margin-left: auto; }
+#minimal-view { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+.minimal-header { display: flex; align-items: center; gap: .85rem; padding: .55rem 1rem; border-bottom: 1px solid #34465b; }
+.minimal-header h1 { font-size: 1.12rem; margin: 0; }
+.minimal-menu { position: relative; }
+.minimal-menu summary { cursor: pointer; list-style: none; padding: .3rem .5rem; }
+.minimal-menu > div { position: absolute; z-index: 3; background: #172433; border: 1px solid #415771; padding: .4rem; border-radius: .45rem; width: max-content; }
+.minimal-menu button { display: block; width: 100%; text-align: left; }
+#minimal-view ul { list-style: none; padding: 0; flex: 1; overflow: auto; }
+#minimal-view li { display: flex; align-items: center; gap: .55rem; padding: .65rem 1rem; border-bottom: 1px solid #34465b; }
+#minimal-view li strong { flex: 1; overflow-wrap: anywhere; }
+.minimal-status { margin: 0; min-height: 2rem; padding: .5rem 1rem; border-top: 1px solid #34465b; }
+dialog > label, dialog > details label { display: block; margin: .5rem 0; }
+dialog > label input:not([type=checkbox]) { display: block; width: 100%; }
+dialog > details pre { overflow: auto; white-space: pre-wrap; max-height: 24vh; }
+.collaboration { margin: .6rem 0; }
+.ci-row { flex-wrap: wrap; gap: .45rem; margin: .3rem 0; }
+.ci-row span { color: #a8bacd; }
+.ci-log { background: #111b26; max-height: 32vh; overflow: auto; padding: .6rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.project-menu { position: relative; }
+.project-menu > summary { list-style: none; cursor: pointer; padding: .35rem .6rem; }
+.project-menu > summary::-webkit-details-marker { display: none; }
+.project-menu > div {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  display: grid;
+  gap: .35rem;
+  padding: .4rem;
+  background: #172330;
+  border: 1px solid #405973;
+  border-radius: .4rem;
+  white-space: nowrap;
+}
+
+.app-mark { display: grid; place-items: center; width: 1.8rem; height: 1.8rem; border-radius: .4rem; background: #204440; color: #a3e8da; font-size: 1.3rem; }
+.project-library { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: 0 0 .65rem; border-bottom: 1px solid #34465b; }
+.project-library h2 { font-size: .92rem; margin: 0; font-weight: 650; }
+.library-menu > summary { border: 1px solid #415771; border-radius: .4rem; background: #213248; padding: .12rem .55rem; font-size: 1.15rem; }
+.project-menu > summary:hover { background: #314c69; border-radius: .35rem; }
+.project-menu > div button { text-align: left; }
+#projects > details > summary { font-size: .82rem; color: #a8bacd; }
+.project-row .project { background: transparent; border-color: transparent; }
+.project-row .project:hover, .project-row .project[aria-pressed=true] { background: #26394b; border-color: #34465b; }
+.repository-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 0 1rem; }
+.repository-controls select { max-width: 15rem; border-radius: .4rem; }
+.repository-controls summary { font-size: .84rem; color: #b8cada; }
+#current-branch { font-size: .84rem; font-weight: 550; }
+.branch-create > div { flex-wrap: wrap; }
+#working-copy > div > details, #delivery > div > details { border-bottom: 1px solid #34465b; padding: .35rem 0 .75rem; }
+button:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid #8de1d5; outline-offset: 2px; }
+
+.ui-icon { display: inline-block; width: 1.15em; height: 1.15em; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; vertical-align: -.2em; }
+button > .ui-icon { margin-inline-end: .42em; }
+.close-detail > .ui-icon, .agent-indicator > .ui-icon { margin-inline-end: 0; }
+.project-menu > summary { display: flex; align-items: center; justify-content: center; }
+.project-menu > summary .ui-icon { width: 1.1rem; height: 1.1rem; }
+.provider .ui-icon { width: 1.1rem; height: 1.1rem; }
+.app-mark .ui-icon { width: 1.15rem; height: 1.15rem; }
+#workspace-views button .ui-icon { color: #9aadc4; }
+#workspace-views button[aria-pressed=true] .ui-icon { color: #8de1d5; }
+.agent-indicator { position: relative; padding: 0 .32rem; }
+.agent-indicator .ui-icon { width: 1.15rem; height: 1.15rem; }
+.icon-claude { color: #f5ad87; }
+.icon-codex { color: #b7cfef; }
+
+.provider .provider-logo { fill: currentColor; stroke: none; }
+.provider[data-provider="GitHub"] .provider-logo { color: #edf2f8; }
+.provider[data-provider="Bitbucket"] .provider-logo { color: #75baff; }
+.provider[data-provider="GitLab"] .provider-logo { color: #ffab74; }

@@ -139,9 +139,17 @@ export function showChanges(host: HTMLElement, branchControls: HTMLElement, path
   const name = node('input');
   name.placeholder = 'Nome del nuovo branch';
   name.setAttribute('aria-label', 'Nome del nuovo branch');
-  branchControls.append(branch, switchButton, name, actionButton('Crea branch', () => {
+  const newBranch = node('details');
+  newBranch.className = 'branch-create';
+  const create = actionButton('Crea branch', () => {
     if (name.value.trim()) void changeBranch('create_branch', name.value.trim());
-  }), branchMessage);
+  });
+  const creation = node('div');
+  creation.className = 'actions';
+  creation.append(name, create);
+  name.onkeydown = event => { if (event.key === 'Enter') create.click(); };
+  newBranch.append(node('summary', 'Nuovo branch…'), creation);
+  branchControls.append(branch, switchButton, newBranch, branchMessage);
   void invoke<string[]>('list_branches', { path: repo }).then(branches => {
     for (const ref of branches) {
       const name = ref.replace(/^refs\/heads\//, '');

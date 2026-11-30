@@ -1,3 +1,4 @@
+import { icon } from './icons';
 import type { Agent, AgentSession } from './terminal';
 
 const agents: Record<Agent, { name: string; shortName: string }> = {
@@ -14,7 +15,7 @@ const description = {
 function sessionButton(session: AgentSession, label: string, open: (session: AgentSession) => void) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.textContent = label;
+  button.append(icon(session.agent), label);
   button.onclick = () => open(session);
   return button;
 }
@@ -37,7 +38,7 @@ export function renderAgentBadges(
     const indicator = matches.length === 1
       ? sessionButton(matches[0], shortName, open)
       : document.createElement('summary');
-    indicator.textContent = shortName;
+    indicator.replaceChildren(icon(agent), shortName);
     indicator.className = 'agent-indicator';
     indicator.dataset.agent = agent;
     indicator.dataset.status = state;

@@ -38,6 +38,7 @@ pub enum Operation {
     Merge,
     CherryPick,
     Revert,
+    Rebase,
 }
 
 #[derive(Serialize)]
@@ -145,15 +146,48 @@ pub fn start(path: &Path, expected: &MergePreview) -> Result<MergeState, String>
     run_operation(path, &["merge", "--no-edit", "--", &live.incoming])
 }
 
+pub fn rebase(path: &Path, expected: &MergePreview) -> Result<MergeState, String> {
+    let live = preview(path, &expected.source)?;
+    if live.head != expected.head
+        || live.target != expected.target
+        || live.incoming != expected.incoming
+    {
+        return Err("Il repository è cambiato. Aggiorna il confronto prima di ribasare.".into());
+    }
+    if state(path)?.operation.is_some() {
+        return Err("Completa prima l’operazione Git in corso.".into());
+    }
+    if !run_git(path, &["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
+        return Err("Salva le modifiche locali prima del rebase.".into());
+    }
+    crate::recovery::save(path, "rebase", &live.head)?;
+    run_operation(
+        path,
+        &[
+            "rebase",
+            "--no-autostash",
+            "--no-update-refs",
+            "--rebase-merges",
+            &live.incoming,
+        ],
+    )
+}
+
 pub fn cherry_pick(path: &Path, sha: &str, target: &str) -> Result<MergeState, String> {
-    apply_commit(path, "cherry-pick", sha, target)
+    apply_commit(path, "cherry-pick", sha, target, None)
 }
 
 pub fn revert(path: &Path, sha: &str, target: &str) -> Result<MergeState, String> {
-    apply_commit(path, "revert", sha, target)
+    apply_commit(path, "revert", sha, target, None)
 }
 
-fn apply_commit(path: &Path, command: &str, sha: &str, target: &str) -> Result<MergeState, String> {
+pub fn apply_commit(
+    path: &Path,
+    command: &str,
+    sha: &str,
+    target: &str,
+    mainline: Option<usize>,
+) -> Result<MergeState, String> {
     crate::history::check_sha(sha)?;
     let branch = run_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
         .map_err(|_| "Seleziona un branch di destinazione prima di continuare.")?;
@@ -167,11 +201,25 @@ fn apply_commit(path: &Path, command: &str, sha: &str, target: &str) -> Result<M
             "Completa l’operazione Git in corso prima di applicare un altro commit.".into(),
         );
     }
-    let parents = run_git(path, &["show", "-s", "--format=%P", sha])?;
-    if parents.split_whitespace().count() > 1 {
-        return Err(
-            "Questo commit di merge richiede la scelta del genitore da usare come base.".into(),
+    let parents = crate::history::parents(path, sha)?;
+    if parents.len() > 1 {
+        let number = mainline
+            .filter(|number| (1..=parents.len()).contains(number))
+            .ok_or("Scegli il genitore da usare come base per il commit di merge.")?;
+        return run_operation(
+            path,
+            &[
+                command,
+                "--no-edit",
+                "--mainline",
+                &number.to_string(),
+                "--",
+                sha,
+            ],
         );
+    }
+    if mainline.is_some() {
+        return Err("Il commit selezionato non è un commit di merge.".into());
     }
     run_operation(path, &[command, "--no-edit", "--", sha])
 }
@@ -191,7 +239,19 @@ fn run_operation(path: &Path, args: &[&str]) -> Result<MergeState, String> {
 }
 
 pub fn state(path: &Path) -> Result<MergeState, String> {
-    let operation = if run_git(path, &["rev-parse", "--verify", "MERGE_HEAD"]).is_ok() {
+    let rebase_active = ["rebase-merge", "rebase-apply"].iter().any(|name| {
+        run_git(
+            path,
+            &["rev-parse", "--path-format=absolute", "--git-path", name],
+        )
+        .is_ok_and(|directory| {
+            let directory = Path::new(directory.trim_end_matches('\n'));
+            directory.is_dir() && (*name != "rebase-apply" || !directory.join("applying").exists())
+        })
+    });
+    let operation = if rebase_active {
+        Some(Operation::Rebase)
+    } else if run_git(path, &["rev-parse", "--verify", "MERGE_HEAD"]).is_ok() {
         Some(Operation::Merge)
     } else if run_git(path, &["rev-parse", "--verify", "CHERRY_PICK_HEAD"]).is_ok() {
         Some(Operation::CherryPick)
@@ -300,6 +360,7 @@ pub fn finish(path: &Path, expected: Option<Operation>) -> Result<MergeState, St
         Some(Operation::Merge) => &["commit", "--no-edit"],
         Some(Operation::CherryPick) => &["-c", "core.editor=true", "cherry-pick", "--continue"],
         Some(Operation::Revert) => &["-c", "core.editor=true", "revert", "--continue"],
+        Some(Operation::Rebase) => &["-c", "core.editor=true", "rebase", "--continue"],
         None => return Err("Nessuna operazione in corso.".into()),
     };
     with_output(path, run_git_write(path, args)?)
@@ -314,6 +375,7 @@ pub fn abort(path: &Path, expected: Option<Operation>) -> Result<MergeState, Str
         Some(Operation::Merge) => &["merge", "--abort"],
         Some(Operation::CherryPick) => &["cherry-pick", "--abort"],
         Some(Operation::Revert) => &["revert", "--abort"],
+        Some(Operation::Rebase) => &["rebase", "--abort"],
         None => return Err("Nessuna operazione in corso.".into()),
     };
     with_output(path, run_git_write(path, args)?)

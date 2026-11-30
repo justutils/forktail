@@ -4,7 +4,7 @@ import { conflictBlocks } from './conflict-blocks';
 
 type Commit = { sha: string; subject: string };
 type Preview = { source: string; target: string; base: string; commits: Commit[]; blockers: string[]; warnings: string[]; prediction: string };
-type State = { operation: 'merge' | 'cherry_pick' | 'revert' | null; status: 'idle' | 'conflict' | 'resolved'; files: string[] };
+type State = { operation: 'merge' | 'cherry_pick' | 'revert' | 'rebase' | null; status: 'idle' | 'conflict' | 'resolved'; files: string[] };
 type Versions = { current: string | null; incoming: string | null; result: string | null };
 type View = 'comparison' | 'conflicts' | 'attention';
 function operationName(operation: State['operation']) {
@@ -140,6 +140,15 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
         else showView();
       }), true);
       merge.disabled = !!preview.blockers.length;
+      const rebase = button('Ribasa ' + target + ' su ' + branchName(source) + '…', () => void guard(async () => {
+        if (!window.confirm('Ribasare ' + target + ' su ' + branchName(source) + '? I commit ribasati avranno nuovi identificatori.')) return;
+        const result = await logGit<State>(repo, 'git rebase · ' + target + ' su ' + branchName(source),
+          'start_rebase', { path: repo, preview });
+        refreshHistory();
+        if (result.status !== 'idle') await conflicts();
+        else showView();
+      }));
+      rebase.disabled = preview.source === preview.target;
       const grid = element('div');
       grid.className = 'merge-grid';
       const commits = element('div');
@@ -148,7 +157,7 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
       grid.append(commits, files, diff);
       contents.append(heading, element('p', preview.commits.length + ' commit in ingresso · Merge standard · ' + preview.prediction),
         ...preview.blockers.map(reason => element('p', reason)),
-        ...preview.warnings.map(reason => element('p', reason)), details, merge);
+        ...preview.warnings.map(reason => element('p', reason)), details, merge, rebase);
       if (preview.blockers.length) contents.append(button('Aggiorna confronto', () => void load()));
       contents.append(grid);
       let selection = 0;
@@ -241,7 +250,7 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
         status.textContent = '';
         showBlocks();
       };
-      for (const [label, text] of [['Destinazione', versions.current], ['Sorgente', versions.incoming]] as const) {
+      for (const [label, text] of [[operation === 'rebase' ? 'Base del rebase' : 'Destinazione', versions.current], [operation === 'rebase' ? 'Commit in applicazione' : 'Sorgente', versions.incoming]] as const) {
         const side = element('div');
         side.append(element('h3', label), element('pre', text ?? 'File eliminato'), button('Usa ' + label.toLowerCase(), () => {
           remove = text === null;

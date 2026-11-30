@@ -31,7 +31,26 @@ fn history_keeps_file_names_and_reads_the_selected_patch() {
             "First change",
         ],
     );
+    fs::write(path.join("space [file].txt"), "local edit\n").unwrap();
+    fs::write(path.join("untracked.txt"), "local file\n").unwrap();
+    git(
+        &path,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "stash",
+            "push",
+            "--quiet",
+            "--include-untracked",
+        ],
+    );
     let page = graph(&path, 0).unwrap();
+    assert_eq!(
+        page.lines.iter().filter(|line| line.sha.is_some()).count(),
+        1
+    );
     let sha = page
         .lines
         .iter()

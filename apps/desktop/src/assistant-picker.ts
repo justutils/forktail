@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { icon, type Icon } from './icons';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { onSettingsChange, settings, type AiProviderId } from './settings';
-import { aiProfile, levelNames, type Level } from './ai-profiles';
+import { aiProfile, type Level } from './ai-profiles';
 
 export type Assistant = { id: AiProviderId; name: string; path: string | null; cloud: boolean };
 let detected: Promise<Assistant[]> | undefined;
@@ -31,7 +31,7 @@ export function confirmCloud(assistant: Assistant, what: string) {
 type Options = {
   /** Remembers the chosen assistant separately for each action. */
   action: string;
-  /** Text of the main button for the chosen assistant; omit for an icon-only button. */
+  /** Text of the main button; omit for an icon-only button. The assistant is shown by its icon. */
   label?: (assistant: Assistant) => string;
   /** Only assistants able to edit files (agent CLIs). */
   agentsOnly?: boolean;
@@ -58,11 +58,6 @@ export function assistantButton(options: Options) {
   pick.append(icon('caret'));
   pick.setAttribute('aria-label', 'Scegli l’assistente');
   group.append(main, pick);
-  /** Model and effort in use, for the caller to show near the button. */
-  const caption = document.createElement('span');
-  caption.className = 'assistant-caption';
-  const captionText = document.createElement('span');
-  caption.append(captionText);
   let assistants: Assistant[] = [];
   let chosen: Assistant | undefined;
   let busy = false;
@@ -81,18 +76,10 @@ export function assistantButton(options: Options) {
     }
     main.replaceChildren(mark);
     if (options.label) main.append(chosen ? options.label(chosen) : options.label({ id: 'claude', name: 'un agente', path: null, cloud: true }));
+    // Model and effort are listed only in the menu, to keep the button short.
     const profile = chosen ? aiProfile(chosen.id, options.level) : undefined;
-    if (options.label && chosen) {
-      const detail = document.createElement('small');
-      detail.className = 'assistant-detail';
-      detail.textContent = profile!.label;
-      main.append(detail);
-    }
-    captionText.textContent = chosen ? `${chosen.name} · ${profile!.label}` : '';
-    caption.hidden = !chosen;
-    caption.title = chosen ? `Livello ${levelNames[options.level].toLowerCase()}: ${profile!.label}` : '';
     main.title = chosen
-      ? (options.label ? options.label(chosen) : 'Usa ' + chosen.name) + ' · ' + profile!.label
+      ? (options.label ? options.label(chosen) + ' con ' + chosen.name : 'Usa ' + chosen.name) + ' · ' + profile!.label
       : 'Nessun assistente disponibile: installalo o attivalo nelle Impostazioni';
     main.setAttribute('aria-label', main.title);
     pick.title = chosen ? 'Assistente: ' + chosen.name + ' · cambia' : 'Nessun assistente';
@@ -139,7 +126,6 @@ export function assistantButton(options: Options) {
 
   return {
     element: group,
-    caption,
     /** Model and effort for the chosen assistant. */
     profile: () => (chosen ? aiProfile(chosen.id, options.level) : undefined),
     /** Disables the main action, e.g. when there is nothing to send. */

@@ -553,6 +553,8 @@ dialog > details pre { overflow: auto; white-space: pre-wrap; max-height: 24vh; 
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
 }
 #minimal-view li strong { flex: 1; font-weight: 600; overflow-wrap: anywhere; }
+.minimal-actions { display: flex; gap: .25rem; flex: 0 0 auto; }
+.minimal-sync { width: 34px; height: 30px; min-height: 30px; }
 .minimal-status { margin: 0; min-height: 32px; padding: .45rem 1rem; color: var(--text-muted); background: var(--surface); border-top: 1px solid var(--border); }
 
 @media (max-width: 860px) {
@@ -1252,14 +1254,6 @@ button.file-name { align-items: center; }
 .commit-suggest .assistant-spark { background: var(--bg); }
 .assistant-button.working .assistant-mark { animation: pulse 1s ease-in-out infinite; }
 
-/* Model and effort shown next to AI actions */
-.assistant-main:has(.assistant-detail) { flex-direction: row; }
-.assistant-detail { margin-left: .2rem; padding: 1px 6px; border-radius: 8px; background: var(--raised); color: var(--text-muted); font-size: calc(11 * var(--u)); font-weight: 500; }
-.assistant-caption { display: inline-flex; align-items: center; gap: .35rem; min-width: 0; color: var(--text-faint); font-size: calc(11.5 * var(--u)); overflow: hidden; white-space: nowrap; }
-.assistant-caption > span { overflow: hidden; text-overflow: ellipsis; }
-.assistant-caption .ui-icon { width: 12px; height: 12px; color: var(--accent); flex: 0 0 auto; }
-.commit-foot .commit-sign { margin-right: 0; }
-.commit-ai-caption { flex: 1; justify-content: flex-end; padding-right: .3rem; }
 .banner-agent { display: inline-flex; align-items: center; gap: .35rem; margin-top: .15rem; color: var(--text) !important; font-weight: 500; }
 .banner-agent .ui-icon { width: 13px; height: 13px; color: var(--accent); }
 .banner-agent[data-state=working] .ui-icon, .banner-agent[data-state=started] .ui-icon { animation: pulse 1.2s ease-in-out infinite; }

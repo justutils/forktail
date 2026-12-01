@@ -335,7 +335,7 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
       agentsOnly: true,
       level: 'balanced',
       className: 'delegate-button',
-      label: agent => 'Delega a ' + agent.name,
+      label: () => 'Delega all’IA',
       run: agent => {
         try {
           const started = delegateConflicts(repo, name, state.files, agent);

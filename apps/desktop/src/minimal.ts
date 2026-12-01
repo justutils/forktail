@@ -1,9 +1,11 @@
 import { invoke } from '@tauri-apps/api/core';
 import { statusFromLabel, syncSheet } from './sync-sheet';
+import { icon } from './icons';
 
 type Project = { path: string; name: string };
 type File = { path: string; status: string };
 type Summary = { files: File[]; remote: boolean; outgoing: boolean; identity: boolean };
+type SyncStatus = { ahead: number; behind: number };
 
 type Actions = {
   clone: () => void;
@@ -23,6 +25,18 @@ function button(text: string, action: () => void) {
   node.type = 'button';
   node.onclick = action;
   return node;
+}
+
+/** Arrow icon button with a count badge, like the sync buttons of the full view. */
+function syncButton(glyph: 'pull' | 'push', label: string, action: () => void) {
+  const node = button('', action);
+  node.className = 'sync-button minimal-sync';
+  node.setAttribute('aria-label', label);
+  node.title = label;
+  const count = element('span');
+  count.className = 'sync-count';
+  node.append(icon(glyph), count);
+  return { node, count };
 }
 
 function field(label: string, value = '', type = 'text') {
@@ -93,17 +107,40 @@ export function showMinimal(host: HTMLElement, projects: Project[], actions: Act
     const row = element('li');
     const name = element('strong', project.name);
     name.title = project.path;
-    const pull = button('Pull', () => void runPull());
-    const push = button('Push', () => void showPush());
+    const pullButton = syncButton('pull', 'Pull', () => void runPull());
+    const pushButton = syncButton('push', 'Push', () => void showPush());
+    const pull = pullButton.node;
+    const push = pushButton.node;
     pull.disabled = true;
     let busy = false;
     let hasRemote = false;
-    row.append(name, pull, push);
+    const actions = element('span');
+    actions.className = 'minimal-actions';
+    actions.append(pull, push);
+    row.append(name, actions);
     list.append(row);
-    void invoke<Summary>('minimal_summary', { path: project.path }).then(snapshot => {
-      hasRemote = snapshot.remote;
-      if (!busy) pull.disabled = !hasRemote;
-    }).catch(() => {});
+    void refresh();
+
+    /** Badges: commits to receive (as of the last fetch), and files plus commits to send. */
+    async function refresh() {
+      try {
+        const [snapshot, sync] = await Promise.all([
+          invoke<Summary>('minimal_summary', { path: project.path }),
+          invoke<SyncStatus>('read_sync_status', { path: project.path }).catch(() => ({ ahead: 0, behind: 0 })),
+        ]);
+        if (!row.isConnected) return;
+        hasRemote = snapshot.remote;
+        if (!busy) pull.disabled = !hasRemote;
+        const files = snapshot.files.length;
+        pullButton.count.textContent = sync.behind ? String(sync.behind) : '';
+        pull.title = sync.behind ? `Pull · ${sync.behind} commit da ricevere` : 'Pull';
+        const outgoing = files + sync.ahead;
+        pushButton.count.textContent = outgoing ? String(outgoing) : '';
+        push.title = 'Push' + (files ? ` · ${files} file modificati` : '') + (sync.ahead ? ` · ${sync.ahead} commit da inviare` : '');
+      } catch {
+        // The row keeps its buttons; errors show up when the user acts.
+      }
+    }
 
     async function runPull() {
       if (busy) return;
@@ -120,6 +157,7 @@ export function showMinimal(host: HTMLElement, projects: Project[], actions: Act
         busy = false;
         push.disabled = false;
         pull.disabled = !hasRemote;
+        void refresh();
       }
     }
 
@@ -132,7 +170,7 @@ export function showMinimal(host: HTMLElement, projects: Project[], actions: Act
         if (!row.isConnected) return;
         hasRemote = snapshot.remote;
         pull.disabled = !hasRemote;
-        pushDialog(project, snapshot, message => { status.textContent = project.name + ' · ' + message; });
+        pushDialog(project, snapshot, message => { status.textContent = project.name + ' · ' + message; void refresh(); });
       } catch (error) {
         explain('Impossibile aprire Push', error);
       } finally {

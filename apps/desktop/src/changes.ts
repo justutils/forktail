@@ -326,9 +326,7 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     commit.oninput = () => { drafts.set(repo, commit.value); update(); };
     commit.onkeydown = event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); submit.click(); } };
     update();
-    suggest.caption.classList.add('commit-ai-caption');
-    suggest.caption.prepend(icon('sparkles'));
-    foot.append(signLabel, suggest.caption, submit);
+    foot.append(signLabel, submit);
     box.append(head, field, foot);
     files.append(box);
   }

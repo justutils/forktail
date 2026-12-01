@@ -5,15 +5,26 @@ import { agentSessions, selectAgent, showTerminal, type AgentSession } from './t
 import { renderAgentAttention, renderAgentBadges } from './agent-badges';
 import { showMerge } from './merge';
 import { showChanges } from './changes';
+import { showSyncBar } from './sync-bar';
 import { showOutput } from './output';
 import { showRecovery } from './commit-tools';
 import { listWorktrees, showWorktrees } from './linked-worktrees';
 import { showMinimal } from './minimal';
 import { showCollaboration } from './collaboration';
 import { showRollout } from './rollout';
+import { showSubmodules, type Submodule } from './submodules';
 import { decorateIcons, icon, providerLogo } from './icons';
+import { makeResizable } from './resize';
+import { setupPanel, showPanel } from './bottom-panel';
+import { setupDropdowns } from './dropdowns';
+import { applySettings, onSettingsChange, rowHeight, settings } from './settings';
+import { openSettings } from './settings-view';
+import { setRowHeight } from './graph-lanes';
 import './style.css';
 
+applySettings();
+setupDropdowns();
+setRowHeight(rowHeight());
 decorateIcons();
 
 type Project = { path: string; name: string; group: string; provider: string };
@@ -42,9 +53,14 @@ let activeWorktree: string | undefined;
 const worktreeProjects = new Map<string, string>();
 const worktreeNames = new Map<string, string>();
 
-const workspacePanes = { history: 'history', work: 'working-copy', terminal: 'terminal', delivery: 'delivery' } as const;
+const submoduleParents = new Map<string, { root: string; parent: string; entry: Submodule }>();
+const submoduleLists = new Map<string, Submodule[]>();
+const expandedSubmodules = new Set<string>(JSON.parse(localStorage.getItem('expanded-repositories') ?? '[]'));
+let submodulePath: string | undefined;
+const workspacePanes = { history: 'history', work: 'working-copy', delivery: 'delivery', submodules: 'submodules' } as const;
 type WorkspaceView = keyof typeof workspacePanes;
 let workspaceView: WorkspaceView = 'history';
+setupPanel();
 const workspaceButtons = byId('workspace-views').querySelectorAll<HTMLButtonElement>('button');
 
 function showWorkspaceView(view: WorkspaceView) {
@@ -61,13 +77,185 @@ for (const button of workspaceButtons) {
   button.onclick = () => showWorkspaceView(button.dataset.view as WorkspaceView);
 }
 document.addEventListener('show-commit-pipelines', () => showWorkspaceView('delivery'));
+document.addEventListener('app-error', event => { byId('app-error').textContent = (event as CustomEvent<string>).detail; });
+document.addEventListener('open-comparison', event => {
+  const source = (event as CustomEvent<string>).detail;
+  if (!activeWorktree) return;
+  localStorage.setItem('merge-source:' + activeWorktree, source);
+  localStorage.setItem('merge-view:' + activeWorktree, 'comparison');
+  workspaceView = 'work';
+  renderWorkspace(activeWorktree);
+});
+document.addEventListener('show-merge', () => showWorkspaceView('work'));
+document.addEventListener('show-working-copy', () => {
+  showWorkspaceView('work');
+  const panel = document.querySelector<HTMLDetailsElement>('.changes-panel');
+  if (panel) panel.open = true;
+});
+
+function openSubmodule(entry: Submodule, parent: string) {
+  if (!active || !entry.initialized) return;
+  submoduleParents.set(entry.directory, { root: active, parent, entry });
+  worktreeProjects.set(entry.directory, active);
+  worktreeNames.set(entry.directory, entry.path);
+  submodulePath = entry.directory;
+  // Keep the branch leading to the open submodule expanded in the sidebar.
+  for (let context = submoduleParents.get(entry.directory); context; context = submoduleParents.get(context.parent)) {
+    if (submoduleParents.has(context.parent)) expandedNodes.add(context.parent);
+  }
+  saveExpandedNodes();
+  showWorkspaceView('history');
+  renderWorkspace(submodulePath);
+  updateAgents();
+  refreshSubmoduleTree();
+}
+
+function showSubmoduleContext(path?: string) {
+  const host = byId('submodule-context');
+  host.replaceChildren();
+  const context = path && path === submodulePath ? submoduleParents.get(path) : undefined;
+  host.hidden = !context;
+  byId('worktrees').hidden = !!context;
+  const project = projects.find(project => project.path === active);
+  byId('title').textContent = context?.entry.path ?? project?.name ?? 'Seleziona un progetto';
+  const provider = context?.entry.provider ?? project?.provider;
+  byId('repository-provider').replaceChildren(...(provider ? [providerIcon(provider, true)] : []));
+  if (!context || !path) return;
+  const back = document.createElement('button');
+  back.textContent = 'Torna al repository padre';
+  back.onclick = () => {
+    submodulePath = submoduleParents.has(context.parent) ? context.parent : undefined;
+    showWorkspaceView('submodules');
+    renderWorkspace(context.parent);
+    refreshSubmoduleTree();
+  };
+  host.append(back);
+  void invoke<SyncCounts>('read_sync_status', { path }).then(status => {
+    if (!back.isConnected || activeWorktree !== path || status.branch) return;
+    const detached = document.createElement('span');
+    detached.className = 'submodule-detached';
+    detached.textContent = 'HEAD scollegato';
+    const branch = document.createElement('button');
+    branch.textContent = 'Crea branch da qui…';
+    branch.onclick = () => {
+      const menu = byId('sync-bar').querySelector<HTMLDetailsElement>('.branch-menu');
+      if (menu) menu.open = true;
+    };
+    host.append(detached, branch);
+  }).catch(() => {});
+}
+
+const expandedNodes = new Set<string>(JSON.parse(localStorage.getItem('expanded-submodules') ?? '[]'));
+const loadingSubmodules = new Set<string>();
+
+function saveExpandedNodes() {
+  localStorage.setItem('expanded-submodules', JSON.stringify([...expandedNodes]));
+}
+
+/** Loads the submodules of `directory` once, then redraws the sidebar tree. */
+function loadNestedSubmodules(directory: string) {
+  if (submoduleLists.has(directory) || loadingSubmodules.has(directory)) return;
+  loadingSubmodules.add(directory);
+  void invoke<Submodule[]>('list_submodules', { path: directory })
+    .then(entries => { submoduleLists.set(directory, entries); refreshSubmoduleTree(); })
+    .catch(() => { submoduleLists.set(directory, []); })
+    .finally(() => loadingSubmodules.delete(directory));
+}
+
+/** Redraws every repository's submodule tree, e.g. after opening a submodule or loading a list. */
+function refreshSubmoduleTree() {
+  for (const tree of byId('projects').querySelectorAll<HTMLDetailsElement>('[data-submodules-for]')) {
+    const parent = tree.dataset.parent;
+    if (parent) renderSubmoduleTree(tree, parent, submoduleLists.get(parent) ?? []);
+  }
+}
+
+function submoduleNode(entry: Submodule, parent: string, root: string): HTMLElement {
+  const node = document.createElement('div');
+  node.className = 'submodule-node';
+  const line = document.createElement('div');
+  line.className = 'submodule-line';
+  const nested = entry.initialized ? submoduleLists.get(entry.directory) : [];
+  if (nested === undefined) loadNestedSubmodules(entry.directory);
+  const children = nested ?? [];
+  const expanded = children.length > 0 && expandedNodes.has(entry.directory);
+  node.dataset.expanded = String(expanded);
+  if (children.length) {
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'submodule-toggle';
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.setAttribute('aria-label', (expanded ? 'Nascondi' : 'Mostra') + ' i submodule di ' + entry.path);
+    toggle.onclick = () => {
+      if (expandedNodes.has(entry.directory)) expandedNodes.delete(entry.directory);
+      else expandedNodes.add(entry.directory);
+      saveExpandedNodes();
+      node.replaceWith(submoduleNode(entry, parent, root));
+    };
+    line.append(toggle);
+  }
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'submodule-entry';
+  button.title = entry.path + (entry.initialized ? '' : ' · da inizializzare');
+  button.disabled = !entry.initialized;
+  button.setAttribute('aria-current', String(entry.directory === submodulePath));
+  button.append(providerLogo(entry.provider), entry.path.slice(entry.path.lastIndexOf('/') + 1));
+  const own = changedFiles.get(entry.directory) ?? 0;
+  let below = 0;
+  for (const [directory, count] of changedFiles) if (directory.startsWith(entry.directory + '/')) below += count;
+  const shown = expanded ? own : own + below;
+  const changes = shown ? changeBadge(shown) : undefined;
+  if (changes) changes.title = fileCount(own) + (below ? ` · ${fileCount(below)} nei suoi submodule` : '');
+  button.onclick = () => {
+    if (active === root) { openSubmodule(entry, parent); return; }
+    // Submodule of another repository: select that repository, then open the submodule.
+    active = root;
+    localStorage.setItem('active-project', root);
+    submoduleParents.set(entry.directory, { root, parent, entry });
+    worktreeProjects.set(entry.directory, root);
+    worktreeNames.set(entry.directory, entry.path);
+    submodulePath = entry.directory;
+    showWorkspaceView('history');
+    renderProjects();
+  };
+  line.append(button);
+  if (changes) line.append(changes);
+  node.append(line);
+  if (expanded) {
+    const box = document.createElement('div');
+    box.className = 'submodule-children';
+    box.append(...children.map(child => submoduleNode(child, entry.directory, root)));
+    node.append(box);
+  }
+  return node;
+}
+
+function renderSubmoduleTree(host: HTMLDetailsElement, parent: string, entries: Submodule[]) {
+  host.hidden = entries.length === 0;
+  host.dataset.parent = parent;
+  const toggle = host.previousElementSibling?.querySelector<HTMLButtonElement>('.repo-toggle');
+  if (toggle) {
+    toggle.hidden = !entries.length;
+    toggle.setAttribute('aria-expanded', String(host.open));
+    toggle.title = entries.length === 1 ? '1 submodule' : entries.length + ' submodule';
+  }
+  if (!entries.length) return;
+  // The summary stays (a <details> needs one) but is hidden: the row's caret toggles the tree.
+  const summary = document.createElement('summary');
+  summary.textContent = 'Submodule · ' + entries.length;
+  const root = host.dataset.submodulesFor!;
+  host.replaceChildren(summary, ...entries.map(entry => submoduleNode(entry, parent, root)));
+}
 
 function openAgent(project: string, session: AgentSession) {
   selectAgent(session);
-  showWorkspaceView('terminal');
+  showPanel('terminal');
   active = project;
   localStorage.setItem('active-project', project);
-  localStorage.setItem('active-worktree:' + project, session.worktree);
+  const context = submoduleParents.get(session.worktree);
+  submodulePath = context?.root === project ? session.worktree : undefined;
+  if (!submodulePath) localStorage.setItem('active-worktree:' + project, session.worktree);
   renderProjects();
 }
 
@@ -93,12 +281,14 @@ function pendingFor(project: string) {
 function updateBadge(badge: HTMLButtonElement, project: string) {
   const count = pendingFor(project).length;
   badge.hidden = count === 0;
-  badge.textContent = count > 1 ? '● ' + count : '●';
+  badge.textContent = count > 1 ? String(count) : '';
+  badge.dataset.count = String(count);
 }
 const sidebar = byId('sidebar');
 const sidebarToggle = byId('sidebar-toggle');
 sidebar.hidden = localStorage.getItem('projects-sidebar') === 'closed';
 sidebarToggle.setAttribute('aria-expanded', String(!sidebar.hidden));
+makeResizable(sidebar, { edge: 'right', key: 'sidebar', min: 180, max: () => Math.min(520, window.innerWidth * .45) });
 
 function reflectPending(path: string, pending: boolean) {
   if (pending) pendingWorktrees.add(path);
@@ -143,6 +333,27 @@ function setView(value: boolean) {
 }
 
 byId('minimal-toggle').onclick = () => setView(true);
+byId('settings-toggle').onclick = () => openSettings();
+document.addEventListener('open-settings', event => openSettings((event as CustomEvent).detail));
+document.addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && event.key === ',') { event.preventDefault(); openSettings(); }
+});
+let lastLayout = '';
+let relayout = 0;
+let lastFetch = settings().autoFetch;
+onSettingsChange(current => {
+  setRowHeight(rowHeight());
+  if (current.autoFetch !== lastFetch) {
+    lastFetch = current.autoFetch;
+    if (!minimal) showSyncBar(byId('sync-bar'), activeWorktree, renderProjects);
+  }
+  // Row height and fonts change the graph geometry: redraw it once the user stops dragging.
+  const layout = [current.density, current.uiSize, current.uiFont].join('|');
+  if (layout === lastLayout) return;
+  lastLayout = layout;
+  window.clearTimeout(relayout);
+  relayout = window.setTimeout(() => { if (!minimal) renderWorkspace(activeWorktree); }, 250);
+});
 
 async function removeProject(path: string) {
   projects = await invoke<Project[]>('remove_project', { path });
@@ -162,6 +373,7 @@ function renderProjects() {
     activeWorktree = undefined;
     showMerge(byId('merge'), undefined, () => {});
     showTerminal(byId('terminal'));
+    showCollaboration(byId('collaboration'));
     showMinimal(minimalHost, projects, {
       clone: () => showDialog('clone'),
       import: () => showDialog('scan'),
@@ -197,10 +409,18 @@ function renderProjects() {
       const button = document.createElement('button');
       button.className = 'project';
       button.setAttribute('aria-pressed', String(active === project.path));
-      button.append(providerIcon(project.provider), project.name);
-      button.title = project.path;
+      const name = document.createElement('span');
+      name.className = 'project-name';
+      name.textContent = project.name;
+      const sync = document.createElement('span');
+      sync.className = 'sync-badge';
+      sync.dataset.syncFor = project.path;
+      sync.hidden = true;
+      button.append(providerIcon(project.provider), name);
+      button.title = project.name + '\n' + project.path;
       button.onclick = () => {
-        if (active !== project.path) showWorkspaceView('history');
+        if (active !== project.path || submodulePath) showWorkspaceView(settings().openView);
+        submodulePath = undefined;
         active = project.path;
         localStorage.setItem('active-project', project.path);
         renderProjects();
@@ -244,29 +464,54 @@ function renderProjects() {
         active = project.path;
         localStorage.setItem('active-project', project.path);
         const pending = pendingFor(project.path)[0] ?? project.path;
-        localStorage.setItem('active-worktree:' + project.path, pending);
+        submodulePath = submoduleParents.get(pending)?.root === project.path ? pending : undefined;
+        if (!submodulePath) localStorage.setItem('active-worktree:' + project.path, pending);
         localStorage.setItem('merge-view:' + pending, 'attention');
         renderProjects();
       };
       const agentBadges = document.createElement('div');
       agentBadges.className = 'agent-badges';
       agentBadges.dataset.agentsFor = project.path;
-      row.append(button, agentBadges, badge, menu);
-      details.append(row);
+      sync.onclick = () => button.click();
+      row.append(button, agentBadges, sync, badge, menu);
+      const children = document.createElement('details');
+      children.className = 'submodule-tree';
+      children.dataset.submodulesFor = project.path;
+      const savedTree = localStorage.getItem('active-worktree:' + project.path) ?? project.path;
+      children.hidden = true;
+      children.open = expandedSubmodules.has(project.path);
+      // A caret on the repository row opens its submodule tree, like the carets inside the tree.
+      const repoToggle = document.createElement('button');
+      repoToggle.type = 'button';
+      repoToggle.className = 'repo-toggle';
+      repoToggle.hidden = true;
+      repoToggle.onclick = () => { children.open = !children.open; };
+      row.prepend(repoToggle);
+      children.ontoggle = () => {
+        if (children.open) expandedSubmodules.add(project.path);
+        else expandedSubmodules.delete(project.path);
+        localStorage.setItem('expanded-repositories', JSON.stringify([...expandedSubmodules]));
+        void refreshSyncBadges();
+        repoToggle.setAttribute('aria-expanded', String(children.open));
+        repoToggle.setAttribute('aria-label', (children.open ? 'Nascondi' : 'Mostra') + ' i submodule di ' + project.name);
+      };
+      const rootList = submoduleLists.get(savedTree);
+      if (rootList === undefined) loadNestedSubmodules(savedTree);
+      details.append(row, children);
+      renderSubmoduleTree(children, savedTree, rootList ?? []);
     }
     nav.append(details);
   }
   updateAgents();
+  void refreshSyncBadges();
   const project = projects.find(item => item.path === active);
   const revision = ++projectRevision;
-  byId('title').textContent = project?.name ?? 'Seleziona un progetto';
-  const provider = byId('repository-provider');
-  provider.replaceChildren(...(project ? [providerIcon(project.provider, true)] : []));
   const host = byId('worktrees');
   host.replaceChildren();
   renderWorkspace();
   if (!project) return;
   const root = project.path;
+  if (submodulePath && submoduleParents.get(submodulePath)?.root !== root) submodulePath = undefined;
   const key = 'active-worktree:' + root;
 
   async function loadWorktrees(createdBranch?: string) {
@@ -284,8 +529,12 @@ function renderProjects() {
     if (!selected) { renderWorkspace(root); return; }
     const select = (path: string) => {
       localStorage.setItem(key, path);
-      renderWorkspace(path);
-      showWorktrees(host, trees, path, select, loadWorktrees);
+      const context = submodulePath ? submoduleParents.get(submodulePath) : undefined;
+      renderWorkspace(context?.root === root ? submodulePath : path);
+      showWorktrees(host, trees, path, next => {
+        submodulePath = undefined;
+        select(next);
+      }, loadWorktrees);
     };
     select(selected);
   }
@@ -298,18 +547,118 @@ function renderProjects() {
   });
 }
 
+type ChangeCounts = { changed: number; submodules: { directory: string; changed: number }[] };
+/** Changed files per repository or submodule directory, from the last refresh. */
+const changedFiles = new Map<string, number>();
+
+function fileCount(count: number) {
+  return count === 1 ? '1 file cambiato' : count + ' file cambiati';
+}
+
+/** VS Code style count of changed files. */
+function changeBadge(count: number) {
+  const badge = document.createElement('span');
+  badge.className = 'change-count';
+  badge.textContent = count > 999 ? '999+' : String(count);
+  return badge;
+}
+
+type SyncCounts = { ahead: number; behind: number; dirty: boolean; upstream: string | null; branch: string | null };
+let syncing = false;
+let syncRefreshQueued = false;
+
+/** Refreshes working tree and synchronization indicators in the repository list. */
+async function refreshSyncBadges() {
+  if (minimal) return;
+  if (syncing) {
+    syncRefreshQueued = true;
+    return;
+  }
+  syncing = true;
+  try {
+    for (const badge of byId('projects').querySelectorAll<HTMLElement>('[data-sync-for]')) {
+      const project = badge.dataset.syncFor!;
+      // The active repository may be on a linked worktree: count that one.
+      const path = project === active && activeWorktree ? activeWorktree : project;
+      try {
+        const [counts, changes] = await Promise.all([
+          invoke<SyncCounts>('read_sync_status', { path }),
+          invoke<ChangeCounts>('read_change_counts', { path }).catch(() => ({ changed: 0, submodules: [] })),
+        ]);
+        if (!badge.isConnected || path !== (project === active && activeWorktree ? activeWorktree : project)) continue;
+        changedFiles.set(path, changes.changed);
+        for (const entry of changes.submodules) changedFiles.set(entry.directory, entry.changed);
+        // Closed tree: the repository shows its own files plus every submodule's, so nothing is hidden.
+        const nested = changes.submodules.reduce((total, entry) => total + entry.changed, 0);
+        const shown = expandedSubmodules.has(project) ? changes.changed : changes.changed + nested;
+        badge.replaceChildren();
+        if (shown) badge.append(changeBadge(shown));
+        if (counts.ahead) badge.append(Object.assign(document.createElement('span'), { className: 'sync-ahead', textContent: '↑' + counts.ahead }));
+        if (counts.behind) badge.append(Object.assign(document.createElement('span'), { className: 'sync-behind', textContent: '↓' + counts.behind }));
+        badge.hidden = !shown && !counts.ahead && !counts.behind;
+        const inSubmodules = changes.submodules.filter(entry => entry.changed)
+          .map(entry => `${entry.directory.slice(path.length + 1)} ${entry.changed}`).join(', ');
+        const parts = [
+          changes.changed ? fileCount(changes.changed) + ' nel repository' : '',
+          nested ? `${fileCount(nested)} nei submodule (${inSubmodules})` : '',
+          counts.ahead ? `${counts.ahead} commit da inviare` : '',
+          counts.behind ? `${counts.behind} commit da ricevere (all’ultimo Fetch)` : '',
+        ].filter(Boolean);
+        badge.title = parts.join(' · ') + (counts.upstream ? ` · ${counts.branch} → ${counts.upstream}` : '');
+      } catch {
+        badge.hidden = true;
+      }
+    }
+    refreshSubmoduleTree();
+  } finally {
+    syncing = false;
+    if (syncRefreshQueued) {
+      syncRefreshQueued = false;
+      void refreshSyncBadges();
+    }
+  }
+}
+document.addEventListener('git-operation', () => void refreshSyncBadges());
+window.addEventListener('focus', () => void refreshSyncBadges());
+window.setInterval(() => { if (!document.hidden) void refreshSyncBadges(); }, 30000);
+
 function renderWorkspace(path?: string) {
   activeWorktree = path;
+  if (path) void refreshSyncBadges();
   showOutput(path);
   showRecovery(byId('recovery'), path, renderProjects);
-  showCollaboration(byId('collaboration'), path);
+  showCollaboration(byId('collaboration'), path, () => showWorkspaceView('delivery'));
   showRollout(byId('rollout'), path ? worktreeProjects.get(path) ?? path : undefined);
   byId('path').textContent = path ?? '';
-  byId('branch-bar').hidden = !path;
   byId('workspace-views').hidden = !path;
   showWorkspaceView(workspaceView);
-  byId('current-branch').textContent = '';
-  const setBranch = (branch: string) => { byId('current-branch').textContent = 'Branch corrente: ' + branch; };
+  showSyncBar(byId('sync-bar'), path, renderProjects);
+  showSubmoduleContext(path);
+  const tab = byId('submodules-tab');
+  tab.hidden = true;
+  showSubmodules(byId('submodules'), path, entry => { if (path) openSubmodule(entry, path); }, entries => {
+    tab.hidden = !entries.length;
+    if (!entries.length && workspaceView === 'submodules') showWorkspaceView('history');
+    if (path && active && submodulePath) {
+      // Inside a submodule: keep its nested list current in the sidebar tree.
+      submoduleLists.set(path, entries);
+      refreshSubmoduleTree();
+      return;
+    }
+    if (!path || !active) return;
+    submoduleLists.set(path, entries);
+    const tree = byId('projects').querySelector<HTMLDetailsElement>('[data-submodules-for="' + CSS.escape(active) + '"]');
+    if (tree) renderSubmoduleTree(tree, path, entries);
+  }, () => {
+    if (activeWorktree !== path) return;
+    showChanges(byId('changes'), path, renderProjects);
+    showHistory(byId('history'), path, setBranch, onCommitOperation);
+    void refreshSyncBadges();
+  });
+  const setBranch = (branch: string) => {
+    const current = document.getElementById('current-branch');
+    if (current) current.textContent = branch;
+  };
   const onCommitOperation = (conflict: boolean) => {
     if (path && conflict) {
       localStorage.setItem('merge-view:' + path, 'conflicts');
@@ -318,11 +667,11 @@ function renderWorkspace(path?: string) {
     renderWorkspace(path);
   };
   showHistory(byId('history'), path, setBranch, onCommitOperation);
-  showChanges(byId('changes'), byId('branches'), path, renderProjects);
+  showChanges(byId('changes'), path, renderProjects);
   showTerminal(byId('terminal'), path);
   showMerge(byId('merge'), path, () => {
     showHistory(byId('history'), path, setBranch, onCommitOperation);
-    showChanges(byId('changes'), byId('branches'), path, renderProjects);
+    showChanges(byId('changes'), path, renderProjects);
   });
 }
 

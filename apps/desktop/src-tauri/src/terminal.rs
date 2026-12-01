@@ -11,6 +11,7 @@ pub enum Program {
     Shell,
     Codex,
     Claude,
+    Cursor,
 }
 
 impl Program {
@@ -20,6 +21,7 @@ impl Program {
             Self::Shell => std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()),
             Self::Codex => "codex".into(),
             Self::Claude => "claude".into(),
+            Self::Cursor => "cursor-agent".into(),
         }
     }
 }
@@ -40,21 +42,44 @@ impl Session {
         Self::open_command(path, CommandBuilder::new(shell), None, send)
     }
 
+    /// Starts a shell or an agent CLI. `prompt` is given to agents as their first instruction.
     pub fn open_program(
         path: &Path,
         program: Program,
+        prompt: Option<&str>,
+        model: Option<&str>,
+        effort: Option<&str>,
         send: impl Fn(Option<Vec<u8>>) -> bool + Send + 'static,
         status: impl Fn(Status) -> bool + Send + 'static,
     ) -> Result<Self, String> {
         let executable = program.executable();
         let mut command = CommandBuilder::new(&executable);
         let monitor = match program {
-            Program::Shell => None,
+            // Cursor offers no status hooks: its tab shows an open session without a live state.
+            Program::Shell | Program::Cursor => None,
             Program::Codex | Program::Claude => Some(Monitor::create(
                 &mut command,
                 matches!(program, Program::Codex),
             )?),
         };
+        let provider = match program {
+            Program::Claude => "claude",
+            Program::Codex => "codex",
+            Program::Cursor => "cursor",
+            Program::Shell => "",
+        };
+        if !provider.is_empty() {
+            for arg in crate::ai::model_args(provider, model, effort)? {
+                command.arg(arg);
+            }
+        }
+        if let Some(prompt) = prompt.map(str::trim).filter(|prompt| !prompt.is_empty()) {
+            if matches!(program, Program::Shell) {
+                return Err("La shell non accetta istruzioni iniziali.".into());
+            }
+            // The positional prompt goes last, after any option the status monitor added.
+            command.arg(prompt);
+        }
         let session = Self::open_command(path, command, monitor, send)
             .map_err(|error| format!("Impossibile avviare {executable}: {error}"))?;
         if let Some(monitor) = &session.monitor {

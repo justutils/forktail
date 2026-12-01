@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::history::{commit_files, graph, patch};
+use progressive_delivery_desktop::history::{GraphFilter, commit_files, graph, patch};
 use std::{fs, path::Path, process::Command};
 
 fn git(path: &Path, args: &[&str]) {
@@ -46,16 +46,11 @@ fn history_keeps_file_names_and_reads_the_selected_patch() {
             "--include-untracked",
         ],
     );
-    let page = graph(&path, 0).unwrap();
-    assert_eq!(
-        page.lines.iter().filter(|line| line.sha.is_some()).count(),
-        1
-    );
-    let sha = page
-        .lines
-        .iter()
-        .find_map(|line| line.sha.as_ref())
-        .unwrap();
+    let page = graph(&path, 0, &GraphFilter::default()).unwrap();
+    assert_eq!(page.lines.len(), 1);
+    assert!(page.lines[0].parents.is_empty());
+    assert_eq!(page.head.as_deref(), Some(page.lines[0].sha.as_str()));
+    let sha = &page.lines[0].sha;
     assert_eq!(commit_files(&path, sha).unwrap(), ["space [file].txt"]);
     assert!(
         patch(&path, sha, "space [file].txt")
@@ -63,5 +58,75 @@ fn history_keeps_file_names_and_reads_the_selected_patch() {
             .contains("+test content")
     );
     assert!(patch(&path, "HEAD", "space [file].txt").is_err());
+    fs::remove_dir_all(path).unwrap();
+}
+
+fn commit(path: &Path, file: &str, author: &str, message: &str) {
+    fs::write(path.join(file), message).unwrap();
+    git(path, &["add", "."]);
+    let name = format!("user.name={author}");
+    git(
+        path,
+        &[
+            "-c",
+            &name,
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            message,
+        ],
+    );
+}
+
+#[test]
+fn filters_reconnect_matches_to_their_nearest_visible_ancestor() {
+    let path = std::env::temp_dir().join(format!("pd-history-filter-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir_all(&path).unwrap();
+    git(&path, &["init", "-q", "-b", "main"]);
+    commit(&path, "Tokeniser.swift", "Ada", "Add the tokeniser");
+    commit(&path, "readme.md", "Grace", "Write the readme");
+    commit(&path, "Tokeniser.swift", "Ada", "Expose the TOKENISER");
+
+    let by_message = GraphFilter {
+        message: Some("tokeniser".into()),
+        ..Default::default()
+    };
+    let page = graph(&path, 0, &by_message).unwrap();
+    assert_eq!(page.total, Some(2));
+    let subjects: Vec<_> = page
+        .lines
+        .iter()
+        .map(|line| line.subject.as_str())
+        .collect();
+    assert_eq!(subjects, ["Expose the TOKENISER", "Add the tokeniser"]);
+    assert_eq!(page.lines[0].parents, [page.lines[1].sha.clone()]);
+    assert!(page.lines[1].parents.is_empty());
+
+    let by_file = GraphFilter {
+        file: Some("tokenis".into()),
+        ..Default::default()
+    };
+    assert_eq!(graph(&path, 0, &by_file).unwrap().total, Some(2));
+
+    let combined = GraphFilter {
+        author: Some("grace".into()),
+        message: Some("tokeniser".into()),
+        ..Default::default()
+    };
+    assert_eq!(graph(&path, 0, &combined).unwrap().total, Some(0));
+
+    let missing = GraphFilter {
+        file: Some("nothing-like-this".into()),
+        ..Default::default()
+    };
+    assert_eq!(graph(&path, 0, &missing).unwrap().total, Some(0));
+
+    let bad_date = GraphFilter {
+        since: Some("2026-1-1".into()),
+        ..Default::default()
+    };
+    assert!(graph(&path, 0, &bad_date).is_err());
     fs::remove_dir_all(path).unwrap();
 }

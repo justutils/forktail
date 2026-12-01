@@ -195,6 +195,7 @@ pub fn push(path: &Path, selected: &[String], message: &str) -> Result<String, S
         path,
         &[
             "push",
+            "--recurse-submodules=check",
             "--no-follow-tags",
             "--set-upstream",
             "--",

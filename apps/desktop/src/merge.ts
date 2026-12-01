@@ -1,12 +1,20 @@
 import { invoke } from '@tauri-apps/api/core';
 import { logGit } from './output';
-import { conflictBlocks } from './conflict-blocks';
+import { icon } from './icons';
+import { renderConflictFile } from './conflict-editor';
+import { delegateConflicts } from './conflict-agent';
+import { assistantButton } from './assistant-picker';
+import { agentSessions } from './terminal';
 
 type Commit = { sha: string; subject: string };
-type Preview = { source: string; target: string; base: string; commits: Commit[]; blockers: string[]; warnings: string[]; prediction: string };
+type Preview = { source: string; target: string; base: string; commits: Commit[]; blockers: string[]; warnings: string[]; prediction: string; message: string; fast_forward: boolean };
 type State = { operation: 'merge' | 'cherry_pick' | 'revert' | 'rebase' | null; status: 'idle' | 'conflict' | 'resolved'; files: string[] };
 type Versions = { current: string | null; incoming: string | null; result: string | null };
 type View = 'comparison' | 'conflicts' | 'attention';
+function capitalize(text: string) {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 function operationName(operation: State['operation']) {
   if (operation === 'cherry_pick') return 'cherry-pick';
   return operation ?? 'merge';
@@ -37,10 +45,10 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
   stopWatching();
   const current = ++generation;
   host.replaceChildren();
+  const banner = document.getElementById('operation-banner');
+  if (banner) { banner.hidden = true; banner.replaceChildren(); }
   if (!path) return;
   const repo = path;
-  const history = document.getElementById('history')!;
-  history.hidden = false;
   const viewKey = 'merge-view:' + repo;
   const sourceKey = 'merge-source:' + repo;
   const bar = element('div');
@@ -72,7 +80,6 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
     revision++;
     body.replaceChildren();
     body.hidden = !view;
-    history.hidden = !!view;
     graph.hidden = !view;
     if (view) localStorage.setItem(viewKey, view);
     else localStorage.removeItem(viewKey);
@@ -87,7 +94,81 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
 
   function publishStatus(result: State) {
     pending.hidden = result.status === 'idle';
+    pending.style.display = 'none'; // superseded by the operation banner; kept for the pending state it tracks
+    renderBanner(result);
     host.dispatchEvent(new CustomEvent('merge-status', { bubbles: true, detail: { path: repo, pending: !pending.hidden } }));
+  }
+
+  type Delegation = { id: string; name: string; detail: string; changed?: boolean };
+  const delegationKey = 'conflict-agent:' + repo;
+  function delegation(): Delegation | null {
+    const raw = localStorage.getItem(delegationKey);
+    if (!raw) return null;
+    try { return JSON.parse(raw) as Delegation; } catch { return { id: '', name: raw, detail: raw }; }
+  }
+  /** 'working' while the agent session runs, 'done' when it is ready, waiting for you, or closed. */
+  function agentState(record: Delegation) {
+    const session = agentSessions().find(entry => entry.worktree === repo && entry.agent === record.id);
+    if (!session) return 'closed';
+    return session.status === 'working' ? 'working' : session.status ? 'done' : 'started';
+  }
+  let lastState: State | null = null;
+  document.addEventListener('agent-sessions-change', () => {
+    if (current !== generation || !lastState) return;
+    renderBanner(lastState);
+    if (delegation() && agentState(delegation()!) !== 'working') document.dispatchEvent(new Event('conflict-files-check'));
+  });
+
+  /** Persistent notice shown in every view while a merge, rebase, cherry-pick or revert is paused. */
+  function renderBanner(result: State) {
+    lastState = result;
+    const banner = document.getElementById('operation-banner');
+    if (!banner) return;
+    if (result.status === 'idle') { banner.hidden = true; banner.replaceChildren(); return; }
+    const name = operationName(result.operation);
+    const conflict = result.status === 'conflict';
+    banner.hidden = false;
+    banner.dataset.status = result.status;
+    const text = element('div');
+    text.className = 'banner-text';
+    const count = result.files.length;
+    text.append(element('strong', capitalize(name) + ' in corso'), element('span', conflict
+      ? (count === 1 ? '1 file in conflitto da risolvere' : count + ' file in conflitto da risolvere')
+      : 'Conflitti risolti: completa il ' + name + ' per creare il commit'));
+    const open = button(conflict ? 'Risolvi conflitti' : 'Completa ' + name, () => {
+      document.dispatchEvent(new Event('show-merge'));
+      void guard(conflicts);
+    }, true);
+    const cancel = button('Annulla ' + name, () => void guard(() => abortOperation(result.operation)));
+    cancel.classList.add('danger');
+    const mark = element('span');
+    mark.className = 'banner-icon';
+    mark.append(icon(conflict ? 'combine' : 'commit'));
+    const record = delegation();
+    if (record && conflict) {
+      const state = agentState(record);
+      const line = element('span', (state === 'working' || state === 'started') && record.changed
+        ? `${record.name} ha modificato i file (forse sta ancora lavorando): rivedi le modifiche.`
+        : state === 'working' || state === 'started'
+        ? `${record.detail} sta lavorando ai conflitti…`
+        : state === 'done'
+          ? `${record.name} ha finito: rivedi le modifiche e segna i file come risolti.`
+          : `La sessione di ${record.name} è chiusa: rivedi le modifiche che ha lasciato.`);
+      line.className = 'banner-agent';
+      line.dataset.state = state;
+      line.prepend(icon('sparkles'));
+      text.append(line);
+    }
+    banner.replaceChildren(mark, text, cancel, open);
+  }
+
+  async function abortOperation(operation: State['operation']) {
+    const name = operationName(operation);
+    if (!window.confirm('Annullare il ' + name + ' corrente? Il branch torna com’era prima.')) return;
+    await logGit(repo, 'git ' + name + ' --abort', 'abort_merge', { path: repo, operation });
+    await updateStatus();
+    refreshHistory();
+    showView();
   }
 
   async function attention() {
@@ -108,7 +189,11 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
     select.setAttribute('aria-label', 'Branch sorgente');
     select.append(new Option('Seleziona il branch sorgente', ''));
     for (const branch of branches) select.append(new Option(branchName(branch), branch));
-    select.value = localStorage.getItem(sourceKey) ?? '';
+    const savedSource = localStorage.getItem(sourceKey) ?? '';
+    if (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(savedSource) && !branches.includes(savedSource)) {
+      select.append(new Option('Commit ' + savedSource.slice(0, 8), savedSource));
+    }
+    select.value = savedSource;
     const contents = element('div');
     body.append(element('h2', 'Confronta branch'), select, contents);
     let loading = 0;
@@ -133,8 +218,32 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
       details.open = localStorage.getItem('merge-details') === 'true';
       details.ontoggle = () => localStorage.setItem('merge-details', String(details.open));
       details.append(element('summary', 'Mostra dettagli'), element('p', 'Base comune ' + preview.base.slice(0, 12)));
+      const messageField = element('label');
+      messageField.className = 'merge-message';
+      const messageTitle = element('span', 'Messaggio del merge');
+      const message = element('textarea');
+      message.rows = 2;
+      message.value = preview.message;
+      message.disabled = preview.fast_forward;
+      message.setAttribute('aria-label', 'Messaggio del commit di merge');
+      const restore = button('Ripristina', () => { message.value = preview.message; message.rows = 2; restore.hidden = true; message.focus(); });
+      restore.hidden = true;
+      const fit = () => { message.rows = Math.min(8, Math.max(2, message.value.split('\n').length)); };
+      message.oninput = () => {
+        fit();
+        restore.hidden = message.value === preview.message;
+        merge.disabled = !!preview.blockers.length || (!preview.fast_forward && !message.value.trim());
+      };
+      const messageNote = element('small', preview.fast_forward
+        ? 'Fast-forward: ' + target + ' avanza fino a ' + branchName(source) + ' senza creare un commit di merge.'
+        : 'Puoi modificarlo: verrà usato anche se il merge si ferma su un conflitto.');
+      const messageHead = element('span');
+      messageHead.className = 'merge-message-head';
+      messageHead.append(messageTitle, restore);
+      messageField.append(messageHead, message, messageNote);
       const merge = button('Unisci in ' + target, () => void guard(async () => {
-        const result = await logGit<State>(repo, 'git merge · ' + branchName(source) + ' → ' + target, 'start_merge', { path: repo, preview });
+        const result = await logGit<State>(repo, 'git merge · ' + branchName(source) + ' → ' + target, 'start_merge',
+          { path: repo, preview: { ...preview, message: message.value } });
         refreshHistory();
         if (result.status !== 'idle') await conflicts();
         else showView();
@@ -157,7 +266,7 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
       grid.append(commits, files, diff);
       contents.append(heading, element('p', preview.commits.length + ' commit in ingresso · Merge standard · ' + preview.prediction),
         ...preview.blockers.map(reason => element('p', reason)),
-        ...preview.warnings.map(reason => element('p', reason)), details, merge, rebase);
+        ...preview.warnings.map(reason => element('p', reason)), details, messageField, merge, rebase);
       if (preview.blockers.length) contents.append(button('Aggiorna confronto', () => void load()));
       contents.append(grid);
       let selection = 0;
@@ -190,7 +299,7 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
     await load();
   }
 
-  async function conflicts() {
+  async function conflicts(preferred?: string) {
     const state = await updateStatus();
     if (current !== generation) return;
     if (state.status === 'idle') { showView(); return; }
@@ -198,80 +307,170 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
     const request = revision;
     const operation = state.operation;
     const name = operationName(operation);
-    const heading = element('h2', 'Risolvi il ' + name);
-    const files = element('div');
-    files.className = 'actions';
-    const editor = element('div');
-    const abort = button('Annulla ' + name, () => void guard(async () => {
-      if (!window.confirm('Annullare il ' + name + ' corrente?')) return;
-      await logGit(repo, 'git ' + name + ' --abort', 'abort_merge', { path: repo, operation });
-      await updateStatus();
-      refreshHistory();
-      showView();
-    }));
-    const finish = button('Continua ' + name, () => void guard(async () => {
+    const rebase = operation === 'rebase';
+    const labels = rebase ? ['Base del rebase', 'Commit in applicazione'] : ['Versione attuale', 'In arrivo'];
+
+    const view = element('section');
+    view.className = 'conflict-view';
+    const header = element('header');
+    header.className = 'conflict-header';
+    const titles = element('div');
+    const count = state.files.length;
+    titles.append(element('h2', 'Risoluzione conflitti · ' + name), element('p', count
+      ? (count === 1 ? '1 file da risolvere. ' : count + ' file da risolvere. ') + 'Scegli per ogni blocco quale versione tenere, oppure modifica il risultato.'
+      : 'Tutti i conflitti sono risolti. Completa il ' + name + ' per creare il commit.'));
+    const abort = button('Annulla ' + name, () => void guard(() => abortOperation(operation)));
+    abort.classList.add('danger');
+    const finish = button('Completa ' + name, () => void guard(async () => {
       await logGit(repo, operation === 'merge' ? 'Completa merge · git commit --no-edit' : 'git ' + name + ' --continue', 'finish_merge', { path: repo, operation });
-      await updateStatus();
+      const next = await updateStatus();
       refreshHistory();
-      showView();
+      if (next.status !== 'idle') await conflicts();
+      else showView();
     }), true);
     finish.disabled = state.status !== 'resolved';
-    const actions = element('div');
-    actions.className = 'actions';
-    actions.append(abort, finish);
-    body.append(heading, element('p', state.files.length + ' file in conflitto'), files, editor, actions);
+    finish.title = finish.disabled ? 'Risolvi prima tutti i file' : '';
+    const delegate = assistantButton({
+      action: 'resolve-conflicts',
+      agentsOnly: true,
+      level: 'balanced',
+      className: 'delegate-button',
+      label: agent => 'Delega a ' + agent.name,
+      run: agent => {
+        try {
+          const started = delegateConflicts(repo, name, state.files, agent);
+          if (started) {
+            const detail = started === 'new'
+              ? agent.name + ' (' + (delegate.profile()?.label ?? '') + ')'
+              : agent.name + ' (sessione già aperta, con il suo modello)';
+            localStorage.setItem(delegationKey, JSON.stringify({ id: agent.id, name: agent.name, detail }));
+            showAgentNotice(detail);
+            if (lastState) renderBanner(lastState);
+            startWatching();
+          }
+        } catch (reason) {
+          error.textContent = String(reason instanceof Error ? reason.message : reason);
+        }
+      },
+    });
+    delegate.element.hidden = !count;
+    header.append(titles, delegate.element, abort, finish);
+    view.append(header);
+    const notice = element('div');
+    notice.className = 'agent-notice';
+    notice.hidden = true;
+    view.append(notice);
+    function showAgentNotice(agent: string) {
+      notice.hidden = false;
+      const reload = button('Ricarica i file', () => void guard(() => conflicts(shownFile ?? state.files[0])), true);
+      const text = element('span', agent + ' lavora ai conflitti nel pannello in basso. L’app ricarica da sola i file quando li modifica; poi rivedi le modifiche e segnale come risolte.');
+      const dismiss = button('', () => { localStorage.removeItem(delegationKey); notice.hidden = true; if (lastState) renderBanner(lastState); });
+      dismiss.className = 'icon-button';
+      dismiss.append(icon('close'));
+      dismiss.setAttribute('aria-label', 'Nascondi avviso');
+      notice.replaceChildren(icon('sparkles'), text, reload, dismiss);
+    }
+    const working = delegation();
+    if (working && count) showAgentNotice(working.detail);
+    if (!count) localStorage.removeItem(delegationKey);
+    body.append(view);
+    if (!count) {
+      const done = element('div');
+      done.className = 'conflict-done';
+      done.append(icon('commit'), element('strong', 'Nessun conflitto rimasto'), element('span', 'Premi «Completa ' + name + '» per terminare.'));
+      view.append(done);
+      return;
+    }
+
+    let shownFile: string | undefined;
+    let shownResult: string | null = null;
+    let handle: { hasChanges: () => boolean } | undefined;
+    let checking = false;
+
+    /** Reloads the shown file when something else (an agent) rewrote it on disk. */
+    async function checkFiles() {
+      if (checking || revision !== request || !shownFile) return;
+      checking = true;
+      try {
+        const latest = await invoke<Versions>('read_conflict', { path: repo, file: shownFile });
+        if (revision !== request || latest.result === shownResult) return;
+        const record = delegation();
+        if (record && !record.changed) {
+          localStorage.setItem(delegationKey, JSON.stringify({ ...record, changed: true }));
+          if (lastState) renderBanner(lastState);
+        }
+        if (handle?.hasChanges()) {
+          showChangedNotice();
+          return;
+        }
+        await guard(() => conflicts(shownFile));
+      } catch {
+        // The file may have just been resolved or removed: the status refresh handles it.
+      } finally {
+        checking = false;
+      }
+    }
+    function showChangedNotice() {
+      notice.hidden = false;
+      const reload = button('Ricarica e scarta le mie scelte', () => void guard(() => conflicts(shownFile)), true);
+      notice.replaceChildren(icon('sparkles'), element('span', 'Il file è stato modificato su disco, probabilmente dall’agente. Ricaricalo per vedere le sue modifiche.'), reload);
+    }
+    function startWatching() {
+      const timer = window.setInterval(() => {
+        if (revision !== request || !delegation()) { window.clearInterval(timer); return; }
+        void checkFiles();
+      }, 3000);
+    }
+    const onCheck = () => { if (revision === request) void checkFiles(); };
+    document.addEventListener('conflict-files-check', onCheck);
+    const stopCheck = window.setInterval(() => { if (revision !== request) { document.removeEventListener('conflict-files-check', onCheck); window.clearInterval(stopCheck); } }, 5000);
+    if (delegation()) startWatching();
+
+    const layout = element('div');
+    layout.className = 'conflict-body';
+    const list = element('nav');
+    list.className = 'conflict-files';
+    list.setAttribute('aria-label', 'File in conflitto');
+    const editor = element('div');
+    editor.className = 'conflict-editor';
+    layout.append(list, editor);
+    view.append(layout);
+
     async function edit(file: string) {
+      for (const item of list.querySelectorAll<HTMLElement>('button')) item.setAttribute('aria-current', String(item.dataset.file === file));
       const versions = await invoke<Versions>('read_conflict', { path: repo, file });
       if (revision !== request) return;
-      const grid = element('div');
-      grid.className = 'merge-grid';
-      const result = element('textarea');
-      result.setAttribute('aria-label', 'Risultato modificabile');
-      result.value = versions.result ?? '';
-      let remove = false;
-      const blockActions = element('div');
-      function showBlocks() {
-        blockActions.replaceChildren();
-        for (const [index, block] of conflictBlocks(result.value).entries()) {
-          const row = element('div');
-          row.className = 'actions';
-          const choose = (text: string) => {
-            result.value = result.value.slice(0, block.start) + text + result.value.slice(block.end);
-            showBlocks();
-          };
-          row.append(element('span', 'Blocco ' + (index + 1)),
-            button('Destinazione', () => choose(block.current)),
-            button('Sorgente', () => choose(block.incoming)));
-          blockActions.append(row);
-        }
-      }
-      result.oninput = () => {
-        remove = false;
-        status.textContent = '';
-        showBlocks();
-      };
-      for (const [label, text] of [[operation === 'rebase' ? 'Base del rebase' : 'Destinazione', versions.current], [operation === 'rebase' ? 'Commit in applicazione' : 'Sorgente', versions.incoming]] as const) {
-        const side = element('div');
-        side.append(element('h3', label), element('pre', text ?? 'File eliminato'), button('Usa ' + label.toLowerCase(), () => {
-          remove = text === null;
-          result.value = text ?? '';
-          status.textContent = remove ? 'Il file verrà eliminato.' : '';
-          showBlocks();
-        }));
-        grid.append(side);
-      }
-      const status = element('p');
-      const right = element('div');
-      right.append(element('h3', 'Risultato modificabile'), result, blockActions, status, button('Segna come risolto', () => void guard(async () => {
-        await logGit(repo, (remove ? 'git rm -- ' : 'git add -- ') + JSON.stringify(file), 'resolve_conflict', { path: repo, file, expected: versions.result, result: remove ? null : result.value });
-        await conflicts();
-      }), true));
-      grid.append(right);
-      editor.replaceChildren(element('h3', file), grid);
-      showBlocks();
+      shownFile = file;
+      shownResult = versions.result;
+      handle = renderConflictFile(editor, {
+        file,
+        versions,
+        labels: labels as [string, string],
+        resolve: result => guard(async () => {
+          await logGit(repo, (result === null ? 'git rm -- ' : 'git add -- ') + JSON.stringify(file), 'resolve_conflict',
+            { path: repo, file, expected: versions.result, result });
+          const remaining = state.files.filter(other => other !== file);
+          refreshHistory();
+          await conflicts(remaining[0]);
+        }),
+      });
     }
-    for (const file of state.files) files.append(button(file, () => void guard(() => edit(file))));
-    if (state.files[0]) await edit(state.files[0]);
+
+    for (const file of state.files) {
+      const item = button('', () => void guard(() => edit(file)));
+      item.dataset.file = file;
+      const slash = file.lastIndexOf('/');
+      const mark = element('span', '!');
+      mark.className = 'conflict-mark';
+      const text = element('span');
+      text.className = 'conflict-file-name';
+      text.append(element('span', file.slice(slash + 1)), element('small', slash > 0 ? file.slice(0, slash) : ''));
+      item.title = file;
+      item.append(mark, text);
+      list.append(item);
+    }
+    const first = preferred && state.files.includes(preferred) ? preferred : state.files[0];
+    if (first) await edit(first);
   }
 
   let checking = false;
@@ -299,7 +498,10 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
   const timer = window.setInterval(refreshOnFocus, 2500);
   window.addEventListener('focus', refreshOnFocus);
   document.addEventListener('visibilitychange', refreshOnFocus);
+  const openConflicts = (event: Event) => { void guard(() => conflicts((event as CustomEvent<string | undefined>).detail)); };
+  document.addEventListener('resolve-conflicts', openConflicts);
   stopWatching = () => {
+    document.removeEventListener('resolve-conflicts', openConflicts);
     window.clearInterval(timer);
     window.removeEventListener('focus', refreshOnFocus);
     document.removeEventListener('visibilitychange', refreshOnFocus);
@@ -310,8 +512,7 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
     const state = await updateStatus();
     if (current !== generation) return;
     const saved = localStorage.getItem(viewKey);
-    if (saved === 'attention' && state.status !== 'idle') await attention();
-    else if (saved === 'conflicts' && state.status !== 'idle') await conflicts();
+    if (state.status !== 'idle') await conflicts();
     else if (saved === 'comparison') await comparison();
     else showView();
   });

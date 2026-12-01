@@ -4,10 +4,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Progressive Delivery</title>
   <header id="full-header">
-    <span class="app-mark" aria-hidden="true" data-icon="history"></span>
-    <strong>Progressive Delivery</strong>
-    <button id="sidebar-toggle" data-icon="sidebar" aria-controls="sidebar" aria-expanded="true">Progetti</button>
-    <button id="minimal-toggle" data-icon="minimal" type="button">Vista minimal</button>
+    <div class="header-side">
+      <span class="app-mark" aria-hidden="true" data-icon="history"></span>
+      <button id="sidebar-toggle" class="header-icon" data-icon="sidebar" aria-controls="sidebar" aria-expanded="true" aria-label="Mostra o nascondi i repository" title="Repository"></button>
+      <div class="header-title"><strong id="title">Seleziona un progetto</strong><span id="repository-provider"></span></div>
+    </div>
+    <div id="sync-bar"></div>
+    <div class="header-side header-end">
+      <button id="open-pull-requests" class="header-icon" data-icon="pullRequest" type="button" hidden><span></span></button>
+      <button id="settings-toggle" class="header-icon" data-icon="settings" type="button" aria-label="Impostazioni" title="Impostazioni (Ctrl+,)"></button>
+      <button id="minimal-toggle" class="header-icon" data-icon="minimal" type="button" aria-label="Passa alla vista minimal" title="Vista minimal"></button>
+    </div>
   </header>
   <div class="workspace" id="full-workspace">
     <aside id="sidebar">
@@ -26,13 +33,10 @@
     </aside>
     <main class="repository-workspace">
       <div class="repository-toolbar">
-        <div class="repository-heading"><h1 id="title">Seleziona un progetto</h1><span id="repository-provider"></span><p id="path"></p></div>
         <div class="repository-controls">
-        <div id="worktrees" class="actions branch-controls"></div>
-        <div id="branch-bar" class="actions branch-controls" hidden>
-          <strong id="current-branch"></strong>
-          <div id="branches" class="actions" aria-label="Branch"></div>
-        </div>
+          <div id="worktrees" class="actions branch-controls"></div>
+          <div id="submodule-context" class="actions" hidden></div>
+          <p id="path"></p>
         </div>
         <div id="agent-attention"></div>
         <p id="app-error" role="alert"></p>
@@ -40,24 +44,36 @@
       <nav id="workspace-views" aria-label="Vista del repository" hidden>
         <button type="button" data-view="history" data-icon="history" aria-controls="history" aria-pressed="true">Cronologia</button>
         <button type="button" data-view="work" data-icon="work" aria-controls="working-copy" aria-pressed="false">Modifiche e merge</button>
-        <button type="button" data-view="terminal" data-icon="terminal" aria-controls="terminal" aria-pressed="false">Terminale e agenti</button>
+        <button id="submodules-tab" type="button" data-view="submodules" data-icon="git" aria-controls="submodules" aria-pressed="false" hidden>Submodule</button>
         <button type="button" data-view="delivery" data-icon="delivery" aria-controls="delivery" aria-pressed="false">Pipeline e rollout</button>
       </nav>
+      <div id="operation-banner" role="status" hidden></div>
       <div id="history" class="workspace-pane"></div>
       <section id="working-copy" class="workspace-pane" aria-label="Modifiche e merge" hidden>
         <div id="merge"></div><div id="changes"></div><div id="recovery"></div>
       </section>
-      <section id="terminal" class="workspace-pane" aria-label="Terminale e agenti" hidden><div class="actions"></div></section>
+      <section id="submodules" class="workspace-pane" aria-label="Submodule" hidden></section>
       <section id="delivery" class="workspace-pane" aria-label="Pipeline e rollout" hidden>
         <div id="collaboration"></div><div id="rollout"></div>
       </section>
     </main>
   </div>
-  <footer class="output-footer" id="full-footer">
-    <section id="git-output" aria-label="Output Git" hidden><div id="git-output-log"></div></section>
-    <div class="output-bar">
-      <button id="output-toggle" data-icon="terminal" aria-controls="git-output" aria-expanded="false" disabled>Output</button>
+  <footer class="bottom-panel" id="full-footer">
+    <div id="panel-resize" class="panel-resize" role="separator" aria-orientation="horizontal" aria-label="Ridimensiona pannello inferiore" tabindex="0"></div>
+    <div class="panel-bar">
+      <div class="panel-tabs" role="tablist" aria-label="Pannello inferiore">
+        <button id="output-tab" class="panel-tab" role="tab" data-icon="history" type="button">Output</button>
+        <div id="terminal-tabs" class="panel-tab-group"></div>
+      </div>
       <span id="git-output-recent" role="status"></span>
+      <div class="panel-actions">
+        <span id="terminal-actions"></span>
+        <button id="panel-toggle" class="icon-button" type="button" aria-label="Apri pannello" title="Apri o chiudi il pannello (Ctrl+`)"></button>
+      </div>
+    </div>
+    <div class="panel-body" id="panel-body">
+      <section id="git-output" aria-label="Output Git"><div id="git-output-log"></div></section>
+      <section id="terminal" aria-label="Terminale e agenti"></section>
     </div>
   </footer>
   <section id="minimal-view" hidden></section>

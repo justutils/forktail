@@ -1,81 +1,136 @@
-const ns = 'http://www.w3.org/2000/svg';
-const step = 10;
-const height = 34;
-const palette = ['#63d8c1', '#83aafa', '#df9ce8', '#efb978', '#95cd83'];
-const center = (column: number) => step * column + 7;
-const color = (column: number) => palette[Math.max(0, Math.round(column / 2)) % palette.length];
+// Lane layout for the commit graph, in the style of VS Code's Git Graph:
+// every commit takes exactly one row and lanes are computed from parent links.
 
-function connects(row: string | undefined, column: number, edge: 'top' | 'bottom') {
-  if (!row) return false;
-  if ('|*:'.includes(row[column] ?? ' ')) return true;
-  return edge === 'top'
-    ? row[column - 1] === '/' || row[column + 1] === '\\'
-    : row[column - 1] === '\\' || row[column + 1] === '/';
-}
+export const palette = ['#2f8cff', '#d946ef', '#14c8d8', '#f5b800', '#ff7a45', '#3ecf6a', '#9b6bff', '#ff4d6d'];
 
-export function diagonalEdges(column: number, symbol: '/' | '\\', previous?: string, next?: string) {
-  const direction = symbol === '/' ? -1 : 1;
-  const from = column - direction;
-  const to = column + direction;
-  return {
-    start: previous?.[from] === symbol ? (from + column) / 2 : from,
-    end: next?.[to] === symbol ? (to + column) / 2 : to,
+export type GraphCommit = { sha: string; parents: string[] };
+export type Edge = { column: number; color: number };
+export type RowLayout = {
+  column: number;
+  color: number;
+  /** Lanes that pass through the row untouched. */
+  through: Edge[];
+  /** Lanes that end in this commit, entering from the top. */
+  incoming: Edge[];
+  /** Lanes that leave this commit towards its parents, exiting at the bottom. */
+  outgoing: Edge[];
+  width: number;
+};
+
+type Lane = { sha: string; color: number } | null;
+
+export function createLayout() {
+  const lanes: Lane[] = [];
+  let colors = 0;
+
+  function freeSlot(after: number) {
+    for (let index = after + 1; index < lanes.length; index++) if (!lanes[index]) return index;
+    return lanes.length;
+  }
+
+  return function place(commit: GraphCommit): RowLayout {
+    const before = lanes.length;
+    const incoming: Edge[] = [];
+    lanes.forEach((lane, index) => {
+      if (lane?.sha === commit.sha) incoming.push({ column: index, color: lane.color });
+    });
+    const column = incoming.length ? incoming[0].column : lanes.findIndex(lane => !lane) >= 0 ? lanes.findIndex(lane => !lane) : lanes.length;
+    const color = incoming.length ? incoming[0].color : colors++;
+    const through: Edge[] = [];
+    lanes.forEach((lane, index) => {
+      if (lane && lane.sha !== commit.sha) through.push({ column: index, color: lane.color });
+    });
+    for (const edge of incoming) lanes[edge.column] = null;
+
+    const outgoing: Edge[] = [];
+    const [first, ...others] = commit.parents;
+    if (first) {
+      lanes[column] = { sha: first, color };
+      outgoing.push({ column, color });
+    }
+    for (const parent of others) {
+      let target = lanes.findIndex(lane => lane?.sha === parent);
+      if (target < 0) {
+        target = freeSlot(column);
+        lanes[target] = { sha: parent, color: colors++ };
+      }
+      outgoing.push({ column: target, color: lanes[target]!.color });
+    }
+    const width = Math.max(before, lanes.length, column + 1);
+    while (lanes.length && !lanes[lanes.length - 1]) lanes.pop();
+    return { column, color, through, incoming, outgoing, width };
   };
 }
 
-export function renderLanes(lanes: string, width: number, previous: string | undefined, next: string | undefined) {
+export const laneStep = 16;
+export let rowHeight = 28;
+
+/** Set from the density and text size preferences. */
+export function setRowHeight(height: number) {
+  rowHeight = height;
+}
+const ns = 'http://www.w3.org/2000/svg';
+const x = (column: number) => laneStep * column + laneStep / 2 + 4;
+
+export function laneColor(index: number) {
+  return palette[index % palette.length];
+}
+
+export function renderRow(row: RowLayout, options: { head?: boolean; virtual?: boolean; merge?: boolean } = {}) {
   const svg = document.createElementNS(ns, 'svg');
   svg.classList.add('graph-lanes');
   svg.setAttribute('aria-hidden', 'true');
+  const width = x(row.width);
+  const mid = rowHeight / 2;
   svg.setAttribute('width', String(width));
-  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('height', String(rowHeight));
+  svg.setAttribute('viewBox', `0 0 ${width} ${rowHeight}`);
 
-  function stroke(d: string, column: number) {
+  function stroke(d: string, color: number, dashed = false) {
     const path = document.createElementNS(ns, 'path');
     path.setAttribute('d', d);
-    path.setAttribute('stroke', color(column));
+    path.setAttribute('stroke', laneColor(color));
+    if (dashed) path.setAttribute('stroke-dasharray', '2 3');
     svg.append(path);
   }
 
-  const nodes: number[] = [];
-  for (const [index, symbol] of Array.from(lanes).entries()) {
-    const x = center(index);
-    switch (symbol) {
-      case '|':
-      case ':':
-        stroke(`M${x} 0V${height}`, index);
-        break;
-      case '/':
-      case '\\': {
-        const { start, end } = diagonalEdges(index, symbol, previous, next);
-        const x1 = center(start);
-        const x2 = center(end);
-        const fromDiagonal = !Number.isInteger(start);
-        const toDiagonal = !Number.isInteger(end);
-        const bend = (x2 - x1) / 3;
-        stroke(`M${x1} 0C${x1 + (fromDiagonal ? bend : 0)} 11 ${x2 - (toDiagonal ? bend : 0)} 23 ${x2} ${height}`, index + 1);
-        break;
-      }
-      case '_':
-      case '-':
-      case '.':
-        stroke(`M${x - step / 2} 17H${x + step / 2}`, index);
-        break;
-      case '*':
-        if (connects(previous, index, 'bottom')) stroke(`M${x} 0V17`, index);
-        if (connects(next, index, 'top') || next === undefined) stroke(`M${x} 17V${height}`, index);
-        nodes.push(index);
-        break;
-    }
+  for (const edge of row.through) stroke(`M${x(edge.column)} 0V${rowHeight}`, edge.color);
+  const cx = x(row.column);
+  for (const edge of row.incoming) {
+    const from = x(edge.column);
+    stroke(edge.column === row.column ? `M${cx} 0V${mid}` : `M${from} 0C${from} ${mid} ${from} ${mid} ${cx} ${mid}`, edge.color);
   }
-  for (const index of nodes) {
-    const node = document.createElementNS(ns, 'circle');
-    node.setAttribute('cx', String(center(index)));
-    node.setAttribute('cy', '17');
-    node.setAttribute('r', '4.3');
-    node.setAttribute('fill', color(index));
-    svg.append(node);
+  for (const edge of row.outgoing) {
+    const to = x(edge.column);
+    stroke(edge.column === row.column ? `M${cx} ${mid}V${rowHeight}` : `M${cx} ${mid}C${to} ${mid} ${to} ${mid} ${to} ${rowHeight}`, edge.color, options.virtual);
   }
+
+  const node = document.createElementNS(ns, 'circle');
+  node.setAttribute('cx', String(cx));
+  node.setAttribute('cy', String(mid));
+  const color = laneColor(row.color);
+  if (options.virtual || options.merge) {
+    node.setAttribute('r', options.virtual ? '3.8' : '3.4');
+    node.classList.add('hollow-node');
+    node.setAttribute('stroke', color);
+    node.setAttribute('stroke-width', '1.5');
+    if (options.virtual) node.setAttribute('stroke-dasharray', '2 2');
+  } else {
+    node.setAttribute('r', '4');
+    node.setAttribute('fill', color);
+    node.classList.add('commit-node');
+  }
+  if (options.head) {
+    const ring = document.createElementNS(ns, 'circle');
+    ring.setAttribute('cx', String(cx));
+    ring.setAttribute('cy', String(mid));
+    ring.setAttribute('r', '7');
+    ring.setAttribute('fill', 'none');
+    ring.setAttribute('stroke', color);
+    ring.setAttribute('stroke-width', '1.2');
+    ring.setAttribute('opacity', '.55');
+    svg.append(ring);
+  }
+  svg.append(node);
   return svg;
 }

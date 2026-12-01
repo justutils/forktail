@@ -16,6 +16,30 @@ pub struct MergePreview {
     pub blockers: Vec<String>,
     pub warnings: Vec<String>,
     pub prediction: String,
+    /// Suggested merge commit message; the client sends back the edited text.
+    #[serde(default)]
+    pub message: String,
+    /// The merge only moves the branch forward, so no merge commit is created.
+    #[serde(default)]
+    pub fast_forward: bool,
+}
+
+/// Message in Git's own style: `Merge branch 'x' into main`, omitting the
+/// destination for main and master as Git does.
+fn suggested_message(source: &str, target: &str) -> String {
+    let what = if let Some(name) = source.strip_prefix("refs/heads/") {
+        format!("branch '{name}'")
+    } else if let Some(name) = source.strip_prefix("refs/remotes/") {
+        format!("remote-tracking branch '{name}'")
+    } else {
+        format!("commit '{}'", &source[..source.len().min(8)])
+    };
+    let target = target.trim_start_matches("refs/heads/");
+    if matches!(target, "main" | "master") {
+        format!("Merge {what}")
+    } else {
+        format!("Merge {what} into {target}")
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -73,7 +97,9 @@ pub fn branches(path: &Path) -> Result<Vec<String>, String> {
 }
 
 pub fn preview(path: &Path, source: &str) -> Result<MergePreview, String> {
-    if !branches(path)?.iter().any(|branch| branch == source) {
+    let is_commit = crate::history::check_sha(source).is_ok()
+        && run_git(path, &["rev-parse", "--verify", "--quiet", &format!("{source}^{{commit}}")]).is_ok();
+    if !is_commit && !branches(path)?.iter().any(|branch| branch == source) {
         return Err("Branch sorgente non disponibile.".into());
     }
     let target = run_git(path, &["symbolic-ref", "--quiet", "HEAD"])?
@@ -113,13 +139,17 @@ pub fn preview(path: &Path, source: &str) -> Result<MergePreview, String> {
     if commits.is_empty() {
         blockers.push("Il branch di destinazione contiene già i commit.".into());
     }
-    let prediction = if base == head {
+    let fast_forward = base == head;
+    let prediction = if fast_forward {
         "Fast-forward"
     } else {
         "Verrà eseguito un merge a tre vie"
     }
     .into();
+    let message = suggested_message(source, &target);
     Ok(MergePreview {
+        message,
+        fast_forward,
         source: source.into(),
         target,
         incoming,
@@ -143,7 +173,9 @@ pub fn start(path: &Path, expected: &MergePreview) -> Result<MergeState, String>
     if !live.blockers.is_empty() {
         return Err(live.blockers.join("\n"));
     }
-    run_operation(path, &["merge", "--no-edit", "--", &live.incoming])
+    let message = expected.message.trim();
+    let message = if message.is_empty() { live.message.as_str() } else { message };
+    run_operation(path, &["merge", "--no-edit", "-m", message, "--", &live.incoming])
 }
 
 pub fn rebase(path: &Path, expected: &MergePreview) -> Result<MergeState, String> {
@@ -224,7 +256,7 @@ pub fn apply_commit(
     run_operation(path, &[command, "--no-edit", "--", sha])
 }
 
-fn run_operation(path: &Path, args: &[&str]) -> Result<MergeState, String> {
+pub(crate) fn run_operation(path: &Path, args: &[&str]) -> Result<MergeState, String> {
     let result = git_output(path, args)?;
     let mut current = state(path)?;
     current.output = combined_output(&result);

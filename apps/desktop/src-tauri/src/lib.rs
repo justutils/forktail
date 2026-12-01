@@ -1,13 +1,17 @@
+pub mod submodules;
 mod agent_status;
+pub mod ai;
 mod collaboration;
 mod platform;
 mod rollout;
 pub mod history;
+pub mod history_edit;
 pub mod linked_worktrees;
 pub mod merge;
 pub mod minimal_sync;
 pub mod projects;
 pub mod recovery;
+pub mod refs;
 pub mod stash;
 pub mod terminal;
 pub mod worktree;
@@ -127,8 +131,28 @@ async fn initialize_repository(
 }
 
 #[tauri::command]
-async fn read_graph(path: PathBuf, offset: usize) -> Result<history::GraphPage, String> {
-    tauri::async_runtime::spawn_blocking(move || history::graph(&path, offset))
+async fn read_graph(
+    path: PathBuf,
+    offset: usize,
+    filter: Option<history::GraphFilter>,
+) -> Result<history::GraphPage, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        history::graph(&path, offset, &filter.unwrap_or_default())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn list_authors(path: PathBuf) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || history::authors(&path))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn list_tracked_files(path: PathBuf) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || history::tracked_files(&path))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -198,12 +222,18 @@ fn open_terminal(
     path: PathBuf,
     id: String,
     program: terminal::Program,
+    prompt: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
     output: Channel<Option<Vec<u8>>>,
     status: Channel<agent_status::Status>,
 ) -> Result<(), String> {
     let session = terminal::Session::open_program(
         &path,
         program,
+        prompt.as_deref(),
+        model.as_deref(),
+        effort.as_deref(),
         move |bytes| output.send(bytes).is_ok(),
         move |value| status.send(value).is_ok(),
     )?;
@@ -402,6 +432,20 @@ fn compare_patch(path: PathBuf, source: String, file: Option<String>) -> Result<
 }
 
 #[tauri::command]
+async fn list_submodules(path: PathBuf) -> Result<Vec<submodules::Submodule>, String> {
+    tauri::async_runtime::spawn_blocking(move || submodules::list(&path))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn submodule_action(
+    app: tauri::AppHandle, path: PathBuf, relative: String, action: String,
+) -> Result<String, String> {
+    mutate(app, path, move |path| submodules::action(path, &relative, &action)).await
+}
+
+#[tauri::command]
 fn read_changes(path: PathBuf) -> Result<worktree::Changes, String> {
     worktree::changes(&path)
 }
@@ -441,6 +485,89 @@ async fn git_action(
 #[tauri::command]
 fn read_sync_summary(path: PathBuf, action: String) -> Result<String, String> {
     worktree::sync_summary(&path, &action)
+}
+
+#[tauri::command]
+async fn read_branch_info(path: PathBuf, name: String) -> Result<refs::BranchInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || refs::branch_info(&path, &name))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn ref_action(
+    app: tauri::AppHandle,
+    path: PathBuf,
+    action: String,
+    name: String,
+    value: Option<String>,
+) -> Result<String, String> {
+    mutate(app, path, move |path| {
+        let value = value.unwrap_or_default();
+        match action.as_str() {
+            "checkout_remote" => refs::checkout_remote(path, &name),
+            "checkout_detached" => refs::checkout_detached(path, &name),
+            "rename_branch" => refs::rename_branch(path, &name, &value),
+            "delete_branch" => refs::delete_branch(path, &name, value.contains("force"), value.contains("remote")),
+            "delete_remote_branch" => refs::delete_remote_branch(path, &name),
+            "delete_tag" => refs::delete_tag(path, &name),
+            "reset_branch" => refs::reset_branch(path, &name, &value),
+            _ => Err("Operazione non valida.".into()),
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+async fn suggest_commit_message(
+    path: PathBuf,
+    provider: String,
+    model: Option<String>,
+    effort: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ai::suggest_commit_message(&path, &provider, &model.unwrap_or_default(), &effort.unwrap_or_default())
+    })
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn detect_ai_providers() -> Result<Vec<ai::Provider>, String> {
+    tauri::async_runtime::spawn_blocking(ai::detect)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn create_branch_at(
+    app: tauri::AppHandle,
+    path: PathBuf,
+    name: String,
+    sha: String,
+) -> Result<String, String> {
+    mutate(app, path, move |path| worktree::create_branch_at(path, &name, &sha)).await
+}
+
+#[tauri::command]
+async fn read_change_counts(path: PathBuf) -> Result<worktree::ChangeCounts, String> {
+    tauri::async_runtime::spawn_blocking(move || worktree::change_counts(&path))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn read_sync_status(path: PathBuf) -> Result<worktree::SyncStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || worktree::sync_status(&path))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn read_sync_preview(path: PathBuf, action: String) -> Result<worktree::SyncPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || worktree::sync_preview(&path, &action))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -541,6 +668,38 @@ async fn preview_squash(path: PathBuf, first: String) -> Result<recovery::Squash
     tauri::async_runtime::spawn_blocking(move || recovery::preview_squash(&path, &first))
         .await
         .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn preview_history_edit(
+    path: PathBuf,
+    first: String,
+) -> Result<history_edit::EditPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || history_edit::preview(&path, &first))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn apply_history_edit(
+    app: tauri::AppHandle,
+    path: PathBuf,
+    plan: history_edit::EditPlan,
+) -> Result<merge::MergeState, String> {
+    mutate(app, path, move |path| history_edit::apply(path, &plan)).await
+}
+
+#[tauri::command]
+async fn read_commit_changes(
+    path: PathBuf,
+    sha: String,
+) -> Result<Vec<worktree::SyncFile>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        history::check_sha(&sha)?;
+        worktree::file_changes(&path, &[&format!("{sha}^"), &sha])
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -755,6 +914,8 @@ pub fn run() {
             clone_repository,
             initialize_repository,
             read_graph,
+            list_authors,
+            list_tracked_files,
             demo_ci_commit,
             collaboration_remotes,
             rollout::demo_rollout,
@@ -777,11 +938,24 @@ pub fn run() {
             preview_stash,
             save_stash,
             apply_stash,
+            list_submodules,
+            submodule_action,
             read_changes,
             read_worktree_diff,
             stage_hunk,
             git_action,
             read_sync_summary,
+            read_sync_preview,
+            read_sync_status,
+            read_change_counts,
+            create_branch_at,
+            detect_ai_providers,
+            suggest_commit_message,
+            ref_action,
+            read_branch_info,
+            preview_history_edit,
+            apply_history_edit,
+            read_commit_changes,
             compare_patch,
             list_branches,
             list_worktrees,

@@ -30,7 +30,7 @@ pub fn list_projects(store: &Path) -> Result<Vec<Project>, String> {
     }
 }
 
-fn detect_provider(path: &Path) -> &'static str {
+pub(crate) fn detect_provider(path: &Path) -> &'static str {
     use crate::collaboration::Provider;
 
     let remotes = crate::collaboration::remotes(path).unwrap_or_default();

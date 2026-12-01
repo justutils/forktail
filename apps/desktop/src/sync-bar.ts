@@ -1,0 +1,232 @@
+import { invoke } from '@tauri-apps/api/core';
+import { icon, type Icon } from './icons';
+import { logGit } from './output';
+import { syncSheet, type SheetFile } from './sync-sheet';
+import { settings } from './settings';
+
+type SyncStatus = { branch: string | null; upstream: string | null; ahead: number; behind: number };
+type SyncPreview = { branch: string; destination: string | null; commits: { sha: string; subject: string }[]; files: SheetFile[] };
+type Op = 'fetch' | 'pull' | 'push';
+
+const commands: Record<Op, string> = { fetch: 'git fetch', pull: 'git pull --ff-only', push: 'git push' };
+let generation = 0;
+let stopAutoFetch = () => {};
+let stopRefresh = () => {};
+
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
+
+function iconButton(glyph: Icon, label: string) {
+  const button = element('button', 'sync-button');
+  button.type = 'button';
+  button.append(icon(glyph));
+  button.setAttribute('aria-label', label);
+  button.title = label;
+  return button;
+}
+
+function commitCount(count: number) {
+  return count === 1 ? '1 commit' : count + ' commit';
+}
+
+/** Opens the push/pull preview and runs the operation once confirmed. */
+export async function confirmSync(repo: string, op: 'push' | 'pull', done: () => void) {
+  const preview = await invoke<SyncPreview>('read_sync_preview', { path: repo, action: op });
+  const push = op === 'push';
+  const target = preview.destination ?? 'il remoto';
+  const sheet = syncSheet({
+    kind: op,
+    title: push ? 'Invia modifiche' : 'Ricevi modifiche',
+    subtitle: push
+      ? `Invia ${commitCount(preview.commits.length)} da ${preview.branch} a ${target}.`
+      : `Integra ${commitCount(preview.commits.length)} da ${target} in ${preview.branch} (solo fast-forward).`,
+    listTitle: push ? 'File da inviare' : 'File in arrivo',
+    files: preview.files,
+    empty: !preview.destination
+      ? 'Nessun branch remoto collegato a questo branch.'
+      : push ? 'Nessuna modifica da inviare.' : 'Nessuna modifica in arrivo dall’ultimo Fetch.',
+    confirmLabel: push ? 'Push' : 'Pull',
+  });
+  if (!push) sheet.note.textContent = 'Anteprima basata sull’ultimo Fetch.';
+  sheet.confirm.onclick = async () => {
+    sheet.setBusy(true);
+    sheet.confirm.disabled = true;
+    sheet.note.classList.remove('error');
+    sheet.note.textContent = push ? 'Invio in corso…' : 'Ricezione in corso…';
+    try {
+      await logGit(repo, commands[op], 'git_action', { path: repo, action: op, value: '' });
+      sheet.setBusy(false);
+      sheet.dialog.close();
+      done();
+    } catch (error) {
+      sheet.setBusy(false);
+      sheet.confirm.disabled = false;
+      sheet.note.classList.add('error');
+      sheet.note.textContent = String(error);
+    }
+  };
+  sheet.show();
+}
+
+/**
+ * Branch selector and quick Fetch / Pull / Push buttons shown in the title bar.
+ * `refresh` re-renders the workspace after an operation changed the repository.
+ */
+export function showSyncBar(host: HTMLElement, path: string | undefined, refresh: () => void) {
+  const current = ++generation;
+  stopAutoFetch();
+  stopRefresh();
+  host.replaceChildren();
+  if (!path) return;
+  const repo = path;
+  const pill = element('div', 'sync-pill');
+
+  const menu = element('details', 'branch-menu');
+  const summary = element('summary', 'branch-button');
+  summary.setAttribute('aria-label', 'Branch corrente, apri per cambiarlo');
+  const name = element('span', 'branch-name', '…');
+  name.id = 'current-branch';
+  summary.append(icon('branch'), name);
+  const panel = element('div', 'branch-panel');
+  menu.append(summary, panel);
+
+  const fetch = iconButton('fetch', 'Fetch · scarica i riferimenti remoti');
+  const pull = iconButton('pull', 'Pull · fast-forward');
+  const push = iconButton('push', 'Push');
+  const pullCount = element('span', 'sync-count');
+  const pushCount = element('span', 'sync-count');
+  pull.append(pullCount);
+  push.append(pushCount);
+  pill.append(menu, element('span', 'pill-divider'), fetch, pull, push);
+  host.append(pill);
+
+  let busy = false;
+  const setBusy = (value: boolean, spinning?: HTMLElement) => {
+    busy = value;
+    for (const button of [fetch, pull, push]) button.disabled = value;
+    spinning?.classList.toggle('spinning', value);
+  };
+  const fail = (error: unknown) => document.dispatchEvent(new CustomEvent('app-error', { detail: String(error) }));
+
+  async function updateStatus() {
+    try {
+      const status = await invoke<SyncStatus>('read_sync_status', { path: repo });
+      if (current !== generation) return;
+      name.textContent = status.branch ?? 'HEAD scollegato';
+      summary.title = status.upstream ? `${status.branch} → ${status.upstream}` : (status.branch ?? 'HEAD scollegato') + ' · nessun branch remoto collegato';
+      pullCount.textContent = status.behind ? String(status.behind) : '';
+      pushCount.textContent = status.ahead ? String(status.ahead) : '';
+      pull.title = status.behind ? `Pull · ${commitCount(status.behind)} da ricevere` : 'Pull · fast-forward';
+      push.title = status.ahead ? `Push · ${commitCount(status.ahead)} da inviare` : 'Push';
+      pull.setAttribute('aria-label', pull.title);
+      push.setAttribute('aria-label', push.title);
+    } catch (error) {
+      if (current === generation) summary.title = String(error);
+    }
+  }
+
+  fetch.onclick = async () => {
+    if (busy) return;
+    setBusy(true, fetch);
+    try {
+      await logGit(repo, commands.fetch, 'git_action', { path: repo, action: 'fetch', value: '' });
+      await updateStatus();
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(false, fetch);
+    }
+  };
+  for (const [button, op] of [[pull, 'pull'], [push, 'push']] as const) {
+    button.onclick = async () => {
+      if (busy) return;
+      setBusy(true);
+      try { await confirmSync(repo, op, refresh); }
+      catch (error) { fail(error); }
+      finally { setBusy(false); }
+    };
+  }
+
+  async function switchTo(action: 'switch_branch' | 'create_branch', value: string, message: HTMLElement) {
+    message.textContent = '';
+    try {
+      const command = action === 'create_branch' ? 'git switch -c ' : 'git switch ';
+      await logGit(repo, command + JSON.stringify(value), 'git_action', { path: repo, action, value });
+      menu.open = false;
+      refresh();
+    } catch (error) {
+      message.textContent = String(error);
+    }
+  }
+
+  menu.ontoggle = async () => {
+    if (!menu.open) return;
+    const message = element('p', 'branch-error');
+    message.setAttribute('role', 'alert');
+    const list = element('div', 'branch-list');
+    list.append(element('p', 'branch-loading', 'Caricamento…'));
+    const input = element('input');
+    input.placeholder = 'Nuovo branch dal commit corrente';
+    input.setAttribute('aria-label', 'Nome del nuovo branch');
+    const create = element('button', '', 'Crea');
+    create.type = 'button';
+    create.disabled = true;
+    input.oninput = () => { create.disabled = !input.value.trim(); };
+    create.onclick = () => void switchTo('create_branch', input.value.trim(), message);
+    input.onkeydown = event => { if (event.key === 'Enter' && input.value.trim()) create.click(); };
+    const form = element('div', 'branch-create');
+    form.append(input, create);
+    panel.replaceChildren(element('h4', '', 'Branch locali'), list, element('div', 'menu-separator'), form, message);
+    try {
+      const refs = await invoke<string[]>('list_branches', { path: repo });
+      const branches = refs.filter(ref => ref.startsWith('refs/heads/')).map(ref => ref.slice('refs/heads/'.length));
+      list.replaceChildren(...branches.map(branch => {
+        const item = element('button', 'branch-item');
+        item.type = 'button';
+        const active = branch === name.textContent;
+        item.setAttribute('aria-current', String(active));
+        item.append(icon('branch'), element('span', '', branch));
+        item.title = active ? 'Branch corrente' : 'Passa a ' + branch;
+        item.onclick = () => { if (!active) void switchTo('switch_branch', branch, message); };
+        return item;
+      }));
+      if (!branches.length) list.replaceChildren(element('p', 'branch-loading', 'Nessun branch locale.'));
+    } catch (error) {
+      list.replaceChildren();
+      message.textContent = String(error);
+    }
+  };
+  document.addEventListener('pointerdown', function close(event) {
+    if (!host.isConnected || current !== generation) { document.removeEventListener('pointerdown', close); return; }
+    if (menu.open && !menu.contains(event.target as Node)) menu.open = false;
+  });
+
+  void updateStatus();
+
+  // Recount after any Git operation, when the window regains focus, and every 30 s
+  // (commits made from the terminal or by an agent do not go through the app).
+  const recount = () => { if (current === generation && !busy) void updateStatus(); };
+  document.addEventListener('git-operation', recount);
+  window.addEventListener('focus', recount);
+  const ticker = window.setInterval(() => { if (!document.hidden) recount(); }, 30000);
+  stopRefresh = () => {
+    document.removeEventListener('git-operation', recount);
+    window.removeEventListener('focus', recount);
+    window.clearInterval(ticker);
+  };
+
+  // Background fetch keeps the incoming-commit badge current.
+  const minutes = settings().autoFetch;
+  if (minutes > 0) {
+    const timer = window.setInterval(() => {
+      if (current !== generation || !host.isConnected) { window.clearInterval(timer); return; }
+      if (busy || document.hidden) return;
+      void invoke('git_action', { path: repo, action: 'fetch', value: '' }).then(updateStatus).catch(() => {});
+    }, minutes * 60000);
+    stopAutoFetch = () => window.clearInterval(timer);
+  }
+}

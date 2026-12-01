@@ -1,9 +1,12 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { icon } from './icons';
+import { closePanel, onPanelChange, panelOpen, panelView, showPanel } from './bottom-panel';
+import { codeFontFamily, onSettingsChange, settings } from './settings';
+import { availableAssistants } from './assistant-picker';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 
-const labels = { shell: 'Terminale', codex: 'Codex', claude: 'Claude Code' };
+const labels = { shell: 'Terminale', codex: 'Codex', claude: 'Claude Code', cursor: 'Cursor' };
 type Program = keyof typeof labels;
 export type Agent = Exclude<Program, 'shell'>;
 export type AgentStatus = 'ready' | 'working' | 'waiting';
@@ -45,42 +48,136 @@ function announceAgents() {
   document.dispatchEvent(new Event('agent-sessions-change'));
 }
 
+onPanelChange(() => refresh());
+
+const pendingPrompts = new Map<string, string>();
+const pendingProfiles = new Map<string, { model?: string; effort?: string }>();
+let openProgram: ((program: Program) => void) | undefined;
+
+/**
+ * Gives `prompt` to an agent working in `worktree`: a running session receives it
+ * as typed input, otherwise a new session starts with it as first instruction.
+ */
+export function runAgentTask(worktree: string, agent: Agent, prompt: string, profile?: { model?: string; effort?: string }): 'new' | 'existing' {
+  const identity = JSON.stringify([worktree, agent]);
+  const session = sessions.get(identity);
+  shown.set(worktree, agent);
+  showPanel('terminal');
+  if (session && !session.ended) {
+    const text = prompt.replace(/\s*\n\s*/g, ' ');
+    void session.opening
+      .then(() => invoke('write_terminal', { id: session.id, data: text }))
+      .then(() => new Promise(resolve => window.setTimeout(resolve, 120)))
+      .then(() => invoke('write_terminal', { id: session.id, data: '\r' }))
+      .catch(() => {});
+    session.terminal.focus();
+    refresh();
+    return 'existing';
+  }
+  if (session) destroy(identity);
+  pendingPrompts.set(identity, prompt);
+  if (profile) pendingProfiles.set(identity, profile);
+  if (currentPath === worktree && openProgram) openProgram(agent);
+  return 'new';
+}
+
+function terminalOptions() {
+  const light = document.documentElement.dataset.theme === 'light';
+  return {
+    fontSize: settings().codeSize + 1,
+    fontFamily: codeFontFamily(),
+    theme: light
+      ? { background: '#fbfbfc', foreground: '#1c1c1f', cursor: '#1c1c1f', selectionBackground: '#c9dcf5' }
+      : { background: '#0b0b0c', foreground: '#e6e6e6', cursor: '#e6e6e6', selectionBackground: '#3a3f4b' },
+  };
+}
+
+/** Agents installed and enabled in the settings; the others get no tab unless a session is open. */
+let allowedAgents = new Set<Agent>();
+function loadAllowedAgents() {
+  void availableAssistants().then(found => {
+    allowedAgents = new Set(found.map(assistant => assistant.id).filter((id): id is Agent => id !== 'ollama'));
+    refresh();
+  }).catch(() => {});
+}
+loadAllowedAgents();
+onSettingsChange(loadAllowedAgents);
+
+// Font, size and theme changes apply to the open sessions too.
+onSettingsChange(() => {
+  const options = terminalOptions();
+  for (const session of sessions.values()) {
+    session.terminal.options.fontSize = options.fontSize;
+    session.terminal.options.fontFamily = options.fontFamily;
+    session.terminal.options.theme = options.theme;
+  }
+});
+
 export function showTerminal(host: HTMLElement, path?: string) {
   currentPath = path;
+  openProgram = undefined;
   for (const session of sessions.values()) session.element.hidden = true;
-  const controls = host.querySelector('div')!;
+  const controls = document.getElementById('terminal-tabs')!;
+  const extra = document.getElementById('terminal-actions')!;
   controls.replaceChildren();
+  extra.replaceChildren();
   refresh = () => {};
   if (!path) return;
   const worktree = path;
   const key = (program: Program) => JSON.stringify([worktree, program]);
   const tabs = (Object.keys(labels) as Program[]).map(program => {
     const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'panel-tab';
+    button.setAttribute('role', 'tab');
     button.onclick = () => select(program);
     return { program, button };
   });
   const close = document.createElement('button');
-  close.textContent = 'Chiudi sessione';
+  close.type = 'button';
+  close.className = 'icon-button';
+  close.append(icon('remove'));
+  close.title = 'Chiudi sessione';
+  close.setAttribute('aria-label', 'Chiudi sessione');
   const error = document.createElement('span');
+  error.className = 'panel-error';
   error.setAttribute('role', 'alert');
-  controls.append(...tabs.map(tab => tab.button), close, error);
+  controls.append(...tabs.map(tab => tab.button));
+  extra.append(error, close);
   const warn = (reason: unknown) => { error.textContent = String(reason); };
 
   function update() {
     const program = shown.get(worktree);
+    const visible = panelOpen() && panelView() === 'terminal';
     for (const tab of tabs) {
       const session = sessions.get(key(tab.program));
       const label = labels[tab.program];
       const selected = program === tab.program && !!session;
       const status = session?.status;
       const state = session?.ended ? 'Terminata' : status ? statusLabels[status] : null;
-      tab.button.replaceChildren(icon(tab.program === 'shell' ? 'terminal' : tab.program),
-        !session ? 'Apri ' + label : state ? label + ' · ' + state : label);
-      tab.button.dataset.agentStatus = session?.ended ? '' : status ?? '';
-      tab.button.setAttribute('aria-pressed', String(selected));
+      const live = !!session && !session.ended;
+      tab.button.replaceChildren(icon(tab.program === 'shell' ? 'terminal' : tab.program), label);
+      // Visible state next to the name: a dot, plus words when the agent waits for you.
+      if (live && tab.program !== 'shell') {
+        const badge = document.createElement('span');
+        badge.className = 'panel-tab-status';
+        if (status === 'waiting') badge.textContent = 'in attesa';
+        tab.button.append(badge);
+      }
+      tab.button.title = !session ? 'Apri ' + label : (live ? 'Sessione attiva · ' : '') + label + (state ? ' · ' + state : '');
+      tab.button.classList.toggle('idle', !session);
+      tab.button.dataset.session = !session ? 'none' : live ? 'live' : 'ended';
+      if (tab.program !== 'shell' && live) {
+        tab.button.dataset.agentStatus = status ?? 'open';
+      } else {
+        delete tab.button.dataset.agentStatus;
+      }
+      tab.button.hidden = tab.program !== 'shell' && !session && !allowedAgents.has(tab.program);
+      tab.button.setAttribute('aria-selected', String(selected && visible));
       if (session) session.element.hidden = !selected;
     }
-    close.hidden = !program || !sessions.has(key(program));
+    close.hidden = !visible || !program || !sessions.has(key(program));
+    if (!visible) error.textContent = '';
   }
 
   function select(program: Program) {
@@ -88,20 +185,23 @@ export function showTerminal(host: HTMLElement, path?: string) {
     const identity = key(program);
     const session = sessions.get(identity);
     if (session) {
-      if (shown.get(worktree) === program) shown.delete(worktree);
-      else {
-        shown.set(worktree, program);
-        if (!session.ended) session.terminal.focus();
+      if (shown.get(worktree) === program && panelOpen() && panelView() === 'terminal') {
+        closePanel();
+        return;
       }
+      shown.set(worktree, program);
+      showPanel('terminal');
+      if (!session.ended) session.terminal.focus();
       update();
       return;
     }
+    showPanel('terminal');
     shown.set(worktree, program);
     const id = String(++counter);
     const element = document.createElement('div');
     element.className = 'terminal-panel';
     host.append(element);
-    const terminal = new Terminal({ fontSize: 13, fontFamily: 'monospace', convertEol: false });
+    const terminal = new Terminal({ ...terminalOptions(), convertEol: false });
     terminal.open(element);
     const channel = new Channel<number[] | null>();
     channel.onmessage = bytes => {
@@ -126,18 +226,27 @@ export function showTerminal(host: HTMLElement, path?: string) {
       announceAgents();
       if (currentPath === worktree) refresh();
     };
-    const opening = invoke<void>('open_terminal', { path: worktree, id, program, output: channel, status });
+    const prompt = pendingPrompts.get(identity);
+    const profile = pendingProfiles.get(identity);
+    pendingPrompts.delete(identity);
+    pendingProfiles.delete(identity);
+    const opening = invoke<void>('open_terminal', { path: worktree, id, program, prompt, model: profile?.model, effort: profile?.effort, output: channel, status });
     terminal.onData(data => void opening.then(() => invoke('write_terminal', { id, data })).catch(warn));
     const measure = document.createElement('canvas').getContext('2d')!;
-    measure.font = '13px monospace';
-    const width = measure.measureText('M').width;
+    const cellWidth = () => {
+      measure.font = `${terminal.options.fontSize}px ${terminal.options.fontFamily}`;
+      return measure.measureText('M').width;
+    };
     const observer = new ResizeObserver(([entry]) => {
       const live = sessions.get(identity);
       if (!live || live.ended || element.hidden || !entry.contentRect.width) return;
-      const cols = Math.max(2, Math.floor((entry.contentRect.width - 12) / width));
-      if (terminal.cols === cols) return;
-      terminal.resize(cols, 24);
-      void opening.then(() => invoke('resize_terminal', { id, cols, rows: 24 })).catch(warn);
+      const cols = Math.max(2, Math.floor((entry.contentRect.width - 12) / cellWidth()));
+      const cell = (terminal as unknown as { _core?: { _renderService?: { dimensions?: { css?: { cell?: { height?: number } } } } } })
+        ._core?._renderService?.dimensions?.css?.cell?.height || 17;
+      const rows = Math.max(4, Math.floor((entry.contentRect.height - 4) / cell));
+      if (terminal.cols === cols && terminal.rows === rows) return;
+      terminal.resize(cols, rows);
+      void opening.then(() => invoke('resize_terminal', { id, cols, rows })).catch(warn);
     });
     observer.observe(element);
     sessions.set(identity, { id, worktree, program, element, terminal, opening, observer, ended: false });
@@ -162,11 +271,14 @@ export function showTerminal(host: HTMLElement, path?: string) {
     const session = sessions.get(identity);
     if (!session) return;
     destroy(identity);
-    shown.delete(worktree);
+    const next = (Object.keys(labels) as Program[]).find(other => sessions.has(key(other)));
+    if (next) shown.set(worktree, next);
+    else { shown.delete(worktree); showPanel('output'); }
     update();
     void session.opening.then(() => invoke('close_terminal', { id: session.id })).catch(warn);
   };
   refresh = update;
+  openProgram = program => { if (!sessions.has(key(program))) select(program); else update(); };
   update();
 }
 

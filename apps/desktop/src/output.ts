@@ -8,16 +8,6 @@ let shownPath: string | undefined;
 
 export function showOutput(path?: string) {
   shownPath = path;
-  const section = document.getElementById('git-output')!;
-  const toggle = document.getElementById('output-toggle')! as HTMLButtonElement;
-  toggle.disabled = !path;
-  toggle.onclick = () => {
-    section.hidden = !section.hidden;
-    toggle.setAttribute('aria-expanded', String(!section.hidden));
-    localStorage.setItem('git-output-open', String(!section.hidden));
-  };
-  section.hidden = !path || localStorage.getItem('git-output-open') !== 'true';
-  toggle.setAttribute('aria-expanded', String(!section.hidden));
   render();
 }
 
@@ -65,5 +55,7 @@ export async function logGit<T>(path: string, command: string, action: string, a
     throw error;
   } finally {
     if (path === shownPath) render();
+    // Anything that changed the repository can change ahead/behind counts and badges.
+    document.dispatchEvent(new CustomEvent('git-operation', { detail: path }));
   }
 }

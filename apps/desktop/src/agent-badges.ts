@@ -1,10 +1,7 @@
 import { icon } from './icons';
 import type { Agent, AgentSession } from './terminal';
 
-const agents: Record<Agent, { name: string; shortName: string }> = {
-  codex: { name: 'Codex', shortName: 'Codex' },
-  claude: { name: 'Claude Code', shortName: 'Claude' },
-};
+const agents: Record<Agent, string> = { codex: 'Codex', claude: 'Claude Code', cursor: 'Cursor' };
 const description = {
   waiting: 'In attesa di te',
   working: 'Sta lavorando',
@@ -30,15 +27,15 @@ export function renderAgentBadges(
   for (const agent of Object.keys(agents) as Agent[]) {
     const matches = sessions.filter(session => session.agent === agent);
     if (!matches.length) continue;
-    const { name, shortName } = agents[agent];
+    const name = agents[agent];
     const state = matches.some(session => session.status === 'waiting') ? 'waiting'
       : matches.some(session => session.status === 'working') ? 'working'
       : matches.every(session => session.status === 'ready') ? 'ready' : 'open';
     const label = name + ' · ' + description[state] + (matches.length > 1 ? ' · ' + matches.length + ' sessioni' : '');
     const indicator = matches.length === 1
-      ? sessionButton(matches[0], shortName, open)
+      ? sessionButton(matches[0], name, open)
       : document.createElement('summary');
-    indicator.replaceChildren(icon(agent), shortName);
+    indicator.replaceChildren(icon(agent));
     indicator.className = 'agent-indicator';
     indicator.dataset.agent = agent;
     indicator.dataset.status = state;
@@ -70,12 +67,13 @@ export function renderAgentAttention(
   container.replaceChildren();
   if (!waiting.length) return;
   const details = document.createElement('details');
+  details.className = 'dropdown';
   details.open = expanded;
   const summary = document.createElement('summary');
   summary.textContent = waiting.length === 1 ? '1 sessione agente in attesa' : waiting.length + ' sessioni agente in attesa';
   details.append(summary);
   for (const session of waiting) {
-    details.append(sessionButton(session, agents[session.agent].name + ' · ' + worktreeName(session.worktree), open));
+    details.append(sessionButton(session, agents[session.agent] + ' · ' + worktreeName(session.worktree), open));
   }
   container.append(details);
 }

@@ -1,13 +1,28 @@
 import { icon } from './icons';
-import { renderLanes } from './graph-lanes';
+import { createLayout, laneColor, laneStep, renderRow } from './graph-lanes';
 import { invoke } from '@tauri-apps/api/core';
 import { logGit } from './output';
 import { tagPanel } from './tags';
 import { squashPanel } from './commit-tools';
 import { showCommitRuns } from './collaboration';
+import { refChips, renderPatch } from './diff';
+import { makeResizable } from './resize';
+import { openHistoryEditor } from './history-editor';
+import { askChoice, askForm, askText, showContextMenu, type MenuItem } from './context-menu';
+import { confirmSync } from './sync-bar';
+import { backendFilter, forgetCatalog, hasFilter, historyToolbar } from './history-filter';
 
-type Line = { lanes: string; sha: string | null; refs: string; subject: string };
-type Page = { lines: Line[]; branch: string; dirty: boolean; next: number | null };
+type Line = { sha: string; parents: string[]; refs: string; subject: string; author: string; date: number };
+type Page = { lines: Line[]; branch: string; head: string | null; dirty: boolean; next: number | null; total: number | null };
+
+const dateFormat = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+function cell(className: string, text: string) {
+  const span = document.createElement('span');
+  span.className = className;
+  span.textContent = text;
+  return span;
+}
 type Selection = { sha: string; file?: string; parent?: number };
 let generation = 0;
 
@@ -20,12 +35,13 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
   let selected: Selection | null = JSON.parse(localStorage.getItem(key) ?? 'null');
   let detailGeneration = 0;
   let targetBranch = '';
-  let lastLanes: string | undefined;
-  let laneWidth = 26;
+  let place = createLayout();
+  const commits = new Map<string, Line>();
+  let lanes = 1;
+  let loadToken = 0;
+  forgetCatalog(repo);
+  const toolbar = historyToolbar(repo, () => reload());
 
-  const heading = document.createElement('h2');
-  heading.className = 'history-heading';
-  heading.textContent = 'Cronologia';
   const summary = document.createElement('p');
   summary.className = 'history-status';
   summary.textContent = 'Caricamento del grafo…';
@@ -33,11 +49,17 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
   layout.className = 'history-layout';
   const graph = document.createElement('div');
   graph.className = 'graph';
+  graph.setAttribute('role', 'list');
+  const header = document.createElement('div');
+  header.className = 'graph-header';
+  header.append(cell('', 'Grafo'), cell('', 'Descrizione'), cell('', 'Data'), cell('', 'Autore'), cell('', 'Commit'));
+  graph.append(header);
   const detail = document.createElement('section');
   detail.className = 'commit-detail';
   detail.hidden = true;
   layout.append(graph, detail);
-  container.append(heading, summary, layout);
+  makeResizable(detail, { edge: 'left', key: 'detail', min: 280, max: () => layout.clientWidth - 360 });
+  container.append(toolbar.element, summary, layout);
 
   function choose(selection: Selection | null) {
     selected = selection;
@@ -46,6 +68,235 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     for (const button of graph.querySelectorAll<HTMLButtonElement>('[data-sha]')) {
       button.setAttribute('aria-pressed', String(button.dataset.sha === selection?.sha));
     }
+  }
+
+  const commitOperations = {
+    'cherry-pick': { action: 'start_cherry_pick', verb: 'Applicare' },
+    revert: { action: 'start_revert', verb: 'Annullare le modifiche del' },
+  } as const;
+
+  /** Runs cherry-pick or revert of `sha` on the current branch after confirmation. */
+  async function applyCommit(command: keyof typeof commitOperations, sha: string, parent?: number) {
+    const operation = commitOperations[command];
+    const short = sha.slice(0, 12);
+    const base = parent ? ' usando il genitore ' + parent : '';
+    if (!window.confirm(operation.verb + ' commit ' + short + ' sul branch ' + targetBranch + base + '?')) return;
+    const outcome = await logGit<{ status: string }>(repo, 'git ' + command + ' ' + short + ' → ' + targetBranch,
+      operation.action, { path: repo, sha, target: targetBranch, mainline: parent });
+    if (current === generation) onCommitOperation(outcome.status !== 'idle');
+  }
+
+  /** Opens the commit detail and expands one of its sections (tag, squash…). */
+  function openSection(sha: string, subject: string, prefix: string) {
+    void selectCommit({ sha }, subject);
+    const section = [...detail.querySelectorAll<HTMLDetailsElement>(':scope > details')]
+      .find(item => item.querySelector('summary')?.textContent?.startsWith(prefix));
+    if (!section) return;
+    section.open = true;
+    section.querySelector<HTMLInputElement>('input')?.focus();
+    section.scrollIntoView({ block: 'nearest' });
+  }
+
+  function copy(text: string, what: string) {
+    void navigator.clipboard.writeText(text)
+      .then(() => { summary.textContent = what + ' copiato negli appunti.'; window.setTimeout(() => { if (summary.textContent?.endsWith('appunti.')) summary.textContent = ''; }, 2500); })
+      .catch(error => { summary.textContent = String(error); });
+  }
+
+  const fail = (error: unknown) => { summary.textContent = String(error); };
+  const done = () => { if (current === generation) onCommitOperation(false); };
+  const compare = (source: string) => document.dispatchEvent(new CustomEvent('open-comparison', { detail: source }));
+
+  async function refAction(label: string, action: string, name: string, value?: string) {
+    try {
+      await logGit(repo, label, 'ref_action', { path: repo, action, name, value });
+      done();
+    } catch (error) { fail(error); }
+  }
+
+  /** Drops one unpublished commit through the history editor backend. */
+  async function dropCommit(sha: string, subject: string) {
+    try {
+      const preview = await invoke<{ branch: string; head: string; base: { sha: string }; commits: { sha: string }[] }>('preview_history_edit', { path: repo, first: sha });
+      if (!window.confirm(`Rimuovere il commit «${subject}» da ${targetBranch}? La versione originale resta in Recupero della cronologia.`)) return;
+      const steps = [...preview.commits].reverse().filter(commit => commit.sha !== sha).map(commit => ({ sha: commit.sha, combined: [] }));
+      const result = await logGit<{ status: string }>(repo, 'Rimuovi commit ' + sha.slice(0, 12), 'apply_history_edit', {
+        path: repo, plan: { branch: preview.branch, head: preview.head, base: preview.base.sha, steps },
+      });
+      if (current === generation) onCommitOperation(result.status !== 'idle');
+    } catch (error) { fail(error); }
+  }
+
+  async function resetTo(sha: string) {
+    const mode = await askChoice('Reset del branch corrente', `Sposta ${targetBranch} al commit ${sha.slice(0, 8)}. I commit successivi restano in Recupero della cronologia e nessun file viene cancellato.`, [
+      { value: 'mixed', label: 'Mantieni le modifiche nei file', detail: 'mixed · le modifiche dei commit successivi restano da salvare', primary: true },
+      { value: 'soft', label: 'Mantieni le modifiche nello staging', detail: 'soft · pronte per un nuovo commit' },
+    ]);
+    if (mode) await refAction(`git reset --${mode} ${sha.slice(0, 12)}`, 'reset_branch', sha, mode);
+  }
+
+  /** New branch starting at `sha` (a commit, or the tip of `from`), optionally switching to it. */
+  async function createBranchFrom(sha: string, from: string) {
+    const answer = await askForm({
+      title: 'Crea branch',
+      text: `Il nuovo branch parte da ${from}.`,
+      input: { label: 'Nome del nuovo branch', placeholder: 'feature/nome' },
+      checks: [{ key: 'switch', label: 'Passa al nuovo branch', detail: 'Altrimenti resti sul branch attuale.', checked: true }],
+      confirm: 'Crea branch',
+    });
+    if (!answer) return;
+    try {
+      await logGit(repo, `git branch ${answer.value} ${from}`, 'create_branch_at', { path: repo, name: answer.value, sha });
+      if (answer.checks.switch) await logGit(repo, 'git switch ' + answer.value, 'git_action', { path: repo, action: 'switch_branch', value: answer.value });
+      done();
+    } catch (error) { fail(error); }
+  }
+
+  /** Delete dialog: says what would be lost and offers the remote branch too. */
+  async function deleteBranch(name: string) {
+    let info: { current: boolean; unique_commits: number; remote: string | null };
+    try {
+      info = await invoke('read_branch_info', { path: repo, name });
+    } catch (error) { fail(error); return; }
+    if (info.current) { fail(`«${name}» è il branch corrente: passa a un altro branch prima di eliminarlo.`); return; }
+    const lost = info.unique_commits;
+    const answer = await askForm({
+      title: `Elimina il branch «${name}»`,
+      text: 'Il punto attuale del branch resta in Recupero della cronologia, da cui puoi ricrearlo.',
+      warning: lost ? (lost === 1 ? '1 commit di questo branch non è in nessun altro branch o tag.' : `${lost} commit di questo branch non sono in nessun altro branch o tag.`) : undefined,
+      checks: [
+        ...(lost ? [{ key: 'force', label: 'Elimina comunque', detail: 'I commit non uniti restano recuperabili solo da Recupero della cronologia.', required: true }] : []),
+        ...(info.remote ? [{ key: 'remote', label: `Elimina anche dal remoto (${info.remote})`, detail: 'Il branch sparisce dal server per tutti.' }] : []),
+      ],
+      confirm: 'Elimina branch',
+      danger: true,
+    });
+    if (!answer) return;
+    const flags = [answer.checks.force ? 'force' : '', answer.checks.remote ? 'remote' : ''].filter(Boolean).join(',');
+    await refAction(`git branch ${answer.checks.force ? '-D' : '-d'} ${name}` + (answer.checks.remote ? ` · git push --delete ${info.remote}` : ''), 'delete_branch', name, flags);
+  }
+
+  async function deleteRemoteBranch(remoteBranch: string) {
+    const answer = await askForm({
+      title: `Elimina il branch remoto «${remoteBranch}»`,
+      text: 'Il branch sparisce dal server per tutti. Il suo punto attuale resta in Recupero della cronologia su questo computer.',
+      checks: [{ key: 'sure', label: 'Ho capito: eliminalo dal server', required: true }],
+      confirm: 'Elimina dal remoto',
+      danger: true,
+    });
+    if (answer) await refAction('git push --delete ' + remoteBranch, 'delete_remote_branch', remoteBranch);
+  }
+
+  function commitMenu(event: MouseEvent, line: Line, head: string | null) {
+    event.preventDefault();
+    const sha = line.sha;
+    const merge = line.parents.length > 1;
+    const onHead = sha === head;
+    const pickHint = merge ? 'scegli il genitore' : undefined;
+    const items: MenuItem[] = [
+      { label: 'Mostra dettagli', icon: 'commit', action: () => void selectCommit({ sha }, line.subject) },
+      { separator: true },
+      { label: 'Aggiungi tag…', icon: 'tag', action: () => openSection(sha, line.subject, 'Tag') },
+      { label: 'Crea branch…', icon: 'branch', action: () => void createBranchFrom(sha, 'il commit ' + sha.slice(0, 8)) },
+      { separator: true },
+      { label: 'Checkout…', icon: 'commit', hint: 'HEAD scollegato', disabled: onHead, action: () => {
+        if (window.confirm(`Passare al commit ${sha.slice(0, 8)} senza branch (HEAD scollegato)?`)) void refAction('git switch --detach ' + sha.slice(0, 12), 'checkout_detached', sha);
+      } },
+      { label: 'Cherry-pick…', icon: 'commit', hint: pickHint, disabled: onHead,
+        action: () => merge ? void selectCommit({ sha }, line.subject) : void applyCommit('cherry-pick', sha).catch(fail) },
+      { label: 'Revert…', icon: 'restore', hint: pickHint,
+        action: () => merge ? void selectCommit({ sha }, line.subject) : void applyCommit('revert', sha).catch(fail) },
+      { label: 'Rimuovi commit…', icon: 'remove', danger: true, disabled: merge, action: () => void dropCommit(sha, line.subject) },
+      { separator: true },
+      { label: `Merge nel branch corrente…`, icon: 'combine', disabled: onHead, action: () => compare(sha) },
+      { label: `Ribasa ${targetBranch} su questo commit…`, icon: 'up', disabled: onHead, action: () => compare(sha) },
+      { label: `Reset di ${targetBranch} a questo commit…`, icon: 'restore', disabled: onHead, action: () => void resetTo(sha) },
+      { separator: true },
+      { label: 'Modifica cronologia da qui…', icon: 'edit', action: () => void openHistoryEditor(repo, sha, conflict => {
+        if (current === generation) onCommitOperation(conflict);
+      }).catch(fail) },
+      { label: 'Squash fino a HEAD…', icon: 'combine', disabled: onHead, action: () => openSection(sha, line.subject, 'Squash') },
+      { separator: true },
+      { label: 'Copia hash', icon: 'commit', hint: sha.slice(0, 8), action: () => copy(sha, 'Hash') },
+      { label: 'Copia messaggio', icon: 'message', action: () => copy(line.subject, 'Messaggio') },
+      { separator: true },
+      { label: 'Pipeline del commit', icon: 'delivery', action: () => {
+        document.dispatchEvent(new Event('show-commit-pipelines'));
+        showCommitRuns(sha);
+      } },
+    ];
+    showContextMenu(event.clientX, event.clientY, items);
+  }
+
+  /** Menu for a branch or tag label: actions depend on the kind of reference. */
+  function refMenu(event: MouseEvent, chip: HTMLElement, line: Line) {
+    event.preventDefault();
+    event.stopPropagation();
+    const kind = chip.dataset.kind;
+    const name = chip.textContent ?? '';
+    if (!name || name === 'HEAD') return commitMenu(event, line, null);
+    const copyName: MenuItem = { label: 'Copia nome', icon: 'message', action: () => copy(name, 'Nome') };
+    let items: MenuItem[];
+    if (kind === 'head') {
+      items = [
+        { label: `Push di ${name}…`, icon: 'push', action: () => void confirmSync(repo, 'push', done).catch(fail) },
+        { label: `Pull in ${name}…`, icon: 'pull', action: () => void confirmSync(repo, 'pull', done).catch(fail) },
+        { separator: true },
+        { label: 'Crea branch da qui…', icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
+        { label: 'Rinomina branch…', icon: 'edit', action: () => void rename(name) },
+        { label: 'Elimina branch…', icon: 'remove', hint: 'è il branch corrente', disabled: true, action: () => {} },
+        { separator: true },
+        copyName,
+      ];
+    } else if (kind === 'local') {
+      items = [
+        { label: `Checkout di ${name}`, icon: 'branch', action: () => void (async () => {
+          try { await logGit(repo, 'git switch ' + name, 'git_action', { path: repo, action: 'switch_branch', value: name }); done(); }
+          catch (error) { fail(error); }
+        })() },
+        { separator: true },
+        { label: `Merge di ${name} in ${targetBranch}…`, icon: 'combine', action: () => compare('refs/heads/' + name) },
+        { label: `Ribasa ${targetBranch} su ${name}…`, icon: 'up', action: () => compare('refs/heads/' + name) },
+        { separator: true },
+        { label: 'Crea branch da qui…', icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
+        { label: 'Rinomina branch…', icon: 'edit', action: () => void rename(name) },
+        { label: 'Elimina branch…', icon: 'remove', danger: true, action: () => void deleteBranch(name) },
+        { separator: true },
+        copyName,
+      ];
+    } else if (kind === 'remote') {
+      const local = name.slice(name.indexOf('/') + 1);
+      items = [
+        { label: `Checkout come ${local}`, icon: 'branch', hint: 'nuovo branch locale', action: () => void refAction('git switch --track ' + name, 'checkout_remote', name) },
+        { separator: true },
+        { label: `Merge di ${name} in ${targetBranch}…`, icon: 'combine', action: () => compare('refs/remotes/' + name) },
+        { label: `Ribasa ${targetBranch} su ${name}…`, icon: 'up', action: () => compare('refs/remotes/' + name) },
+        { separator: true },
+        { label: 'Crea branch da qui…', icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
+        { label: 'Elimina branch remoto…', icon: 'remove', danger: true, action: () => void deleteRemoteBranch(name) },
+        { separator: true },
+        copyName,
+      ];
+    } else {
+      items = [
+        { label: 'Checkout…', icon: 'commit', hint: 'HEAD scollegato', action: () => {
+          if (window.confirm(`Passare al tag ${name} senza branch (HEAD scollegato)?`)) void refAction('git switch --detach ' + name, 'checkout_detached', line.sha);
+        } },
+        { label: 'Crea branch da qui…', icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
+        { separator: true },
+        { label: 'Elimina tag…', icon: 'remove', danger: true, action: () => {
+          if (window.confirm(`Eliminare il tag locale «${name}»?`)) void refAction('git tag -d ' + name, 'delete_tag', name);
+        } },
+        { separator: true },
+        copyName,
+      ];
+    }
+    showContextMenu(event.clientX, event.clientY, items);
+  }
+
+  async function rename(name: string) {
+    const next = await askText('Rinomina branch', `Nuovo nome per «${name}»`, { value: name, confirm: 'Rinomina' });
+    if (next && next !== name) await refAction(`git branch -m ${name} ${next}`, 'rename_branch', name, next);
   }
 
   async function selectCommit(selection: Selection, subject?: string) {
@@ -67,6 +318,19 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     const hash = document.createElement('code');
     hash.className = 'commit-hash';
     hash.textContent = selection.sha.slice(0, 12);
+    const header = document.createElement('div');
+    header.className = 'detail-header';
+    const heading = document.createElement('div');
+    const meta = document.createElement('div');
+    meta.className = 'detail-meta';
+    const info = commits.get(selection.sha);
+    meta.append(hash);
+    if (info) meta.append(cell('', info.author), cell('', dateFormat.format(new Date(info.date * 1000))));
+    heading.append(title, meta);
+    header.append(heading, close);
+    const filesTitle = document.createElement('h3');
+    filesTitle.className = 'section-title';
+    filesTitle.textContent = 'File modificati';
     const files = document.createElement('div');
     files.className = 'files';
     const diff = document.createElement('pre');
@@ -80,25 +344,28 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
       document.dispatchEvent(new Event('show-commit-pipelines'));
       showCommitRuns(selection.sha);
     };
-    actions.append(pipelines);
+    const rewrite = document.createElement('button');
+    rewrite.append(icon('edit'), 'Modifica cronologia…');
+    rewrite.title = 'Riordina, combina, rimuovi o rinomina i commit da qui fino a HEAD';
+    rewrite.onclick = () => {
+      message.textContent = '';
+      void openHistoryEditor(repo, selection.sha, conflict => {
+        if (current === generation) onCommitOperation(conflict);
+      }).catch(error => { message.textContent = String(error); });
+    };
+    actions.append(pipelines, rewrite);
     const operations = [
-      { title: 'Cherry-pick…', command: 'cherry-pick', action: 'start_cherry_pick', verb: 'Applicare' },
-      { title: 'Revert…', command: 'revert', action: 'start_revert', verb: 'Annullare le modifiche del' },
-    ];
+      { title: 'Cherry-pick…', command: 'cherry-pick' },
+      { title: 'Revert…', command: 'revert' },
+    ] as const;
     const buttons = operations.map(operation => {
       const button = document.createElement('button');
       button.textContent = operation.title;
       button.onclick = async () => {
-        const sha = selection.sha;
-        const short = sha.slice(0, 12);
-        const base = selection.parent ? ' usando il genitore ' + selection.parent : '';
-        if (!window.confirm(operation.verb + ' commit ' + short + ' sul branch ' + targetBranch + base + '?')) return;
         for (const control of buttons) control.disabled = true;
         message.textContent = '';
         try {
-          const outcome = await logGit<{ status: string }>(repo, 'git ' + operation.command + ' ' + short + ' → ' + targetBranch,
-            operation.action, { path: repo, sha, target: targetBranch, mainline: selection.parent });
-          if (current === generation) onCommitOperation(outcome.status !== 'idle');
+          await applyCommit(operation.command, selection.sha, selection.parent);
         } catch (error) {
           message.textContent = String(error);
         } finally {
@@ -110,21 +377,16 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     });
     actions.append(...buttons);
     const basePicker = document.createElement('div');
-    detail.replaceChildren(close, title, hash, actions, basePicker, tagPanel(repo, selection.sha, () => onCommitOperation(false)), squashPanel(repo, selection.sha, () => onCommitOperation(false)), files, diff, message);
+    detail.replaceChildren(header, actions, basePicker, tagPanel(repo, selection.sha, () => onCommitOperation(false)), squashPanel(repo, selection.sha, () => onCommitOperation(false)), filesTitle, files, diff, message);
 
     async function selectFile(file: string) {
       choose({ ...selection, file });
+      for (const item of files.querySelectorAll<HTMLButtonElement>('button')) item.setAttribute('aria-pressed', String(item.dataset.file === file));
       diff.textContent = 'Caricamento del diff…';
       try {
         const patch = await invoke<string>('read_patch', { path: repo, sha: selection.sha, file, parent: selection.parent });
         if (current === generation && request === detailGeneration && selected?.file === file) {
-          diff.replaceChildren(...patch.split('\n').map(line => {
-            const row = document.createElement('span');
-            row.textContent = line + '\n';
-            if (line.startsWith('+')) row.className = 'added';
-            if (line.startsWith('-')) row.className = 'removed';
-            return row;
-          }));
+          renderPatch(diff, patch);
         }
       } catch (error) {
         if (current === generation && request === detailGeneration && selected?.file === file) diff.textContent = String(error);
@@ -153,7 +415,17 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
       if (!names.length) files.textContent = 'Nessun file modificato.';
       for (const file of names) {
         const button = document.createElement('button');
-        button.textContent = file;
+        button.className = 'file-item';
+        button.dataset.file = file;
+        const slash = file.lastIndexOf('/');
+        const base = document.createElement('span');
+        base.className = 'file-base';
+        base.textContent = file.slice(slash + 1);
+        const dir = document.createElement('span');
+        dir.className = 'file-dir';
+        dir.textContent = slash >= 0 ? file.slice(0, slash) : '';
+        button.append(base, dir);
+        button.title = file;
         button.onclick = () => void selectFile(file);
         files.append(button);
       }
@@ -164,54 +436,91 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     }
   }
 
+  function reload() {
+    loadToken++;
+    place = createLayout();
+    commits.clear();
+    lanes = 1;
+    graph.replaceChildren(header);
+    summary.textContent = 'Caricamento…';
+    void load(0);
+  }
+
   async function load(offset: number) {
+    const token = loadToken;
+    const filter = toolbar.filter();
     try {
-      const page = await invoke<Page>('read_graph', { path: repo, offset });
-      if (current !== generation) return;
+      const page = await invoke<Page>('read_graph', { path: repo, offset, filter: backendFilter(filter) });
+      if (current !== generation || token !== loadToken) return;
       targetBranch = page.branch;
       setBranch(page.branch);
-      summary.textContent = page.dirty ? 'Modifiche in sospeso' : '';
-      if (!offset && !page.lines.length) graph.textContent = 'Nessun commit.';
-      laneWidth = Math.max(laneWidth, ...page.lines.map(line => line.lanes.trimEnd().length * 10 + 13));
-      graph.style.setProperty('--lane-width', laneWidth + 'px');
-      for (const [index, line] of page.lines.entries()) {
-        const previous = index ? page.lines[index - 1].lanes : lastLanes;
-        const next = page.lines[index + 1]?.lanes ?? (page.next === null ? '' : undefined);
-        const row = document.createElement('div');
-        row.className = line.sha ? 'graph-row' : 'graph-row graph-transition';
-        const gutter = document.createElement('span');
-        gutter.className = 'graph-gutter';
-        gutter.append(renderLanes(line.lanes, laneWidth, previous, next));
-        row.append(gutter);
-        if (line.sha) {
-          const sha = line.sha;
-          const button = document.createElement('button');
-          button.dataset.sha = sha;
-          button.setAttribute('aria-pressed', String(selected?.sha === sha));
-          const subject = document.createElement('span');
-          subject.className = 'commit-subject';
-          subject.textContent = line.subject;
-          const hash = document.createElement('code');
-          hash.className = 'commit-hash';
-          hash.textContent = sha.slice(0, 8);
-          button.append(subject);
-          if (line.refs) {
-            const refs = document.createElement('span');
-            refs.className = 'commit-refs';
-            refs.textContent = line.refs;
-            button.append(refs);
-          }
-          button.append(hash);
-          button.onclick = () => void selectCommit({ sha }, line.subject);
-          row.append(button);
-        }
-        graph.append(row);
+      summary.textContent = '';
+      toolbar.showCount(page.total);
+      if (!offset && !page.lines.length) {
+        graph.append(cell('empty-state', hasFilter(filter) ? 'Nessun commit corrisponde ai filtri.' : 'Nessun commit.'));
+        return;
       }
-      lastLanes = page.lines[page.lines.length - 1]?.lanes ?? lastLanes;
+      const rows: HTMLElement[] = [];
+      if (!offset && page.dirty && page.head && !hasFilter(filter)) {
+        const layout = place({ sha: '', parents: [page.head] });
+        const row = document.createElement('button');
+        row.className = 'graph-row graph-uncommitted';
+        row.append(renderRow(layout, { virtual: true }), cell('commit-subject', 'Modifiche non salvate'), cell('commit-date', ''), cell('commit-author', ''), cell('commit-hash', '*'));
+        row.title = 'Apri le modifiche locali';
+        row.onclick = () => document.dispatchEvent(new Event('show-working-copy'));
+        row.oncontextmenu = event => {
+          event.preventDefault();
+          showContextMenu(event.clientX, event.clientY, [
+            { label: 'Apri modifiche locali', icon: 'work', action: () => document.dispatchEvent(new Event('show-working-copy')) },
+          ]);
+        };
+        lanes = Math.max(lanes, layout.width);
+        rows.push(row);
+      }
+      for (const line of page.lines) {
+        const layout = place(line);
+        commits.set(line.sha, line);
+        lanes = Math.max(lanes, layout.width);
+        const sha = line.sha;
+        const row = document.createElement('button');
+        row.className = 'graph-row';
+        row.dataset.sha = sha;
+        row.setAttribute('aria-pressed', String(selected?.sha === sha));
+        const description = document.createElement('span');
+        description.className = 'commit-description';
+        if (line.refs) {
+          const refs = document.createElement('span');
+          refs.className = 'commit-refs';
+          const chips = refChips(line.refs);
+          for (const chip of chips) {
+            if (chip.dataset.kind !== 'tag') chip.style.setProperty('--c', laneColor(layout.color));
+            chip.oncontextmenu = event => refMenu(event, chip, line);
+            chip.prepend(icon(chip.dataset.kind === 'tag' ? 'tag' : 'branch'));
+          }
+          refs.append(...chips);
+          description.append(refs);
+        }
+        description.append(cell('commit-subject', line.subject));
+        if (line.parents.length > 1) row.classList.add('graph-merge');
+        const date = new Date(line.date * 1000);
+        const when = cell('commit-date', line.date ? dateFormat.format(date) : '');
+        when.title = date.toLocaleString('it-IT');
+        row.append(
+          renderRow(layout, { head: sha === page.head, merge: line.parents.length > 1 }),
+          description, when, cell('commit-author', line.author), cell('commit-hash', sha.slice(0, 8)),
+        );
+        row.title = line.subject;
+        row.onclick = () => void selectCommit({ sha }, line.subject);
+        row.oncontextmenu = event => commitMenu(event, line, page.head);
+        rows.push(row);
+      }
+      graph.style.setProperty('--graph-width', Math.max(48, laneStep * lanes + 16) + 'px');
+      graph.append(...rows);
       if (page.next !== null) {
         const next = page.next;
         const more = document.createElement('button');
         more.textContent = 'Carica altri commit';
+        more.className = 'load-more';
         more.onclick = () => {
           more.remove();
           void load(next);
@@ -220,7 +529,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
       }
       if (!offset && selected) void selectCommit(selected);
     } catch (error) {
-      if (current === generation) summary.textContent = String(error);
+      if (current === generation && token === loadToken) summary.textContent = String(error);
     }
   }
 

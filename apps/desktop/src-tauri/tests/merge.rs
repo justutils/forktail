@@ -12,6 +12,11 @@ fn git(path: &Path, args: &[&str]) {
     );
 }
 
+fn git_output(path: &Path, args: &[&str]) -> String {
+    let output = Command::new("git").current_dir(path).args(args).output().unwrap();
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
 #[test]
 fn rejects_stale_preview_and_resumes_an_existing_conflict() {
     let path = std::env::temp_dir().join(format!("pd-merge-{}", std::process::id()));
@@ -31,12 +36,18 @@ fn rejects_stale_preview_and_resumes_an_existing_conflict() {
     git(&path, &["commit", "-qam", "Target"]);
     assert!(merge::start(&path, &preview).is_err());
 
-    let fresh = merge::preview(&path, "refs/heads/change").unwrap();
+    let mut fresh = merge::preview(&path, "refs/heads/change").unwrap();
+    assert_eq!(fresh.message, "Merge branch 'change'");
+    assert!(!fresh.fast_forward);
+    fresh.message = "Unisci change con la risoluzione manuale".into();
     let outcome = merge::start(&path, &fresh).unwrap();
     assert_eq!(outcome.status, MergeStatus::Conflict);
     assert!(outcome.output.contains("CONFLICT"));
     let state = merge::state(&path).unwrap();
     assert_eq!(state.status, MergeStatus::Conflict);
+    let changes = progressive_delivery_desktop::worktree::changes(&path).unwrap();
+    assert_eq!(changes.conflicted, ["conflict.txt"]);
+    assert!(changes.unstaged.is_empty() && changes.staged.is_empty());
     let versions = merge::versions(&path, "conflict.txt").unwrap();
     assert_eq!(versions.current.as_deref(), Some("target\n"));
     assert_eq!(versions.incoming.as_deref(), Some("source\n"));
@@ -63,6 +74,7 @@ fn rejects_stale_preview_and_resumes_an_existing_conflict() {
     .unwrap();
     let finished = merge::finish(&path, Some(merge::Operation::Merge)).unwrap();
     assert_eq!(finished.status, MergeStatus::Idle);
+    assert_eq!(git_output(&path, &["log", "-1", "--format=%s"]), "Unisci change con la risoluzione manuale");
     assert!(!finished.output.is_empty());
     assert_eq!(
         fs::read_to_string(path.join("conflict.txt")).unwrap(),

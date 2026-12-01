@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { statusFromLabel, syncSheet } from './sync-sheet';
 
 type Project = { path: string; name: string };
 type File = { path: string; status: string };
@@ -173,73 +174,51 @@ export function showMinimal(host: HTMLElement, projects: Project[], actions: Act
 }
 
 function pushDialog(project: Project, snapshot: Summary, report: (message: string) => void) {
-  const dialog = modal('Push · ' + project.name);
-  const details = element('details');
-  details.append(element('summary', 'Mostra file · ' + snapshot.files.length));
-  const checkboxes = snapshot.files.map(file => {
-    const row = element('label');
-    const input = element('input');
-    input.type = 'checkbox';
-    input.checked = true;
-    row.append(input, ' ' + file.path + ' · ' + file.status);
-    details.append(row);
-    return { input, path: file.path };
+  const sheet = syncSheet({
+    kind: 'push',
+    title: 'Push · ' + project.name,
+    subtitle: snapshot.remote ? 'Salva le modifiche e inviale al remoto.' : 'Salva le modifiche su questo computer.',
+    listTitle: 'File cambiati',
+    files: snapshot.files.map(file => ({ path: file.path, status: statusFromLabel(file.status) })),
+    empty: snapshot.outgoing ? 'Nessun file cambiato. Verranno inviati i commit già salvati.' : 'Nessuna modifica da inviare.',
+    selectable: true,
+    collapsed: true,
+    confirmLabel: 'Conferma',
   });
-  const all = element('input');
-  all.type = 'checkbox';
-  all.checked = !!checkboxes.length;
-  all.disabled = !checkboxes.length;
-  const include = element('label');
-  include.append(all, ' Includi tutti');
   const message = field('Messaggio', initialMessage());
   const name = field('Nome nei commit');
   const email = field('Email nei commit', '', 'email');
-  const note = element('p');
-  note.setAttribute('role', 'status');
+  sheet.body.append(message.row, name.row, email.row);
+  if (!snapshot.remote && (snapshot.files.length || snapshot.outgoing)) sheet.note.textContent = 'Il commit verrà salvato solo su questo computer.';
   let saving = false;
-  const cancel = button('Annulla', () => dialog.close());
-  const confirm = button('Conferma', () => void save());
-  const footer = element('div');
-  footer.className = 'dialog-footer';
-  footer.append(cancel, confirm);
-  dialog.append(details, include, message.row, name.row, email.row, note, footer);
-  if (!snapshot.files.length && !snapshot.outgoing) note.textContent = 'Nessuna modifica da inviare.';
-  else if (!snapshot.remote) note.textContent = 'Il commit verrà salvato solo su questo computer.';
-  const selected = () => checkboxes.filter(file => file.input.checked).map(file => file.path);
   function update() {
-    const count = selected().length;
-    all.checked = count > 0 && count === checkboxes.length;
-    all.indeterminate = count > 0 && count < checkboxes.length;
+    const count = sheet.selected().length;
     name.row.hidden = email.row.hidden = snapshot.identity || !count;
     message.input.disabled = !count || saving;
-    for (const file of checkboxes) file.input.disabled = saving;
-    all.disabled = !checkboxes.length || saving;
-    confirm.disabled = saving || (count ? !message.input.value.trim() : !snapshot.outgoing);
-    cancel.disabled = saving;
+    sheet.confirm.disabled = saving || (count ? !message.input.value.trim() : !snapshot.outgoing);
   }
-  all.onchange = () => {
-    for (const file of checkboxes) file.input.checked = all.checked;
-    update();
-  };
-  for (const entry of checkboxes) entry.input.onchange = update;
+  sheet.dialog.addEventListener('selection-change', update);
   message.input.oninput = update;
-  dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
+  sheet.confirm.onclick = () => void save();
   async function save() {
-    if (confirm.disabled) return;
+    if (sheet.confirm.disabled) return;
     saving = true;
+    sheet.setBusy(true);
     update();
     try {
-      const files = selected();
+      const files = sheet.selected();
       if (files.length && !snapshot.identity) {
         await invoke('minimal_identity', { path: project.path, name: name.input.value, email: email.input.value });
         snapshot.identity = true;
       }
       const result = await invoke<string>('minimal_push', { path: project.path, selected: files, message: message.input.value });
       report(result);
-      dialog.close();
+      sheet.setBusy(false);
+      sheet.dialog.close();
     } catch (error) {
       report('Push non riuscito.');
-      dialog.close();
+      sheet.setBusy(false);
+      sheet.dialog.close();
       explain('Push non riuscito', error);
     } finally {
       saving = false;
@@ -247,5 +226,5 @@ function pushDialog(project: Project, snapshot: Summary, report: (message: strin
     }
   }
   update();
-  dialog.showModal();
+  sheet.show();
 }

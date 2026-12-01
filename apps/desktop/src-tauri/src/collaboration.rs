@@ -213,7 +213,7 @@ pub fn repository(path: &Path, name: &str) -> Result<Repository, String> {
         .ok_or("Remoto GitHub, Bitbucket Cloud o GitLab.com non disponibile.".into())
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Default)]
 pub struct Item {
     pub id: String,
     pub name: String,
@@ -221,6 +221,16 @@ pub struct Item {
     pub commit: String,
     pub branch: String,
     pub web_url: Option<String>,
+    /// Number shown to people (run number, pipeline id, build number).
+    pub number: String,
+    pub author: String,
+    /// What started the run: push, schedule, merge request…
+    pub event: String,
+    /// Stage of a job, when the provider groups jobs in stages.
+    pub stage: String,
+    pub created_at: String,
+    pub started_at: String,
+    pub finished_at: String,
 }
 
 fn string(row: &Value, key: &str) -> String {
@@ -286,6 +296,13 @@ pub fn runs(repo: &Repository, commit: Option<&str>) -> Result<Vec<Item>, String
                     commit: string(row, "/head_sha"),
                     branch: string(row, "/head_branch"),
                     web_url: web(row, "/html_url"),
+                    number: number(row, "/run_number"),
+                    author: string(row, "/actor/login"),
+                    event: string(row, "/event"),
+                    created_at: string(row, "/created_at"),
+                    started_at: string(row, "/run_started_at"),
+                    finished_at: string(row, "/updated_at"),
+                    ..Default::default()
                 },
             )
         }
@@ -298,11 +315,16 @@ pub fn runs(repo: &Repository, commit: Option<&str>) -> Result<Vec<Item>, String
                 let id = number(row, "/id");
                 Item {
                     name: format!("Pipeline #{id}"),
+                    number: id.clone(),
                     id,
                     status: string(row, "/status"),
                     commit: string(row, "/sha"),
                     branch: string(row, "/ref"),
                     web_url: web(row, "/web_url"),
+                    event: string(row, "/source"),
+                    created_at: string(row, "/created_at"),
+                    finished_at: string(row, "/updated_at"),
+                    ..Default::default()
                 }
             })
         }
@@ -325,6 +347,12 @@ pub fn runs(repo: &Repository, commit: Option<&str>) -> Result<Vec<Item>, String
                             repo.owner, repo.name
                         )
                     }),
+                    number: build.clone(),
+                    author: string(row, "/creator/display_name"),
+                    event: string(row, "/trigger/name"),
+                    created_at: string(row, "/created_on"),
+                    finished_at: string(row, "/completed_on"),
+                    ..Default::default()
                 }
             })?;
             Ok(rows
@@ -350,6 +378,7 @@ pub fn pull_requests(repo: &Repository) -> Result<Vec<Item>, String> {
                 commit: string(row, "/sha"),
                 branch: string(row, "/source_branch"),
                 web_url: web(row, "/web_url"),
+                ..Default::default()
             },
         );
     }
@@ -393,6 +422,7 @@ pub fn pull_requests(repo: &Repository) -> Result<Vec<Item>, String> {
                     "/links/html/href"
                 },
             ),
+            ..Default::default()
         }
     };
     if values.is_empty() {
@@ -440,6 +470,9 @@ pub fn jobs(repo: &Repository, run: &str) -> Result<Vec<Item>, String> {
                 commit: string(row, "/head_sha"),
                 branch: String::new(),
                 web_url: web(row, "/html_url"),
+                started_at: string(row, "/started_at"),
+                finished_at: string(row, "/completed_at"),
+                ..Default::default()
             },
         ),
         Provider::GitLab => items(&gitlab_jobs(repo, run)?, "", |row| Item {
@@ -449,6 +482,10 @@ pub fn jobs(repo: &Repository, run: &str) -> Result<Vec<Item>, String> {
             commit: string(row, "/commit/id"),
             branch: string(row, "/ref"),
             web_url: web(row, "/web_url"),
+            stage: string(row, "/stage"),
+            started_at: string(row, "/started_at"),
+            finished_at: string(row, "/finished_at"),
+            ..Default::default()
         }),
         Provider::Bitbucket => items(
             &repo.json(&["pipelines", run, "steps"], &[("pagelen", "50")])?,
@@ -460,6 +497,10 @@ pub fn jobs(repo: &Repository, run: &str) -> Result<Vec<Item>, String> {
                 commit: String::new(),
                 branch: String::new(),
                 web_url: None,
+                stage: string(row, "/name"),
+                started_at: string(row, "/started_on"),
+                finished_at: string(row, "/completed_on"),
+                ..Default::default()
             },
         ),
     }
@@ -500,6 +541,7 @@ pub fn artifacts(repo: &Repository, run: &str) -> Result<Vec<Item>, String> {
                 commit: string(row, "/commit/id"),
                 branch: String::new(),
                 web_url: link,
+                ..Default::default()
             }
         })?
         .into_iter()
@@ -532,6 +574,7 @@ pub fn artifacts(repo: &Repository, run: &str) -> Result<Vec<Item>, String> {
                 commit: string(row, "/workflow_run/head_sha"),
                 branch: String::new(),
                 web_url,
+                ..Default::default()
             }
         },
     )

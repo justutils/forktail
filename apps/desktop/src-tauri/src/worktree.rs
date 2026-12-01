@@ -11,19 +11,32 @@ pub struct Changes {
     pub unstaged: Vec<String>,
     pub staged: Vec<String>,
     pub untracked: Vec<String>,
+    /// Files with unresolved conflicts; they are left out of the other lists.
+    pub conflicted: Vec<String>,
+    /// Two-letter `git status` code for every changed path (index, worktree).
+    pub codes: std::collections::HashMap<String, String>,
 }
 
 pub fn changes(path: &Path) -> Result<Changes, String> {
     fn names(path: &Path, args: &[&str]) -> Result<Vec<String>, String> {
+        let mut seen = std::collections::HashSet::new();
         Ok(run_git(path, args)?
             .split_terminator('\0')
+            .filter(|name| seen.insert(name.to_string()))
             .map(str::to_owned)
             .collect())
     }
+    let conflicted = names(path, &["diff", "--name-only", "--diff-filter=U", "-z"])?;
+    let clean = |list: Vec<String>| list.into_iter().filter(|name| !conflicted.contains(name)).collect::<Vec<_>>();
     Ok(Changes {
-        unstaged: names(path, &["diff", "--name-only", "-z"])?,
-        staged: names(path, &["diff", "--cached", "--name-only", "-z"])?,
+        unstaged: clean(names(path, &["diff", "--name-only", "-z"])?),
+        staged: clean(names(path, &["diff", "--cached", "--name-only", "-z"])?),
         untracked: names(path, &["ls-files", "--others", "--exclude-standard", "-z"])?,
+        conflicted,
+        codes: run_git(path, &["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"])?
+            .split_terminator('\0')
+            .filter_map(|entry| Some((entry.get(3..)?.to_owned(), entry.get(..2)?.to_owned())))
+            .collect(),
     })
 }
 
@@ -81,6 +94,7 @@ pub fn action(path: &Path, action: &str, value: &str) -> Result<String, String> 
             }
         }
         "commit" if !value.trim().is_empty() => &["commit", "-m", value],
+        "commit_signed" if !value.trim().is_empty() => &["commit", "-S", "-m", value],
         "create_branch" if !value.starts_with('-') => &["switch", "-c", value],
         "switch_branch"
             if crate::merge::branches(path)?
@@ -91,7 +105,7 @@ pub fn action(path: &Path, action: &str, value: &str) -> Result<String, String> 
         }
         "fetch" => &["fetch"],
         "pull" => &["pull", "--ff-only"],
-        "push" => &["push"],
+        "push" => &["push", "--recurse-submodules=check"],
         _ => return Err("Operazione Git non valida.".into()),
     };
     run_git_write(path, args)
@@ -133,4 +147,201 @@ pub fn sync_summary(path: &Path, action: &str) -> Result<String, String> {
     Ok(format!(
         "{head}\n{destination}\n\n{commits}\n\nAnteprima basata sui riferimenti locali."
     ))
+}
+
+#[derive(Serialize)]
+pub struct SyncCommit {
+    pub sha: String,
+    pub subject: String,
+}
+
+#[derive(Serialize)]
+pub struct SyncFile {
+    pub path: String,
+    /// `added`, `modified` or `deleted`.
+    pub status: &'static str,
+    /// `None` for binary files.
+    pub additions: Option<u32>,
+    pub deletions: Option<u32>,
+}
+
+#[derive(Serialize)]
+pub struct SyncPreview {
+    pub branch: String,
+    /// Remote-tracking branch the action talks to, when configured.
+    pub destination: Option<String>,
+    pub commits: Vec<SyncCommit>,
+    pub files: Vec<SyncFile>,
+}
+
+/// Lists the commits and files a push or pull would move, from local references.
+pub fn sync_preview(path: &Path, action: &str) -> Result<SyncPreview, String> {
+    let tracking = match action {
+        "push" => "@{push}",
+        "pull" => "@{upstream}",
+        _ => return Err("Operazione Git non valida.".into()),
+    };
+    let branch = run_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .map(|name| name.trim().to_owned())
+        .unwrap_or_else(|_| "HEAD scollegato".into());
+    let destination = run_git(
+        path,
+        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", tracking],
+    )
+    .ok()
+    .map(|name| name.trim().to_owned())
+    .filter(|name| !name.is_empty());
+    let Some(target) = destination.as_deref() else {
+        return Ok(SyncPreview { branch, destination, commits: Vec::new(), files: Vec::new() });
+    };
+    let (commit_range, diff_range) = if action == "push" {
+        (format!("{target}..HEAD"), format!("{target}...HEAD"))
+    } else {
+        (format!("HEAD..{target}"), format!("HEAD...{target}"))
+    };
+    let commits = run_git(
+        path,
+        &["log", "-n", "200", "--format=%H%x1f%s", &commit_range, "--"],
+    )?
+    .lines()
+    .filter_map(|line| line.split_once('\x1f'))
+    .map(|(sha, subject)| SyncCommit { sha: sha.to_owned(), subject: subject.to_owned() })
+    .collect();
+    let files = file_changes(path, &[&diff_range])?;
+    Ok(SyncPreview { branch, destination, commits, files })
+}
+
+#[derive(Serialize)]
+pub struct SyncStatus {
+    pub branch: Option<String>,
+    pub upstream: Option<String>,
+    /// Local commits missing from the upstream.
+    pub ahead: usize,
+    /// Upstream commits missing locally, as of the last fetch.
+    pub behind: usize,
+    pub dirty: bool,
+}
+
+pub fn sync_status(path: &Path) -> Result<SyncStatus, String> {
+    let dirty = !run_git(
+        path,
+        &["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal"],
+    )?.is_empty();
+    let branch = run_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .ok()
+        .map(|name| name.trim().to_owned());
+    let upstream = run_git(
+        path,
+        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
+    )
+    .ok()
+    .map(|name| name.trim().to_owned())
+    .filter(|name| !name.is_empty());
+    let (mut ahead, mut behind) = (0, 0);
+    if upstream.is_some() {
+        let counts = run_git(path, &["rev-list", "--left-right", "--count", "@{upstream}...HEAD", "--"])?;
+        let mut numbers = counts.split_whitespace().map(|value| value.parse().unwrap_or(0));
+        behind = numbers.next().unwrap_or(0);
+        ahead = numbers.next().unwrap_or(0);
+    }
+    Ok(SyncStatus { branch, upstream, ahead, behind, dirty })
+}
+
+/// Files changed between the given revisions (`diff <revisions> --`), with line counts.
+pub fn file_changes(path: &Path, revisions: &[&str]) -> Result<Vec<SyncFile>, String> {
+    let run = |format: &str| {
+        let mut args = vec!["diff", format, "-z", "--no-renames"];
+        args.extend_from_slice(revisions);
+        args.push("--");
+        run_git(path, &args)
+    };
+    let statuses = run("--name-status")?;
+    let numbers = run("--numstat")?;
+    let mut counts = std::collections::HashMap::new();
+    for entry in numbers.split_terminator('\0') {
+        let mut parts = entry.splitn(3, '\t');
+        let (Some(added), Some(removed), Some(file)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        counts.insert(file.to_owned(), (added.parse().ok(), removed.parse().ok()));
+    }
+    let mut files = Vec::new();
+    let mut entries = statuses.split_terminator('\0');
+    while let (Some(code), Some(file)) = (entries.next(), entries.next()) {
+        let status = match code.chars().next() {
+            Some('A') => "added",
+            Some('D') => "deleted",
+            _ => "modified",
+        };
+        let (additions, deletions) = counts.get(file).copied().unwrap_or((None, None));
+        files.push(SyncFile {
+            path: file.to_owned(),
+            status,
+            additions,
+            deletions,
+        });
+    }
+    Ok(files)
+}
+
+/// Creates a local branch pointing at `sha` without switching to it.
+pub fn create_branch_at(path: &Path, name: &str, sha: &str) -> Result<String, String> {
+    crate::history::check_sha(sha)?;
+    let name = name.trim();
+    if name.is_empty() || name.starts_with('-') {
+        return Err("Nome del branch non valido.".into());
+    }
+    run_git(path, &["check-ref-format", &format!("refs/heads/{name}")])
+        .map_err(|_| format!("«{name}» non è un nome di branch valido."))?;
+    if run_git(path, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_ok() {
+        return Err(format!("Il branch «{name}» esiste già."));
+    }
+    run_git_write(path, &["branch", "--", name, sha])
+}
+
+#[derive(Serialize)]
+pub struct SubmoduleChanges {
+    /// Absolute path of the submodule's working tree.
+    pub directory: String,
+    pub changed: usize,
+}
+
+#[derive(Serialize)]
+pub struct ChangeCounts {
+    /// Changed files of the repository itself; submodules are not counted here.
+    pub changed: usize,
+    /// Changed files of every initialized submodule, at any depth.
+    pub submodules: Vec<SubmoduleChanges>,
+}
+
+/// Files with local changes (including untracked ones), ignoring submodule entries
+/// so a change inside a submodule is not counted again in its parent.
+pub fn changed_files(path: &Path) -> Result<usize, String> {
+    Ok(run_git(path, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all", "--no-renames"])?
+        .split_terminator('\0')
+        .filter(|entry| !entry.is_empty())
+        .count())
+}
+
+pub fn change_counts(path: &Path) -> Result<ChangeCounts, String> {
+    let changed = changed_files(path)?;
+    let mut submodules = Vec::new();
+    // `git submodule status --recursive`: "<flag><sha> <path> (<describe>)", '-' = not initialized.
+    let listing = run_git(path, &["submodule", "status", "--recursive"]).unwrap_or_default();
+    for line in listing.lines() {
+        if line.starts_with('-') || line.len() < 42 {
+            continue;
+        }
+        let rest = &line[42..];
+        let relative = rest.rsplit_once(" (").map(|(name, _)| name).unwrap_or(rest).trim();
+        if relative.is_empty() {
+            continue;
+        }
+        let directory = path.join(relative);
+        if let Ok(count) = changed_files(&directory) {
+            submodules.push(SubmoduleChanges { directory: directory.display().to_string(), changed: count });
+        }
+    }
+    Ok(ChangeCounts { changed, submodules })
 }

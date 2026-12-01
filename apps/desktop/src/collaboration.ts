@@ -1,224 +1,523 @@
 import { invoke } from '@tauri-apps/api/core';
 import { selectRolloutArtifact } from './rollout';
+import { icon } from './icons';
+import { makeResizable } from './resize';
+import {
+  duration, formatDuration, isActive, parseLog, stages, statusKind, statusLabels,
+  type CiItem, type StatusKind,
+} from './ci-model';
 
 type Remote = { remote: string; provider: 'git_hub' | 'bitbucket' | 'git_lab'; owner: string; name: string };
-type Item = { id: string; name: string; status: string; commit: string; branch: string; web_url: string | null };
+type Item = CiItem;
 
-function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '') {
+const providerNames = { git_hub: 'GitHub', bitbucket: 'Bitbucket Cloud', git_lab: 'GitLab.com' } as const;
+const eventNames: Record<string, string> = {
+  push: 'push', pull_request: 'pull request', merge_request_event: 'merge request', schedule: 'pianificata',
+  workflow_dispatch: 'manuale', web: 'manuale', api: 'API', trigger: 'trigger', manual: 'manuale',
+};
+const dateFormat = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const pollEvery = 8000;
+
+function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = '') {
   const result = document.createElement(tag);
-  result.textContent = text;
+  if (text) result.textContent = text;
+  if (className) result.className = className;
   return result;
 }
-function button(text: string, action: () => void) {
-  const result = node('button', text);
+function button(text: string, action: () => void, className = '') {
+  const result = node('button', text, className);
   result.type = 'button';
   result.onclick = action;
   return result;
 }
-
-const demoRemote = ':demo';
-function demoItem(id: string, name: string, status: string, commit: string): Item {
-  return { id, name, status, commit, branch: 'main', web_url: null };
+function statusBadge(kind: StatusKind, label = statusLabels[kind]) {
+  const badge = node('span', '', 'ci-status');
+  badge.dataset.kind = kind;
+  badge.title = label;
+  badge.setAttribute('role', 'img');
+  badge.setAttribute('aria-label', label);
+  return badge;
+}
+function statusPill(kind: StatusKind) {
+  const pill = node('span', statusLabels[kind], 'ci-pill');
+  pill.dataset.kind = kind;
+  return pill;
+}
+function when(value?: string) {
+  const parsed = value ? Date.parse(value) : NaN;
+  return Number.isNaN(parsed) ? '' : dateFormat.format(new Date(parsed));
 }
 
+const demoRemote = ':demo';
+function demoItem(id: string, name: string, status: string, commit: string, extra: Partial<Item> = {}): Item {
+  return { id, name, status, commit, branch: 'main', web_url: null, ...extra };
+}
+function demoJobs(commit: string) {
+  const at = (minutes: number) => new Date(Date.parse('2026-01-19T09:00:00Z') + minutes * 60000).toISOString();
+  return [
+    demoItem('11', 'compile', 'success · demo', commit, { stage: 'build', started_at: at(0), finished_at: at(2) }),
+    demoItem('12', 'unit-tests', 'success · demo', commit, { stage: 'build', started_at: at(0), finished_at: at(2.5) }),
+    demoItem('13', 'package', 'success · demo', commit, { stage: 'post-build', started_at: at(3), finished_at: at(4) }),
+  ];
+}
+const demoLog = (commit: string) => [
+  '2026-01-19T09:00:01.000Z \x1b[32;1mRunning with demo-runner 1.0\x1b[0m',
+  '2026-01-19T09:00:03.000Z \x1b[32;1mGetting source from Git repository\x1b[0m',
+  `2026-01-19T09:00:04.000Z Checking out ${commit.slice(0, 8)} as detached HEAD (ref is main)...`,
+  '2026-01-19T09:00:06.000Z \x1b[32;1m$ make build\x1b[0m',
+  '2026-01-19T09:01:58.000Z Build dimostrativa completata',
+  '2026-01-19T09:02:00.000Z \x1b[32;1m$ make test\x1b[0m',
+  '2026-01-19T09:02:29.000Z Test superati · artefatto demo-build.zip',
+].join('\n');
+
 let filterCommit: ((sha: string) => void) | undefined;
+let stopPolling = () => {};
+const pullRefreshMs = 60_000;
+const pullCache = new Map<string, { expires: number; rows: Promise<Item[]> }>();
+
+function openPullRows(path: string, remote: string, force: boolean) {
+  const key = JSON.stringify([path, remote]);
+  const cached = pullCache.get(key);
+  if (cached && !force && cached.expires > Date.now()) return cached.rows;
+  const rows = invoke<Item[]>('collaboration_pulls', { path, remote });
+  pullCache.set(key, { expires: Date.now() + pullRefreshMs, rows });
+  if (pullCache.size > 64) pullCache.delete(pullCache.keys().next().value!);
+  return rows;
+}
 
 export function showCommitRuns(sha: string) {
   filterCommit?.(sha);
 }
 
-export function showCollaboration(host: HTMLElement, path?: string) {
+export function showCollaboration(host: HTMLElement, path?: string, openDelivery?: () => void) {
   filterCommit = undefined;
+  stopPolling();
   host.replaceChildren();
+  const top = document.getElementById('open-pull-requests') as HTMLButtonElement;
+  const count = top.querySelector('span')!;
+  top.hidden = true;
+  top.onclick = null;
   if (!path) return;
   const repo = path;
-  const section = node('details');
-  section.className = 'collaboration';
-  const controls = node('div');
-  controls.className = 'actions branch-controls';
+  const key = 'collaboration-remote:' + repo;
+
+  const section = node('section', '', 'ci');
+  const sidebar = node('aside', '', 'ci-runs');
+  const header = node('div', '', 'ci-runs-header');
+  const modes = node('div', '', 'ci-modes');
+  const pipelines = button('Pipeline', () => { mode = 'runs'; commit = undefined; void load(); });
+  const pulls = button('Pull request', openPullList);
+  modes.append(pipelines, pulls);
+  const refresh = button('', () => void load(false, true), 'icon-button');
+  refresh.append(icon('fetch'));
+  refresh.title = 'Aggiorna';
+  refresh.setAttribute('aria-label', 'Aggiorna');
+  header.append(modes, refresh);
   const remote = node('select');
   remote.setAttribute('aria-label', 'Remoto per CI e pull request');
-  const message = node('p');
+  const filter = node('div', '', 'ci-filter');
+  const message = node('p', '', 'ci-message');
   message.setAttribute('role', 'status');
-  const list = node('div');
-  const detail = node('section');
-  detail.className = 'ci-detail';
-  const key = 'collaboration-remote:' + repo;
+  const list = node('div', '', 'ci-list');
+  sidebar.append(header, remote, filter, message, list);
+  const detail = node('section', '', 'ci-detail');
+  detail.append(node('p', 'Seleziona una pipeline per vederne stage e job.', 'empty-state'));
+  section.append(sidebar, detail);
+  host.append(section);
+  makeResizable(sidebar, { edge: 'right', key: 'ci-runs', min: 240, max: () => section.clientWidth - 360 });
+
   let loaded = false;
+  let disposed = false;
+  let remoteLoad: Promise<void> | undefined;
   let remotes: Remote[] = [];
   let demoCommit: string | null = null;
   let mode: 'runs' | 'pulls' = 'runs';
   let commit: string | undefined;
   let revision = 0;
   let detailRevision = 0;
-  let logRevision = 0;
-  const filter = node('span');
-  const pipelines = button('Pipeline', () => { mode = 'runs'; commit = undefined; void load(); });
-  const pulls = button('Pull request', () => { mode = 'pulls'; commit = undefined; void load(); });
-  const refresh = button('Aggiorna', () => void load());
-  controls.append(remote, pipelines, pulls, refresh, filter);
-  section.append(node('summary', 'CI e collaborazione'), controls, message, list, detail);
-  host.append(section);
+  let selected: string | undefined;
+  let rows: Item[] = [];
+  let refreshDetail: (() => Promise<void>) | undefined;
+
   remote.onchange = () => {
     localStorage.setItem(key, remote.value);
+    selected = undefined;
+    top.hidden = true;
+    void refreshPullBadge();
     void load();
   };
-  section.ontoggle = () => {
-    if (section.open && !loaded) void load();
+  top.onclick = () => {
+    openDelivery?.();
+    openPullList();
   };
+
+  function openPullList() {
+    if (mode !== 'pulls') {
+      detailRevision++;
+      refreshDetail = undefined;
+      selected = undefined;
+      rows = [];
+      list.replaceChildren();
+      detail.replaceChildren(node('p', 'Seleziona una pull request.', 'empty-state'));
+    }
+    mode = 'pulls';
+    commit = undefined;
+    void load();
+  }
   filterCommit = sha => {
-    section.open = true;
     mode = 'runs';
     commit = sha;
     void load();
     section.scrollIntoView({ block: 'nearest' });
   };
 
-  async function load() {
+  // Pipelines load only when their view becomes visible.
+  const observer = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting) && !revision) void load();
+  });
+  observer.observe(section);
+
+  const timer = window.setInterval(() => {
+    if (!section.isConnected) { stopPolling(); return; }
+    if (document.hidden) return;
+    void refreshPullBadge();
+    if (!section.offsetParent || !loaded) return;
+    if (rows.some(row => isActive(statusKind(row.status)))) void load(true);
+    void refreshDetail?.();
+  }, pollEvery);
+  stopPolling = () => { disposed = true; window.clearInterval(timer); observer.disconnect(); };
+  void refreshPullBadge();
+
+  function loadRemotes() {
+    return remoteLoad ??= Promise.all([
+      invoke<Remote[]>('collaboration_remotes', { path: repo }),
+      invoke<string | null>('demo_ci_commit', { path: repo }),
+    ]).then(([foundRemotes, fixture]) => {
+      if (disposed) return;
+      remotes = foundRemotes;
+      demoCommit = fixture;
+      remote.replaceChildren(...remotes.map(entry => new Option(entry.remote + ' · ' + providerNames[entry.provider], entry.remote)));
+      if (demoCommit) remote.add(new Option('Pipeline dimostrativa locale', demoRemote));
+      const saved = localStorage.getItem(key);
+      if (saved && Array.from(remote.options).some(option => option.value === saved)) remote.value = saved;
+      loaded = true;
+    }).catch(error => {
+      remoteLoad = undefined;
+      throw error;
+    });
+  }
+
+  function pullRows(remoteName: string, force = false) {
+    if (remoteName === demoRemote && demoCommit) {
+      return Promise.resolve([demoItem('1', 'Aggiorna la configurazione', 'aperta · demo', demoCommit)]);
+    }
+    return openPullRows(repo, remoteName, force);
+  }
+
+  async function refreshPullBadge(force = false) {
+    try {
+      await loadRemotes();
+      const remoteName = remote.value;
+      if (disposed || !remoteName) return;
+      const pulls = await pullRows(remoteName, force);
+      if (disposed || remoteName !== remote.value) return;
+      const label = pulls.length >= 30 ? '30+' : String(pulls.length);
+      count.textContent = label;
+      top.title = 'PR aperte · ' + label;
+      top.setAttribute('aria-label', top.title);
+      top.hidden = pulls.length === 0;
+    } catch {
+      // Authentication and provider errors remain available in the pull request view.
+    }
+  }
+
+  async function load(quiet = false, force = false) {
     const request = ++revision;
-    detailRevision++;
-    logRevision++;
-    list.replaceChildren();
-    detail.replaceChildren();
     pipelines.setAttribute('aria-pressed', String(mode === 'runs'));
     pulls.setAttribute('aria-pressed', String(mode === 'pulls'));
-    filter.textContent = commit ? 'Commit ' + commit.slice(0, 12) : '';
-    message.textContent = 'Caricamento…';
+    filter.replaceChildren();
+    if (commit) {
+      const chip = node('span', 'Commit ' + commit.slice(0, 8), 'filter-chip');
+      const clear = button('', () => { commit = undefined; void load(); });
+      clear.append(icon('close'));
+      clear.setAttribute('aria-label', 'Mostra tutte le pipeline');
+      chip.prepend(icon('commit'));
+      chip.append(clear);
+      filter.append(chip);
+    }
+    if (!quiet) message.textContent = 'Caricamento…';
     try {
-      if (!loaded) {
-        const [foundRemotes, fixture] = await Promise.all([
-          invoke<Remote[]>('collaboration_remotes', { path: repo }),
-          invoke<string | null>('demo_ci_commit', { path: repo }),
-        ]);
-        remotes = foundRemotes;
-        demoCommit = fixture;
-        if (request !== revision) return;
-        remote.replaceChildren(...remotes.map(entry => new Option(
-          entry.remote + ' · ' + ({ git_hub: 'GitHub', bitbucket: 'Bitbucket Cloud', git_lab: 'GitLab.com' })[entry.provider], entry.remote)));
-        if (demoCommit) remote.add(new Option('Pipeline dimostrativa locale', demoRemote));
-        const saved = localStorage.getItem(key);
-        if (saved && Array.from(remote.options).some(option => option.value === saved)) remote.value = saved;
-        loaded = true;
-      }
+      await loadRemotes();
+      if (disposed || request !== revision) return;
+      remote.hidden = remote.options.length < 2;
       if (!remote.value) {
         message.textContent = 'Aggiungi un remoto GitHub, Bitbucket Cloud o GitLab.com per vedere pipeline e pull request.';
+        list.replaceChildren();
         return;
       }
-      const rows = remote.value === demoRemote && demoCommit
-        ? demoRows(demoCommit)
-        : await invoke<Item[]>(mode === 'runs' ? 'collaboration_runs' : 'collaboration_pulls',
-          { path: repo, remote: remote.value, commit });
+      if (force && mode === 'runs') void refreshPullBadge(true);
+      const next = mode === 'pulls'
+        ? await pullRows(remote.value, force)
+        : remote.value === demoRemote && demoCommit
+          ? demoRows(demoCommit)
+          : await invoke<Item[]>('collaboration_runs', { path: repo, remote: remote.value, commit });
+      if (mode === 'pulls') void refreshPullBadge();
       if (request !== revision) return;
+      rows = next;
       message.textContent = rows.length ? '' : mode === 'runs' ? 'Nessuna esecuzione trovata.' : 'Nessuna pull request aperta.';
-      for (const row of rows) {
-        const item = node('div');
-        item.className = 'actions ci-row';
-        const title = (mode === 'pulls' ? '#' + row.id + ' · ' : '') + row.name;
-        const subtitle = [row.status, row.branch, row.commit.slice(0, 12)].filter(Boolean).join(' · ');
-        item.append(mode === 'runs' ? button(title, () => void showRun(row)) : node('strong', title), node('span', subtitle));
-        const link = openLink(row);
-        if (link) item.append(link);
-        list.append(item);
-      }
+      renderList();
+      if (!quiet && mode === 'runs' && rows.length && !rows.some(row => row.id === selected)) void showRun(rows[0]);
     } catch (reason) {
       if (request === revision) message.textContent = String(reason);
     }
   }
 
-  function demoRows(sha: string) {
-    if (mode === 'pulls') return [demoItem('1', 'Aggiorna la configurazione', 'aperta · demo', sha)];
-    if (commit && commit !== sha) return [];
-    return [demoItem('1', 'Build dimostrativa', 'riuscita · demo', sha)];
+  function renderList() {
+    list.replaceChildren(...rows.map(row => {
+      const kind = statusKind(row.status);
+      const card = node('button', '', 'ci-run');
+      card.type = 'button';
+      card.setAttribute('aria-pressed', String(row.id === selected));
+      const title = node('span', mode === 'pulls' ? `#${row.id} · ${row.name}` : row.name, 'ci-run-title');
+      const meta = node('span', '', 'ci-run-meta');
+      if (mode === 'runs' && row.number) meta.append(node('span', '#' + row.number));
+      if (row.branch) { const ref = node('span'); ref.append(icon('branch'), row.branch); meta.append(ref); }
+      if (row.commit) meta.append(node('code', row.commit.slice(0, 8)));
+      if (row.author) { const author = node('span'); author.append(icon('user'), row.author); meta.append(author); }
+      const date = when(row.created_at);
+      if (date) meta.append(node('span', date));
+      card.append(title, mode === 'runs' ? statusBadge(kind) : node('span', row.status, 'ci-run-state'), meta);
+      card.onclick = () => mode === 'runs' ? void showRun(row) : showPull(row);
+      return card;
+    }));
   }
 
-  function openLink(row: Item) {
-    const url = row.web_url;
+  function demoRows(sha: string) {
+    if (commit && commit !== sha) return [];
+    return [demoItem('1', 'Build dimostrativa', 'success · demo', sha, { number: '1', event: 'push', author: 'demo', created_at: '2026-01-19T09:00:00Z' })];
+  }
+
+  function openLink(url: string | null, label = 'Apri') {
     if (!url) return undefined;
-    return button('Apri sul provider', () => void invoke('open_collaboration_link', { link: url })
-      .catch(error => { message.textContent = String(error); }));
+    const link = button(label, () => void invoke('open_collaboration_link', { link: url }).catch(error => { message.textContent = String(error); }));
+    link.prepend(icon('delivery'));
+    return link;
+  }
+
+  function select(id: string) {
+    selected = id;
+    for (const card of list.querySelectorAll<HTMLElement>('.ci-run')) card.setAttribute('aria-pressed', 'false');
+    const index = rows.findIndex(row => row.id === id);
+    list.querySelectorAll<HTMLElement>('.ci-run')[index]?.setAttribute('aria-pressed', 'true');
+  }
+
+  function showPull(pull: Item) {
+    select(pull.id);
+    refreshDetail = undefined;
+    detailRevision++;
+    const head = node('div', '', 'ci-detail-header');
+    const title = node('div');
+    title.append(node('h2', pull.name));
+    const meta = node('div', '', 'ci-detail-meta');
+    meta.append(node('span', '#' + pull.id), node('span', pull.status));
+    if (pull.branch) { const ref = node('span'); ref.append(icon('branch'), pull.branch); meta.append(ref); }
+    title.append(meta);
+    head.append(title);
+    const link = openLink(pull.web_url, 'Apri sul provider');
+    if (link) head.append(link);
+    detail.replaceChildren(head);
   }
 
   async function showRun(run: Item) {
+    select(run.id);
     const request = ++detailRevision;
-    logRevision++;
     const args = { path: repo, remote: remote.value, run: run.id };
-    const jobs = node('div');
-    const artifacts = node('div');
-    const log = node('pre');
-    log.className = 'ci-log';
-    log.hidden = true;
-    const runtimeStatus = node('p', 'Caricamento…');
-    runtimeStatus.setAttribute('role', 'status');
-    const actions = node('div');
-    actions.className = 'actions';
+    const demo = args.remote === demoRemote;
     const provider = remotes.find(entry => entry.remote === args.remote)?.provider;
-    const runStatus = run.status.toLowerCase();
-    const active = ['queued', 'in_progress', 'pending', 'running', 'created', 'preparing'].includes(runStatus);
-    const retry = provider === 'git_hub' || provider === 'git_lab';
-    if (active) actions.append(control('Ferma pipeline…', 'cancel'));
-    else if (retry && runStatus) actions.append(control('Riprova pipeline…', 'retry'));
-    detail.replaceChildren(node('h3', run.name), actions, runtimeStatus, jobs, artifacts, log);
+    const expanded = new Set<string>();
+    const logs = new Map<string, HTMLElement>();
 
-    function control(label: string, action: string) {
-      const actionButton = button(label, () => void (async () => {
-        if (actionButton.disabled || !window.confirm(label + ' · ' + run.name + '?')) return;
-        actionButton.disabled = true;
+    const head = node('div', '', 'ci-detail-header');
+    const title = node('div');
+    const meta = node('div', '', 'ci-detail-meta');
+    title.append(node('h2', run.name), meta);
+    const actions = node('div', '', 'ci-detail-actions');
+    head.append(title, actions);
+    const facts = node('div', '', 'ci-facts');
+    const stageRow = node('div', '', 'ci-stages');
+    const stageTitle = node('h3', 'Stage', 'ci-section-title');
+    const jobsBox = node('div', '', 'ci-jobs');
+    const artifacts = node('div', '', 'ci-artifacts');
+    const status = node('p', 'Caricamento…', 'ci-message');
+    status.setAttribute('role', 'status');
+    detail.replaceChildren(head, facts, stageTitle, stageRow, node('h3', 'Job', 'ci-section-title'), status, jobsBox, artifacts);
+
+    function control(label: string, action: string, danger = false) {
+      const control = button(label, () => void (async () => {
+        if (control.disabled || !window.confirm(label + ' · ' + run.name + '?')) return;
+        control.disabled = true;
         try {
           await invoke('collaboration_control', { ...args, action });
-          if (request === detailRevision) await load();
+          if (request === detailRevision) await load(true);
         } catch (reason) {
-          if (request === detailRevision) runtimeStatus.textContent = String(reason);
+          if (request === detailRevision) status.textContent = String(reason);
         } finally {
-          actionButton.disabled = false;
+          control.disabled = false;
         }
-      })());
-      return actionButton;
+      })(), danger ? 'danger' : '');
+      return control;
     }
-    const demo = args.remote === demoRemote;
-    const [jobResult, artifactResult] = await Promise.allSettled([
-      demo ? [demoItem('1', 'Build e test', 'riuscito · demo', run.commit)] : invoke<Item[]>('collaboration_jobs', args),
-      demo ? [demoItem('1', 'demo-build.zip', 'disponibile · demo', run.commit)] : invoke<Item[]>('collaboration_artifacts', args),
-    ]);
-    if (request !== detailRevision) return;
-    runtimeStatus.textContent = '';
-    if (jobResult.status === 'fulfilled') {
-      jobs.append(node('h4', 'Job'), ...jobResult.value.map(job => {
-        const row = node('div');
-        row.className = 'actions ci-row';
-        row.append(node('strong', job.name), node('span', job.status), button('Apri log', () => void showLog(job.id)));
+
+    function renderHeader(current: Item, jobs: Item[]) {
+      const kind = statusKind(current.status);
+      meta.replaceChildren();
+      if (current.number) meta.append(node('span', '#' + current.number));
+      meta.append(node('span', demo ? 'Demo' : provider ? providerNames[provider] : ''), statusPill(kind));
+      actions.replaceChildren();
+      if (!demo && isActive(kind)) actions.append(control('Ferma…', 'cancel', true));
+      else if (!demo && (provider === 'git_hub' || provider === 'git_lab') && kind !== 'unknown') actions.append(control('Riprova…', 'retry'));
+      const link = openLink(current.web_url);
+      if (link) actions.append(link);
+      const fact = (glyph: Parameters<typeof icon>[0] | null, label: string, value: string, mono = false) => {
+        if (!value) return;
+        const cell = node('div', '', 'ci-fact');
+        if (glyph) cell.append(icon(glyph));
+        const text = node('div');
+        text.append(node('small', label), node(mono ? 'code' : 'span', value));
+        cell.append(text);
+        facts.append(cell);
+      };
+      facts.replaceChildren();
+      fact('branch', 'Ref', current.branch);
+      fact('user', 'Autore', current.author ?? '');
+      fact('fetch', 'Trigger', eventNames[current.event ?? ''] ?? current.event ?? '');
+      fact('commit', 'Commit', current.commit.slice(0, 8), true);
+      fact('calendar', 'Durata', formatDuration(duration(jobs)));
+    }
+
+    function renderStages(jobs: Item[]) {
+      const groups = stages(jobs);
+      stageTitle.replaceChildren('Stage');
+      stageTitle.append(node('span', `${groups.length} stage · ${jobs.length} job`));
+      stageRow.replaceChildren(...groups.map((stage, index) => {
+        const card = node('div', '', 'ci-stage');
+        card.dataset.kind = stage.kind;
+        if (index) card.dataset.after = groups[index - 1].kind;
+        const top = node('div', '', 'ci-stage-head');
+        top.append(node('strong', stage.name), statusBadge(stage.kind));
+        const state = node('span', statusLabels[stage.kind], 'ci-stage-state');
+        const foot = node('div', '', 'ci-stage-foot');
+        if (isActive(stage.kind)) {
+          const bar = node('div', '', 'ci-progress');
+          const fill = node('span');
+          fill.style.width = Math.round(stage.done / stage.jobs.length * 100) + '%';
+          bar.append(fill, node('em', `${stage.done} di ${stage.jobs.length} job`));
+          foot.append(bar);
+        } else {
+          foot.append(node('span', stage.jobs.length === 1 ? '1 job' : stage.jobs.length + ' job'), node('span', formatDuration(duration(stage.jobs))));
+        }
+        card.append(top, state, foot);
+        card.onclick = () => jobsBox.querySelector<HTMLElement>(`[data-stage="${CSS.escape(stage.name)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        return card;
+      }));
+    }
+
+    function renderJobs(jobs: Item[]) {
+      const ordered = stages(jobs).flatMap(stage => stage.jobs);
+      jobsBox.replaceChildren(...ordered.map(job => {
+        const kind = statusKind(job.status);
+        const row = node('div', '', 'ci-job');
+        row.dataset.stage = job.stage || 'Job';
+        const toggle = node('button', '', 'ci-job-head');
+        toggle.type = 'button';
+        toggle.setAttribute('aria-expanded', String(expanded.has(job.id)));
+        toggle.append(statusBadge(kind), node('strong', job.name));
+        if (job.stage && job.stage !== job.name) toggle.append(node('small', job.stage));
+        toggle.append(node('span', formatDuration(duration([job])), 'ci-job-time'), statusPill(kind));
+        row.append(toggle);
+        const link = openLink(job.web_url, '');
+        if (link) {
+          link.className = 'icon-button';
+          link.title = 'Apri sul provider';
+          link.setAttribute('aria-label', 'Apri ' + job.name + ' sul provider');
+          toggle.after(link);
+        }
+        let log = logs.get(job.id);
+        if (expanded.has(job.id)) {
+          if (!log) { log = node('div', '', 'ci-terminal'); logs.set(job.id, log); void loadLog(job, log); }
+          row.append(log);
+        }
+        toggle.onclick = () => {
+          if (expanded.has(job.id)) expanded.delete(job.id); else expanded.add(job.id);
+          renderJobs(jobs);
+        };
         return row;
       }));
-      if (!jobResult.value.length) jobs.append(node('p', 'Nessun job disponibile.'));
-    } else {
-      jobs.append(node('p', 'Job: ' + String(jobResult.reason)));
+      if (!ordered.length) jobsBox.append(node('p', 'Nessun job disponibile.', 'ci-message'));
     }
-    if (artifactResult.status === 'fulfilled' && artifactResult.value.length) {
-      artifacts.append(node('h4', 'Artefatti'));
-      for (const artifact of artifactResult.value) {
-        const row = node('div');
-        row.className = 'actions ci-row';
+
+    async function loadLog(job: Item, target: HTMLElement, quiet = false) {
+      if (!quiet) target.replaceChildren(node('span', 'Caricamento del log…', 'ci-log-note'));
+      try {
+        const text = demo ? demoLog(run.commit) : await invoke<string>('collaboration_logs', { ...args, job: job.id });
+        if (request !== detailRevision) return;
+        const stick = target.scrollTop + target.clientHeight >= target.scrollHeight - 8;
+        target.replaceChildren(...parseLog(text || 'Log vuoto.').map(line => {
+          const row = node('div', '', 'ci-log-line');
+          row.append(node('span', line.time ?? '', 'ci-log-time'));
+          const content = node('span', '', 'ci-log-text');
+          for (const span of line.spans) {
+            const part = node('span', span.text);
+            if (span.color) part.dataset.color = span.color;
+            if (span.bold) part.classList.add('bold');
+            content.append(part);
+          }
+          row.append(content);
+          return row;
+        }));
+        if (stick || !quiet) target.scrollTop = target.scrollHeight;
+      } catch (reason) {
+        if (request === detailRevision) target.replaceChildren(node('span', String(reason), 'ci-log-note'));
+      }
+    }
+
+    async function refresh(quiet = false) {
+      const current = rows.find(row => row.id === run.id) ?? run;
+      const [jobResult, artifactResult] = await Promise.allSettled([
+        demo ? demoJobs(run.commit) : invoke<Item[]>('collaboration_jobs', args),
+        quiet ? Promise.resolve(null) : demo ? [demoItem('1', 'demo-build.zip', 'disponibile · demo', run.commit)] : invoke<Item[]>('collaboration_artifacts', args),
+      ]);
+      if (request !== detailRevision) return;
+      status.textContent = '';
+      const jobs = jobResult.status === 'fulfilled' ? jobResult.value : [];
+      if (jobResult.status === 'rejected') status.textContent = 'Job: ' + String(jobResult.reason);
+      renderHeader(current, jobs);
+      renderStages(jobs);
+      renderJobs(jobs);
+      for (const job of jobs) {
+        const log = logs.get(job.id);
+        if (quiet && log && expanded.has(job.id) && isActive(statusKind(job.status))) void loadLog(job, log, true);
+      }
+      if (artifactResult.status === 'fulfilled' && artifactResult.value) renderArtifacts(artifactResult.value);
+      else if (artifactResult.status === 'rejected') artifacts.replaceChildren(node('p', 'Artefatti: ' + String(artifactResult.reason), 'ci-message'));
+      const active = isActive(statusKind(current.status)) || jobs.some(job => isActive(statusKind(job.status)));
+      refreshDetail = active ? () => refresh(true) : undefined;
+    }
+
+    function renderArtifacts(items: Item[]) {
+      artifacts.replaceChildren();
+      if (!items.length) return;
+      artifacts.append(node('h3', 'Artefatti', 'ci-section-title'));
+      for (const artifact of items) {
+        const row = node('div', '', 'ci-artifact');
         row.append(node('strong', artifact.name), node('span', artifact.status));
-        row.append(button("Simula rollout", () => selectRolloutArtifact(artifact.name + " · " + run.commit.slice(0, 12))));
-        const link = openLink(artifact);
+        row.append(button('Simula rollout', () => selectRolloutArtifact(artifact.name + ' · ' + run.commit.slice(0, 12))));
+        const link = openLink(artifact.web_url);
         if (link) row.append(link);
         artifacts.append(row);
       }
-    } else if (artifactResult.status === 'rejected') {
-      artifacts.append(node('p', 'Artefatti: ' + String(artifactResult.reason)));
     }
 
-    async function showLog(job: string) {
-      const ticket = ++logRevision;
-      log.hidden = false;
-      log.textContent = 'Caricamento del log…';
-      try {
-        const text = demo
-          ? 'Checkout ' + run.commit + '\nBuild dimostrativa completata\nTest superati\nArtefatto: demo-build.zip'
-          : await invoke<string>('collaboration_logs', { ...args, job });
-        if (ticket === logRevision) log.textContent = text || 'Log vuoto.';
-      } catch (reason) {
-        if (ticket === logRevision) log.textContent = String(reason);
-      }
-    }
+    await refresh();
   }
 }

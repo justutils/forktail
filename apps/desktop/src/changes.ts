@@ -1,8 +1,15 @@
 import { invoke } from '@tauri-apps/api/core';
 import { logGit } from './output';
 import { stashPanel } from './stash';
+import { icon, type Icon } from './icons';
+import { renderPatch } from './diff';
+import { makeResizable } from './resize';
+import { suggestCommitMessage } from './commit-ai';
+import { assistantButton } from './assistant-picker';
 
-type Changes = { unstaged: string[]; staged: string[]; untracked: string[] };
+
+type Changes = { unstaged: string[]; staged: string[]; untracked: string[]; conflicted: string[]; codes: Record<string, string> };
+type Entry = { path: string; staged: boolean; unstaged: boolean; code: string };
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '') {
   const element = document.createElement(tag);
@@ -10,29 +17,46 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '') {
   return element;
 }
 
-function actionButton(label: string, callback: () => void) {
+function actionButton(label: string, callback: () => void, glyph?: Icon) {
   const button = node('button', label);
   button.type = 'button';
+  if (glyph) button.prepend(icon(glyph));
   button.onclick = callback;
   return button;
 }
 
-export function showChanges(host: HTMLElement, branchControls: HTMLElement, path: string | undefined, refresh: () => void) {
+const drafts = new Map<string, string>();
+
+/** Letter, colour kind and description for a `git status` code. */
+function describe(code: string): [string, string, string] {
+  if (code === '??') return ['U', 'added', 'Non tracciato'];
+  const letter = [code[0], code[1]].find(value => value && value !== ' ' && value !== '?') ?? 'M';
+  if (letter === 'A') return ['A', 'added', 'Nuovo'];
+  if (letter === 'D') return ['D', 'deleted', 'Eliminato'];
+  if (letter === 'R') return ['R', 'modified', 'Rinominato'];
+  return ['M', 'modified', 'Modificato'];
+}
+
+export function showChanges(host: HTMLElement, path: string | undefined, refresh: () => void) {
   host.replaceChildren();
-  branchControls.replaceChildren();
   if (!path) return;
   const repo = path;
   const panel = node('details');
   panel.className = 'changes-panel';
   const key = 'working-copy:' + repo;
   panel.open = localStorage.getItem(key) === 'open';
-  const controls = node('div');
-  controls.className = 'actions';
+  const body = node('div');
+  body.className = 'changes-body';
   const files = node('div');
+  files.className = 'file-list';
   const diff = node('div');
+  diff.className = 'changes-diff';
+  diff.hidden = true;
+  body.append(files, diff);
+  makeResizable(diff, { edge: 'left', key: 'detail', min: 280, max: () => body.clientWidth - 260 });
   const message = node('p');
   message.setAttribute('role', 'status');
-  panel.append(node('summary', 'Modifiche locali e sincronizzazione'), controls, files, diff, stashPanel(repo, refresh, load), message);
+  panel.append(node('summary', 'Modifiche locali'), body, stashPanel(repo, refresh, load), message);
   host.append(panel);
   let busy = false;
   let request = 0;
@@ -52,6 +76,7 @@ export function showChanges(host: HTMLElement, branchControls: HTMLElement, path
       stage: 'git add -- ' + argument,
       unstage: 'Rimuovi dallo staging ' + argument,
       commit: 'git commit',
+      commit_signed: 'git commit -S',
       create_branch: 'git switch -c ' + argument,
       switch_branch: 'git switch ' + argument,
       pull: 'git pull --ff-only',
@@ -69,11 +94,30 @@ export function showChanges(host: HTMLElement, branchControls: HTMLElement, path
     const selected = ++request;
     const patch = await invoke<string>('read_worktree_diff', { path: repo, file, staged });
     if (request !== selected) return;
-    diff.replaceChildren(node('h3', file), node('pre', patch));
+    for (const row of files.querySelectorAll<HTMLElement>('.file-row')) {
+      row.classList.toggle('selected', row.dataset.file === file && row.dataset.staged === String(staged));
+    }
+    const header = node('div');
+    header.className = 'detail-header';
+    const close = actionButton('', () => {
+      request++;
+      diff.hidden = true;
+      diff.replaceChildren();
+      for (const row of files.querySelectorAll<HTMLElement>('.file-row')) row.classList.remove('selected');
+    }, 'close');
+    close.className = 'close-detail';
+    close.setAttribute('aria-label', 'Chiudi diff');
+    header.append(node('h3', file), close);
+    const pre = node('pre');
+    renderPatch(pre, patch);
+    const hunks = node('div');
+    hunks.className = 'actions hunk-actions';
+    diff.hidden = false;
+    diff.replaceChildren(header, hunks, pre);
     if (staged) return;
     const count = [...patch.matchAll(/^@@ /gm)].length;
     for (let hunk = 0; hunk < count; hunk++) {
-      diff.append(actionButton('Aggiungi blocco ' + (hunk + 1), () => void run(async () => {
+      hunks.append(actionButton('Aggiungi blocco ' + (hunk + 1), () => void run(async () => {
         await logGit(repo, 'git apply --cached · ' + file + ' · blocco ' + (hunk + 1), 'stage_hunk', { path: repo, file, expected: patch, hunk });
         refresh();
       })));
@@ -83,79 +127,212 @@ export function showChanges(host: HTMLElement, branchControls: HTMLElement, path
   async function load() {
     const status = await invoke<Changes>('read_changes', { path: repo });
     files.replaceChildren();
-    for (const [heading, names, kind] of [
-      ['Nello staging', status.staged, 'staged'],
-      ['Modificati', status.unstaged, 'unstaged'],
-      ['Non tracciati', status.untracked, 'untracked'],
-    ] as const) {
-      if (!names.length) continue;
-      files.append(node('h3', heading));
-      for (const file of names) {
+    const conflicted = status.conflicted ?? [];
+    if (conflicted.length) {
+      const notice = node('div');
+      notice.className = 'conflict-notice';
+      notice.append(node('strong', conflicted.length === 1 ? '1 file in conflitto' : conflicted.length + ' file in conflitto'),
+        node('span', 'Risolvili per completare l’operazione in corso.'));
+      const open = actionButton('Risolvi conflitti', () => {
+        document.dispatchEvent(new Event('show-merge'));
+        document.dispatchEvent(new CustomEvent('resolve-conflicts'));
+      });
+      open.classList.add('primary');
+      notice.append(open);
+      files.append(notice);
+      const title = node('h3', 'In conflitto');
+      title.className = 'section-title';
+      title.append(node('span', String(conflicted.length)));
+      files.append(title);
+      for (const file of conflicted) {
         const row = node('div');
-        row.className = 'actions';
-        if (kind === 'untracked') row.append(node('span', file));
-        else row.append(actionButton(file, () => void run(() => readDiff(file, kind === 'staged'))));
-        row.append(actionButton(kind === 'staged' ? 'Rimuovi dallo staging' : 'Aggiungi allo staging',
-          () => void git(kind === 'staged' ? 'unstage' : 'stage', file)));
+        row.className = 'file-row conflict-row';
+        const badge = node('span', '!');
+        badge.className = 'file-status';
+        badge.dataset.kind = 'conflict';
+        badge.title = 'In conflitto';
+        const name = node('span', file);
+        name.className = 'file-name';
+        name.title = file;
+        const resolve = actionButton('Risolvi', () => document.dispatchEvent(new CustomEvent('resolve-conflicts', { detail: file })));
+        resolve.className = 'conflict-resolve';
+        row.append(badge, name, resolve);
         files.append(row);
       }
     }
-    const commit = node('input');
-    commit.placeholder = 'Messaggio di commit';
+    const entries = new Map<string, Entry>();
+    const add = (file: string, staged: boolean) => {
+      const entry = entries.get(file) ?? { path: file, staged: false, unstaged: false, code: status.codes?.[file] ?? (staged ? 'M ' : ' M') };
+      if (staged) entry.staged = true; else entry.unstaged = true;
+      entries.set(file, entry);
+    };
+    status.staged.forEach(file => add(file, true));
+    status.unstaged.forEach(file => add(file, false));
+    status.untracked.forEach(file => add(file, false));
+    const all = [...entries.values()].sort((a, b) => a.path.localeCompare(b.path));
+    const stagedCount = all.filter(entry => entry.staged).length;
+
+    const toolbar = node('div');
+    toolbar.className = 'changes-toolbar';
+    const total = node('strong', all.length === 1 ? '1 file cambiato' : all.length + ' file cambiati');
+    const treeKey = 'changes-tree';
+    const tree = localStorage.getItem(treeKey) !== 'list';
+    const views = node('div');
+    views.className = 'segmented changes-view';
+    for (const [value, label] of [['tree', 'Cartelle'], ['list', 'Elenco']] as const) {
+      const option = actionButton(label, () => { localStorage.setItem(treeKey, value); void run(load); });
+      option.setAttribute('aria-checked', String((value === 'tree') === tree));
+      views.append(option);
+    }
+    toolbar.append(total, views);
+    if (all.length) files.append(toolbar);
+
+    // Stage or unstage several files, then refresh once.
+    const toggleMany = (items: Entry[], stage: boolean) => run(async () => {
+      for (const entry of items) {
+        if (stage ? entry.unstaged || !entry.staged : entry.staged) {
+          await logGit(repo, gitCommand(stage ? 'stage' : 'unstage', entry.path), 'git_action', { path: repo, action: stage ? 'stage' : 'unstage', value: entry.path });
+        }
+      }
+      refresh();
+    });
+    const stageCircle = (items: Entry[], label: string) => {
+      const full = items.every(entry => entry.staged && !entry.unstaged);
+      const none = items.every(entry => !entry.staged);
+      const circle = actionButton('', () => void toggleMany(items, !full));
+      circle.className = 'stage-toggle';
+      circle.dataset.state = full ? 'staged' : none ? 'none' : 'partial';
+      if (full) circle.append(icon('check'));
+      const text = full ? 'Rimuovi dallo staging ' + label : 'Aggiungi allo staging ' + label;
+      circle.title = text;
+      circle.setAttribute('aria-label', text);
+      return circle;
+    };
+    const fileRow = (entry: Entry, showFolder: boolean) => {
+      const row = node('div');
+      row.className = 'file-row';
+      row.dataset.file = entry.path;
+      row.dataset.staged = String(entry.staged && !entry.unstaged);
+      const [letter, kind, description] = describe(entry.code);
+      const badge = node('span', letter);
+      badge.className = 'file-status';
+      badge.dataset.kind = kind;
+      badge.title = description + (entry.staged && entry.unstaged ? ' · in parte nello staging' : entry.staged ? ' · nello staging' : '');
+      const slash = entry.path.lastIndexOf('/');
+      const name = actionButton('', () => void run(() => readDiff(entry.path, entry.staged && !entry.unstaged)));
+      name.className = 'file-name';
+      name.title = entry.path;
+      name.append(node('span', entry.path.slice(slash + 1)));
+      if (showFolder && slash > 0) {
+        const folder = node('small', entry.path.slice(0, slash));
+        name.append(folder);
+      }
+      row.append(badge, name, stageCircle([entry], entry.path));
+      return row;
+    };
+    if (tree) {
+      const folders = new Map<string, Entry[]>();
+      for (const entry of all) {
+        const slash = entry.path.lastIndexOf('/');
+        const folder = slash > 0 ? entry.path.slice(0, slash) : '';
+        folders.set(folder, [...(folders.get(folder) ?? []), entry]);
+      }
+      const collapsedKey = 'changes-collapsed:' + repo;
+      const collapsed = new Set<string>(JSON.parse(localStorage.getItem(collapsedKey) ?? '[]'));
+      for (const [folder, items] of [...folders].sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)))) {
+        const group = node('div');
+        group.className = 'file-group';
+        const head = node('div');
+        head.className = 'file-group-head';
+        const toggle = actionButton('', () => {
+          if (collapsed.has(folder)) collapsed.delete(folder); else collapsed.add(folder);
+          localStorage.setItem(collapsedKey, JSON.stringify([...collapsed]));
+          group.classList.toggle('collapsed', collapsed.has(folder));
+          toggle.setAttribute('aria-expanded', String(!collapsed.has(folder)));
+        });
+        toggle.className = 'file-group-toggle';
+        toggle.setAttribute('aria-expanded', String(!collapsed.has(folder)));
+        toggle.append(icon('folder'), node('span', folder ? folder.split('/').join(' / ') : 'Radice del repository'), node('small', String(items.length)));
+        head.append(toggle, stageCircle(items, 'la cartella ' + (folder || 'radice')));
+        group.classList.toggle('collapsed', collapsed.has(folder));
+        group.append(head, ...items.map(entry => fileRow(entry, false)));
+        files.append(group);
+      }
+    } else {
+      const flat = node('div');
+      flat.className = 'file-group';
+      flat.append(...all.map(entry => fileRow(entry, true)));
+      files.append(flat);
+    }
+    if (!all.length && !conflicted.length) {
+      const empty = node('p', 'Nessuna modifica locale.');
+      empty.className = 'empty-state';
+      files.append(empty);
+    }
+
+    // Commit panel
+    const box = node('div');
+    box.className = 'commit-box';
+    const head = node('div');
+    head.className = 'commit-head';
+    const staged = node('span', stagedCount ? (stagedCount === 1 ? '1 file nello staging' : stagedCount + ' file nello staging') : 'Nessun file nello staging');
+    staged.className = 'commit-count';
+    staged.dataset.ready = String(stagedCount > 0);
+    if (stagedCount) staged.prepend(icon('check'));
+    head.append(node('h3', 'Commit'), staged);
+    const field = node('div');
+    field.className = 'commit-field';
+    const commit = node('textarea');
+    commit.placeholder = conflicted.length ? 'Risolvi i conflitti prima di fare commit' : 'Messaggio del commit · Ctrl+Invio per confermare';
     commit.setAttribute('aria-label', 'Messaggio di commit');
-    const submit = actionButton('Commit', () => void git('commit', commit.value));
-    submit.disabled = true;
-    commit.oninput = () => { submit.disabled = !status.staged.length || !commit.value.trim(); };
-    files.append(commit, submit);
+    commit.rows = 4;
+    commit.value = drafts.get(repo) ?? '';
+    commit.disabled = !!conflicted.length;
+    const suggest = assistantButton({
+      action: 'commit-message',
+      level: 'fast',
+      className: 'commit-suggest',
+      run: async assistant => {
+        if (commit.value.trim() && !window.confirm('Sostituire il messaggio scritto con quello suggerito?')) return;
+        message.textContent = `${assistant.name} (${suggest.profile()?.label ?? ''}) sta leggendo le modifiche…`;
+        try {
+          const text = await suggestCommitMessage(repo, assistant);
+          if (text) { commit.value = text; drafts.set(repo, text); update(); }
+          message.textContent = '';
+        } catch (error) {
+          message.textContent = String(error instanceof Error ? error.message : error);
+        }
+      },
+    });
+    suggest.setBlocked(!stagedCount || !!conflicted.length, 'Aggiungi file allo staging per chiedere un suggerimento');
+    field.append(commit, suggest.element);
+    const foot = node('div');
+    foot.className = 'commit-foot';
+    const signLabel = node('label');
+    signLabel.className = 'commit-sign';
+    const sign = node('input');
+    sign.type = 'checkbox';
+    sign.checked = localStorage.getItem('commit-sign') === 'true';
+    sign.onchange = () => localStorage.setItem('commit-sign', String(sign.checked));
+    signLabel.append(sign, 'Firma commit');
+    signLabel.title = 'Firma con la chiave GPG o SSH configurata in Git (git commit -S)';
+    const submit = actionButton('Commit', () => {
+      if (submit.disabled) return;
+      drafts.delete(repo);
+      void git(sign.checked ? 'commit_signed' : 'commit', commit.value);
+    }, 'commit');
+    submit.classList.add('primary');
+    const update = () => { submit.disabled = !!conflicted.length || !stagedCount || !commit.value.trim(); };
+    commit.oninput = () => { drafts.set(repo, commit.value); update(); };
+    commit.onkeydown = event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); submit.click(); } };
+    update();
+    suggest.caption.classList.add('commit-ai-caption');
+    suggest.caption.prepend(icon('sparkles'));
+    foot.append(signLabel, suggest.caption, submit);
+    box.append(head, field, foot);
+    files.append(box);
   }
 
-  for (const [label, op] of [['Fetch', 'fetch'], ['Pull · fast-forward', 'pull'], ['Push', 'push']]) {
-    controls.append(actionButton(label, () => void run(async () => {
-      const summary = await invoke<string>('read_sync_summary', { path: repo, action: op });
-      if (!window.confirm(label + '\n\n' + summary)) return;
-      await logGit(repo, gitCommand(op), 'git_action', { path: repo, action: op, value: '' });
-      refresh();
-    })));
-  }
-  const branch = node('select');
-  branch.setAttribute('aria-label', 'Branch locale');
-  branch.append(new Option('Seleziona branch', ''));
-  const branchMessage = node('span');
-  branchMessage.setAttribute('role', 'alert');
-
-  async function changeBranch(action: string, value: string) {
-    branchMessage.textContent = '';
-    try {
-      await logGit(repo, gitCommand(action, value), 'git_action', { path: repo, action, value });
-      refresh();
-    } catch (error) {
-      branchMessage.textContent = String(error);
-    }
-  }
-
-  const switchButton = actionButton('Cambia branch', () => { if (branch.value) void changeBranch('switch_branch', branch.value); });
-  switchButton.disabled = true;
-  branch.onchange = () => { switchButton.disabled = !branch.value; };
-  const name = node('input');
-  name.placeholder = 'Nome del nuovo branch';
-  name.setAttribute('aria-label', 'Nome del nuovo branch');
-  const newBranch = node('details');
-  newBranch.className = 'branch-create';
-  const create = actionButton('Crea branch', () => {
-    if (name.value.trim()) void changeBranch('create_branch', name.value.trim());
-  });
-  const creation = node('div');
-  creation.className = 'actions';
-  creation.append(name, create);
-  name.onkeydown = event => { if (event.key === 'Enter') create.click(); };
-  newBranch.append(node('summary', 'Nuovo branch…'), creation);
-  branchControls.append(branch, switchButton, newBranch, branchMessage);
-  void invoke<string[]>('list_branches', { path: repo }).then(branches => {
-    for (const ref of branches) {
-      const name = ref.replace(/^refs\/heads\//, '');
-      if (name !== ref) branch.append(new Option(name, name));
-    }
-  }).catch(error => { branchMessage.textContent = String(error); });
   panel.ontoggle = () => {
     localStorage.setItem(key, panel.open ? 'open' : 'closed');
     if (panel.open) void run(load);

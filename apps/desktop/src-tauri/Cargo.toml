@@ -34,3 +34,7 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+[patch.crates-io]
+# GTK 3 still requires glib 0.18. See vendor/glib-0.18.5/BACKPORT.md.
+glib = { path = "vendor/glib-0.18.5" }

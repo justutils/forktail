@@ -23,8 +23,12 @@ export function createLayout() {
   const lanes: Lane[] = [];
   let colors = 0;
 
-  function freeSlot(after: number) {
-    for (let index = after + 1; index < lanes.length; index++) if (!lanes[index]) return index;
+  /** Free lane closest to `column` (either side), so merge lines stay short. */
+  function freeSlot(column: number) {
+    for (let distance = 1; distance < lanes.length; distance++) {
+      if (column + distance < lanes.length && !lanes[column + distance]) return column + distance;
+      if (column - distance >= 0 && !lanes[column - distance]) return column - distance;
+    }
     return lanes.length;
   }
 
@@ -62,7 +66,7 @@ export function createLayout() {
   };
 }
 
-export const laneStep = 16;
+export const laneStep = 12;
 export let rowHeight = 28;
 
 /** Set from the density and text size preferences. */
@@ -85,6 +89,8 @@ export function renderRow(row: RowLayout, options: { head?: boolean; virtual?: b
   svg.setAttribute('width', String(width));
   svg.setAttribute('height', String(rowHeight));
   svg.setAttribute('viewBox', `0 0 ${width} ${rowHeight}`);
+  // Very wide graphs are cropped on the right instead of squeezing the description.
+  svg.setAttribute('preserveAspectRatio', 'xMinYMid slice');
 
   function stroke(d: string, color: number, dashed = false) {
     const path = document.createElementNS(ns, 'path');
@@ -124,7 +130,7 @@ export function renderRow(row: RowLayout, options: { head?: boolean; virtual?: b
     const ring = document.createElementNS(ns, 'circle');
     ring.setAttribute('cx', String(cx));
     ring.setAttribute('cy', String(mid));
-    ring.setAttribute('r', '7');
+    ring.setAttribute('r', '6.5');
     ring.setAttribute('fill', 'none');
     ring.setAttribute('stroke', color);
     ring.setAttribute('stroke-width', '1.2');

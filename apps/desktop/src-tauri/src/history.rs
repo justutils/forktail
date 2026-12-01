@@ -225,7 +225,7 @@ pub fn graph(path: &Path, offset: usize, filter: &GraphFilter) -> Result<GraphPa
         let max = format!("--max-count={}", PAGE_SIZE + 1);
         let mut args: Vec<&str> = vec![
             "log",
-            "--topo-order",
+            "--date-order",
             "--no-color",
             GRAPH_FORMAT,
             &skip,
@@ -249,7 +249,7 @@ pub fn graph(path: &Path, offset: usize, filter: &GraphFilter) -> Result<GraphPa
     // nearest visible ancestors so the graph keeps its shape.
     let mut args: Vec<&str> = vec![
         "log",
-        "--topo-order",
+        "--date-order",
         "--no-color",
         "--fixed-strings",
         "--regexp-ignore-case",
@@ -272,7 +272,7 @@ pub fn graph(path: &Path, offset: usize, filter: &GraphFilter) -> Result<GraphPa
         .collect();
     let next = (offset + PAGE_SIZE < total).then(|| offset + PAGE_SIZE);
 
-    let mut args: Vec<&str> = vec!["rev-list", "--topo-order", "--parents"];
+    let mut args: Vec<&str> = vec!["rev-list", "--date-order", "--parents"];
     args.extend(revs.iter().map(String::as_str));
     let full = run_git(path, &args)?;
     let rows: Vec<Vec<&str>> = full

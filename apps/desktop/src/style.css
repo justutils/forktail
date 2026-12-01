@@ -116,8 +116,7 @@ details[open]:not(.project-menu, .library-menu, .agent-session-menu, .minimal-me
 .header-icon { width: 30px; min-height: 30px; padding: 0; border-color: transparent; background: transparent; color: var(--text-muted); border-radius: 8px; }
 .header-icon:hover:not(:disabled), .header-icon[aria-expanded=false] { background: var(--hover); color: var(--text); }
 .header-icon > .ui-icon { margin: 0; width: 17px; height: 17px; }
-#open-pull-requests { width: auto; flex: 0 0 auto; display: inline-flex; gap: .38rem; align-items: center; padding-inline: .5rem; }
-#open-pull-requests span { font-size: calc(12 * var(--u)); font-variant-numeric: tabular-nums; color: var(--text); }
+#open-pull-requests[hidden], .pull-requests-divider:has(+ [hidden]) { display: none; }
 .app-mark {
   display: grid; place-items: center; flex: 0 0 auto; width: 24px; height: 24px; border-radius: 7px;
   background: linear-gradient(135deg, #3ad16a, #1f8f45); color: #03210c;
@@ -334,7 +333,7 @@ pre:empty { display: none; }
 .history-layout { display: flex; align-items: stretch; flex: 1; min-height: 0; }
 .graph, .commit-detail { min-width: 0; overflow: auto; }
 .graph { flex: 1; padding-bottom: 1rem; --graph-width: 48px; }
-.graph-header, .graph-row { --columns: var(--graph-width) minmax(12rem, 1fr) 9.5rem minmax(5rem, 9rem) 5.2rem; }
+.graph-header, .graph-row { --columns: min(var(--graph-width), 35%) minmax(12rem, 1fr) 9.5rem minmax(5rem, 9rem) 5.2rem; }
 .graph-header, .graph-row {
   display: grid; grid-template-columns: var(--columns); align-items: center; column-gap: .75rem;
 }
@@ -350,7 +349,7 @@ pre:empty { display: none; }
 .graph-row:hover:not(:disabled) { background: var(--row-hover, rgb(255 255 255 / .045)); border: 0; }
 .graph-row[aria-pressed=true], .graph-row[aria-pressed=true]:hover { background: var(--selection); color: #fff; }
 .graph-row[aria-pressed=true] .commit-hash, .graph-row[aria-pressed=true] .commit-date, .graph-row[aria-pressed=true] .commit-author { color: rgb(255 255 255 / .78); }
-.graph-lanes { display: block; overflow: visible; }
+.graph-lanes { display: block; overflow: hidden; min-width: 0; max-width: 100%; }
 .graph-lanes path { fill: none; stroke-width: 1.4; stroke-linecap: round; }
 .graph-lanes .commit-node { stroke: var(--bg); stroke-width: 1.5; }
 .graph-lanes .hollow-node { fill: var(--bg); }
@@ -371,6 +370,11 @@ pre:empty { display: none; }
 .ref .ui-icon { width: 11px; height: 11px; stroke-width: 2.4; color: inherit; }
 .ref[data-kind=head] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 60%, transparent); }
 .ref[data-kind=remote] { opacity: .8; }
+/* Remote branch aligned with the local one, folded into its chip. */
+.ref-remote {
+  margin-left: 3px; padding-left: 5px; border-left: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  font-weight: 500; opacity: .8;
+}
 .ref[data-kind=tag] { --c: var(--warning); }
 .graph-row[aria-pressed=true] .ref { background: rgb(0 0 0 / .28); color: #fff; }
 .commit-hash { flex-shrink: 0; color: var(--text-faint); font-size: calc(11.5 * var(--u)); text-align: right; }
@@ -561,11 +565,11 @@ dialog > details pre { overflow: auto; white-space: pre-wrap; max-height: 24vh; 
 /* Graph columns collapse as the history pane narrows (e.g. with the detail panel open). */
 .graph { container-type: inline-size; }
 @container (max-width: 760px) {
-  .graph-header, .graph-row { --columns: var(--graph-width) minmax(8rem, 1fr) 9.5rem 5.2rem; }
+  .graph-header, .graph-row { --columns: min(var(--graph-width), 35%) minmax(8rem, 1fr) 9.5rem 5.2rem; }
   .graph-header > :nth-child(4), .commit-author { display: none; }
 }
 @container (max-width: 560px) {
-  .graph-header, .graph-row { --columns: var(--graph-width) minmax(6rem, 1fr) 4.6rem; }
+  .graph-header, .graph-row { --columns: min(var(--graph-width), 35%) minmax(6rem, 1fr) 4.6rem; }
   .graph-header > :nth-child(3), .commit-date { display: none; }
 }
 

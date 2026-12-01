@@ -233,7 +233,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     event.preventDefault();
     event.stopPropagation();
     const kind = chip.dataset.kind;
-    const name = chip.textContent ?? '';
+    const name = chip.dataset.name ?? chip.textContent ?? '';
     if (!name || name === 'HEAD') return commitMenu(event, line, null);
     const copyName: MenuItem = { label: 'Copia nome', icon: 'message', action: () => copy(name, 'Nome') };
     let items: MenuItem[];
@@ -495,6 +495,8 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
           for (const chip of chips) {
             if (chip.dataset.kind !== 'tag') chip.style.setProperty('--c', laneColor(layout.color));
             chip.oncontextmenu = event => refMenu(event, chip, line);
+            // The folded remote part (`│ origin`) has the remote branch menu.
+            for (const part of chip.querySelectorAll<HTMLElement>('.ref-remote')) part.oncontextmenu = event => refMenu(event, part, line);
             chip.prepend(icon(chip.dataset.kind === 'tag' ? 'tag' : 'branch'));
           }
           refs.append(...chips);

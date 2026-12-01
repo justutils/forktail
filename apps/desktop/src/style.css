@@ -240,6 +240,10 @@ main { flex: 1; min-width: 0; }
 .provider[data-provider="GitHub"] .provider-logo { color: #e8ecf2; }
 .provider[data-provider="Bitbucket"] .provider-logo { color: #6aaeff; }
 .provider[data-provider="GitLab"] .provider-logo { color: #fc9a5b; }
+/* Same brand colors wherever a provider logo appears (e.g. submodules). */
+.provider-logo[data-provider="GitHub"] { color: #e8ecf2; }
+.provider-logo[data-provider="Bitbucket"] { color: #6aaeff; }
+.provider-logo[data-provider="GitLab"] { color: #fc9a5b; }
 .provider-name {
   padding: 1px 6px; border-radius: 4px; font-size: calc(10.5 * var(--u)); font-weight: 600; background: var(--raised); color: var(--text-muted);
 }
@@ -1090,7 +1094,7 @@ button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger
 .provider-text .provider-found { color: var(--success); }
 .provider-text .provider-missing { color: var(--text-faint); }
 .provider-list > .setting-row { padding: .4rem .2rem .6rem; border: 0; }
-:root[data-theme=light] .provider[data-provider="GitHub"] .provider-logo { color: var(--text); }
+:root[data-theme=light] .provider[data-provider="GitHub"] .provider-logo, :root[data-theme=light] .provider-logo[data-provider="GitHub"] { color: var(--text); }
 
 
 /* ───────────── Guided conflict resolver ───────────── */
@@ -1295,7 +1299,7 @@ button.file-name { align-items: center; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .submodule-tree > button > .ui-icon { width: 15px; height: 15px; margin-right: .5rem; vertical-align: -3px; color: var(--text-muted); }
-.submodule-tree > button > .provider-logo { fill: currentColor; stroke: none; color: var(--text); }
+.submodule-tree > button > .provider-logo { fill: currentColor; stroke: none; }
 .submodule-tree > button:hover:not(:disabled) { background: var(--surface-2); border: 0; color: var(--text); }
 .submodule-tree > button:hover:not(:disabled) > .ui-icon { color: var(--text); }
 .submodule-tree > button:disabled { opacity: .45; font-style: italic; }
@@ -1368,7 +1372,7 @@ button.danger-solid:hover:not(:disabled) { filter: brightness(1.1); background: 
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .submodule-entry > .ui-icon { width: 15px; height: 15px; margin-right: .5rem; vertical-align: -3px; color: var(--text-muted); }
-.submodule-entry > .provider-logo { fill: currentColor; stroke: none; color: var(--text); }
+.submodule-entry > .provider-logo { fill: currentColor; stroke: none; }
 .submodule-entry:hover:not(:disabled) { background: var(--surface-2); border: 0; color: var(--text); }
 .submodule-entry:disabled { opacity: .45; font-style: italic; }
 .submodule-entry[aria-pressed=true], .submodule-entry[aria-current=true] { background: var(--active); color: var(--text); font-weight: 550; }

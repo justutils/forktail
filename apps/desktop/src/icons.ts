@@ -109,6 +109,7 @@ export function providerLogo(provider: string) {
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
   svg.classList.add('ui-icon', 'provider-logo');
+  svg.dataset.provider = provider;
   for (const path of typeof paths === 'string' ? [paths] : paths) {
     const node = document.createElementNS(ns, 'path');
     node.setAttribute('d', path);

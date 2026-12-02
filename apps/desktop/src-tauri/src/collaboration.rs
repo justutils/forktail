@@ -119,7 +119,28 @@ impl Repository {
         query: &[(&str, &str)],
         logs: bool,
     ) -> Result<String, String> {
+        self.request_with_accept(method, suffix, query, logs, "application/json")
+    }
+
+    fn request_with_accept(
+        &self,
+        method: &str,
+        suffix: &[&str],
+        query: &[(&str, &str)],
+        redirects: bool,
+        accept: &str,
+    ) -> Result<String, String> {
         let url = self.api(suffix, query);
+        self.request_url(method, &url, redirects, accept)
+    }
+
+    fn request_url(
+        &self,
+        method: &str,
+        url: &Url,
+        redirects: bool,
+        accept: &str,
+    ) -> Result<String, String> {
         let mut command = Command::new("curl");
         command.args([
             "--disable",
@@ -135,12 +156,12 @@ impl Repository {
             "--proto-redir",
             "=https",
             "--header",
-            "Accept: application/json",
+            &format!("Accept: {accept}"),
         ]);
         if method == "POST" {
             command.args(["--request", "POST", "--data", ""]);
         }
-        if logs {
+        if redirects {
             command.args(["--location", "--max-redirs", "3"]);
         }
         if self.provider == Provider::GitHub {
@@ -220,6 +241,7 @@ pub struct Item {
     pub status: String,
     pub commit: String,
     pub branch: String,
+    pub target_branch: String,
     pub web_url: Option<String>,
     /// Number shown to people (run number, pipeline id, build number).
     pub number: String,
@@ -377,6 +399,7 @@ pub fn pull_requests(repo: &Repository) -> Result<Vec<Item>, String> {
                 status: string(row, "/state"),
                 commit: string(row, "/sha"),
                 branch: string(row, "/source_branch"),
+                target_branch: string(row, "/target_branch"),
                 web_url: web(row, "/web_url"),
                 ..Default::default()
             },
@@ -414,6 +437,22 @@ pub fn pull_requests(repo: &Repository) -> Result<Vec<Item>, String> {
                     "/source/branch/name"
                 },
             ),
+            target_branch: string(
+                row,
+                if github {
+                    "/base/ref"
+                } else {
+                    "/destination/branch/name"
+                },
+            ),
+            author: string(
+                row,
+                if github {
+                    "/user/login"
+                } else {
+                    "/author/display_name"
+                },
+            ),
             web_url: web(
                 row,
                 if github {
@@ -435,6 +474,305 @@ pub fn pull_requests(repo: &Repository) -> Result<Vec<Item>, String> {
     } else {
         items(&data, values, map)
     }
+}
+
+#[derive(Serialize, Default)]
+pub struct PullEntry {
+    id: String,
+    name: String,
+    status: String,
+    author: String,
+    previous_path: String,
+    additions: Option<u64>,
+    deletions: Option<u64>,
+    patch: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct PullPage {
+    rows: Vec<PullEntry>,
+    more: bool,
+    next: Option<String>,
+    warning: Option<String>,
+}
+
+fn pull_id(id: &str) -> Result<(), String> {
+    (id.bytes().all(|byte| byte.is_ascii_digit()) && id.parse::<u64>().is_ok_and(|id| id > 0))
+        .then_some(())
+        .ok_or("Numero di pull request non valido.".into())
+}
+
+pub fn pull_details(
+    repo: &Repository,
+    id: &str,
+    sha: &str,
+    section: &str,
+    page: u32,
+    continuation: Option<&str>,
+    commit: Option<&str>,
+) -> Result<PullPage, String> {
+    pull_id(id)?;
+    if !(1..=100).contains(&page) {
+        return Err("Pagina non valida.".into());
+    }
+    if let Some(sha) = commit {
+        crate::history::check_sha(sha)?;
+        if section != "files" {
+            return Err("Il filtro commit è disponibile per i file.".into());
+        }
+    }
+    let page_number = page.to_string();
+    match repo.provider {
+        Provider::GitHub => {
+            let query = [("per_page", "30"), ("page", page_number.as_str())];
+            if section == "checks" {
+                crate::history::check_sha(sha)?;
+                return github_pull_checks(repo, sha, &query, page);
+            }
+            if !matches!(section, "commits" | "files") {
+                return Err("Sezione della pull request non valida.".into());
+            }
+            let data = if let Some(sha) = commit {
+                repo.json(&["commits", sha], &query)
+                    .or_else(|_| pull_source(repo, id)?.json(&["commits", sha], &query))?
+            } else {
+                repo.json(&["pulls", id, section], &query)?
+            };
+            let rows = if commit.is_some() {
+                data.get("files").and_then(Value::as_array)
+            } else {
+                data.as_array()
+            }
+            .ok_or("Risposta della pull request non valida.")?;
+            Ok(PullPage {
+                rows: rows
+                    .iter()
+                    .map(|row| github_pull_entry(section, row))
+                    .collect(),
+                more: rows.len() == 30,
+                next: None,
+                warning: None,
+            })
+        }
+        Provider::Bitbucket => {
+            let endpoint = match section {
+                "commits" => "commits",
+                "files" => "diffstat",
+                "checks" => "statuses",
+                _ => return Err("Sezione della pull request non valida.".into()),
+            };
+            let source = commit.map(|_| pull_source(repo, id)).transpose()?;
+            let repo = source.as_ref().unwrap_or(repo);
+            let route = match commit {
+                Some(sha) => vec!["diffstat", sha],
+                None => vec!["pullrequests", id, endpoint],
+            };
+            let body = if let Some(continuation) = continuation {
+                let url = bitbucket_pull_next(repo, id, endpoint, continuation)?;
+                repo.request_url("GET", &url, section == "files", "application/json")?
+            } else {
+                repo.request_with_accept(
+                    "GET",
+                    &route,
+                    &[("pagelen", "30")],
+                    section == "files",
+                    "application/json",
+                )?
+            };
+            let data: Value = serde_json::from_str(&body)
+                .map_err(|_| "Risposta della pull request non valida.")?;
+            let rows = data
+                .get("values")
+                .and_then(Value::as_array)
+                .ok_or("Elenco della pull request non disponibile.")?;
+            let next = data
+                .get("next")
+                .and_then(Value::as_str)
+                .filter(|value| bitbucket_pull_next(repo, id, endpoint, value).is_ok())
+                .map(str::to_owned);
+            Ok(PullPage {
+                rows: rows
+                    .iter()
+                    .map(|row| bitbucket_pull_entry(section, row))
+                    .collect(),
+                more: next.is_some(),
+                next,
+                warning: None,
+            })
+        }
+        Provider::GitLab => Err("Apri la merge request su GitLab per il dettaglio.".into()),
+    }
+}
+
+fn github_pull_checks(
+    repo: &Repository,
+    sha: &str,
+    query: &[(&str, &str)],
+    page: u32,
+) -> Result<PullPage, String> {
+    let checks = repo.json(&["commits", sha, "check-runs"], query);
+    let statuses = repo.json(&["commits", sha, "status"], query);
+    if checks.is_err() && statuses.is_err() {
+        return Err(checks.unwrap_err());
+    }
+    let warning = (checks.is_err() || statuses.is_err())
+        .then(|| "Alcuni check non sono accessibili con le credenziali correnti.".to_owned());
+    let mut rows = Vec::new();
+    let mut more = false;
+    for (result, key) in [(checks, "check_runs"), (statuses, "statuses")] {
+        let Ok(data) = result else { continue };
+        let entries = data
+            .get(key)
+            .and_then(Value::as_array)
+            .ok_or("Elenco dei check non disponibile.")?;
+        more |= data
+            .pointer("/total_count")
+            .and_then(Value::as_u64)
+            .map_or(entries.len() == 30, |total| total > u64::from(page) * 30);
+        rows.extend(entries.iter().map(|row| {
+            if key == "check_runs" {
+                github_pull_entry("checks", row)
+            } else {
+                PullEntry {
+                    id: number(row, "/id"),
+                    name: string(row, "/context"),
+                    status: string(row, "/state"),
+                    ..Default::default()
+                }
+            }
+        }));
+    }
+    Ok(PullPage {
+        rows,
+        more,
+        next: None,
+        warning,
+    })
+}
+
+fn bitbucket_pull_next(
+    repo: &Repository,
+    id: &str,
+    endpoint: &str,
+    value: &str,
+) -> Result<Url, String> {
+    let invalid = "Pagina successiva della pull request non valida.";
+    let candidate = Url::parse(value).map_err(|_| invalid)?;
+    let base = repo.api(&[], &[]);
+    let prefix = format!("{}/", base.path());
+    let suffix = candidate.path().strip_prefix(&prefix).ok_or(invalid)?;
+    let original = format!("pullrequests/{id}/{endpoint}");
+    let diffstat = suffix
+        .strip_prefix("diffstat/")
+        .is_some_and(|spec| !spec.is_empty() && !spec.contains('/'));
+    if candidate.origin() != base.origin()
+        || !candidate.username().is_empty()
+        || candidate.password().is_some()
+        || candidate.fragment().is_some()
+        || (suffix != original && !(endpoint == "diffstat" && diffstat))
+    {
+        return Err(invalid.into());
+    }
+    Ok(candidate)
+}
+
+fn first_line(value: String) -> String {
+    value.lines().next().unwrap_or("").to_owned()
+}
+
+fn github_pull_entry(section: &str, row: &Value) -> PullEntry {
+    match section {
+        "commits" => PullEntry {
+            id: string(row, "/sha"),
+            name: first_line(string(row, "/commit/message")),
+            author: string(row, "/commit/author/name"),
+            ..Default::default()
+        },
+        "files" => PullEntry {
+            name: string(row, "/filename"),
+            previous_path: string(row, "/previous_filename"),
+            status: string(row, "/status"),
+            additions: row.pointer("/additions").and_then(Value::as_u64),
+            deletions: row.pointer("/deletions").and_then(Value::as_u64),
+            patch: row
+                .pointer("/patch")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            ..Default::default()
+        },
+        _ => PullEntry {
+            id: number(row, "/id"),
+            name: string(row, "/name"),
+            status: status(row, &["/conclusion", "/status"]),
+            author: string(row, "/app/name"),
+            ..Default::default()
+        },
+    }
+}
+
+fn bitbucket_pull_entry(section: &str, row: &Value) -> PullEntry {
+    match section {
+        "commits" => PullEntry {
+            id: string(row, "/hash"),
+            name: first_line(string(row, "/message")),
+            author: status(row, &["/author/user/display_name", "/author/raw"]),
+            ..Default::default()
+        },
+        "files" => PullEntry {
+            name: status(row, &["/new/path", "/old/path"]),
+            previous_path: string(row, "/old/path"),
+            status: string(row, "/status"),
+            additions: row.pointer("/lines_added").and_then(Value::as_u64),
+            deletions: row.pointer("/lines_removed").and_then(Value::as_u64),
+            ..Default::default()
+        },
+        _ => PullEntry {
+            id: string(row, "/key"),
+            name: status(row, &["/name", "/key"]),
+            status: string(row, "/state"),
+            ..Default::default()
+        },
+    }
+}
+
+fn pull_source(repo: &Repository, id: &str) -> Result<Repository, String> {
+    let (host, endpoint, key) = match repo.provider {
+        Provider::GitHub => ("github.com", "pulls", "/head/repo/full_name"),
+        Provider::Bitbucket => (
+            "bitbucket.org",
+            "pullrequests",
+            "/source/repository/full_name",
+        ),
+        Provider::GitLab => return Err("Provider della pull request non disponibile.".into()),
+    };
+    let data = repo.json(&[endpoint, id], &[])?;
+    let source = string(&data, key);
+    Repository::parse(&repo.remote, &format!("https://{host}/{source}"))
+        .ok_or("Repository sorgente della pull request non disponibile.".into())
+}
+
+pub fn pull_diff(repo: &Repository, id: &str, commit: Option<&str>) -> Result<String, String> {
+    pull_id(id)?;
+    if repo.provider != Provider::Bitbucket {
+        return Err("Il provider restituisce il diff insieme all’elenco dei file.".into());
+    }
+    if let Some(sha) = commit {
+        crate::history::check_sha(sha)?;
+        return pull_source(repo, id)?.request_with_accept(
+            "GET",
+            &["diff", sha],
+            &[],
+            false,
+            "text/plain",
+        );
+    }
+    repo.request_with_accept(
+        "GET",
+        &["pullrequests", id, "diff"],
+        &[],
+        true,
+        "text/plain",
+    )
 }
 
 fn validate_id(provider: Provider, id: &str) -> Result<(), String> {
@@ -624,5 +962,20 @@ mod tests {
             gl.api(&["pipelines"], &[]).path(),
             "/api/v4/projects/group%2Fteam%2Frepo/pipelines"
         );
+    }
+    #[test]
+    fn bitbucket_pull_pagination_preserves_the_provider_cursor() {
+        let repo = Repository::parse("origin", "git@bitbucket.org:team/project.git").unwrap();
+        let base = "https://api.bitbucket.org/2.0/repositories/team/project";
+        let next = format!("{base}/pullrequests/42/commits?pagelen=30&ctx=abc%2Fdef");
+        assert_eq!(
+            bitbucket_pull_next(&repo, "42", "commits", &next)
+                .unwrap()
+                .as_str(),
+            next
+        );
+        let diffstat = format!("{base}/diffstat/abc..def?topic=true&page=2");
+        assert!(bitbucket_pull_next(&repo, "42", "diffstat", &diffstat).is_ok());
+        assert!(bitbucket_pull_next(&repo, "42", "statuses", &diffstat).is_err());
     }
 }

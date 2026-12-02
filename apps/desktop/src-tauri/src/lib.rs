@@ -820,6 +820,41 @@ async fn collaboration_pulls(
 }
 
 #[tauri::command]
+async fn collaboration_pull_details(
+    path: PathBuf,
+    remote: String,
+    pull: String,
+    sha: String,
+    section: String,
+    page: u32,
+    continuation: Option<String>,
+    commit: Option<String>,
+) -> Result<collaboration::PullPage, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        collaboration::pull_details(
+            &collaboration::repository(&path, &remote)?,
+            &pull,
+            &sha,
+            &section,
+            page,
+            continuation.as_deref(),
+            commit.as_deref(),
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn collaboration_pull_diff(path: PathBuf, remote: String, pull: String, commit: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        collaboration::pull_diff(&collaboration::repository(&path, &remote)?, &pull, commit.as_deref())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 async fn collaboration_jobs(
     path: PathBuf,
     remote: String,
@@ -921,6 +956,8 @@ pub fn run() {
             rollout::demo_rollout,
             collaboration_runs,
             collaboration_pulls,
+            collaboration_pull_details,
+            collaboration_pull_diff,
             collaboration_jobs,
             collaboration_artifacts,
             collaboration_logs,

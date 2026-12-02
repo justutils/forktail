@@ -2,7 +2,7 @@
 
 export type CiItem = {
   id: string; name: string; status: string; commit: string; branch: string; web_url: string | null;
-  number?: string; author?: string; event?: string; stage?: string;
+  number?: string; author?: string; target_branch?: string; event?: string; stage?: string;
   created_at?: string; started_at?: string; finished_at?: string;
 };
 export type StatusKind = 'success' | 'failed' | 'running' | 'pending' | 'canceled' | 'skipped' | 'manual' | 'unknown';

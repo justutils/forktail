@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { selectRolloutArtifact } from './rollout';
 import { icon } from './icons';
 import { makeResizable } from './resize';
+import { pullDetail } from './pull-detail';
 import {
   duration, formatDuration, isActive, parseLog, stages, statusKind, statusLabels,
   type CiItem, type StatusKind,
@@ -142,6 +143,11 @@ export function showCollaboration(host: HTMLElement, path?: string, openDelivery
   remote.onchange = () => {
     localStorage.setItem(key, remote.value);
     selected = undefined;
+    detailRevision++;
+    refreshDetail = undefined;
+    rows = [];
+    list.replaceChildren();
+    detail.replaceChildren(node('p', mode === 'pulls' ? 'Seleziona una pull request.' : 'Seleziona una pipeline.', 'empty-state'));
     top.hidden = true;
     void refreshPullBadge();
     void load();
@@ -267,6 +273,14 @@ export function showCollaboration(host: HTMLElement, path?: string, openDelivery
       message.textContent = rows.length ? '' : mode === 'runs' ? 'Nessuna esecuzione trovata.' : 'Nessuna pull request aperta.';
       renderList();
       if (!quiet && mode === 'runs' && rows.length && !rows.some(row => row.id === selected)) void showRun(rows[0]);
+      if (force && mode === 'pulls' && selected) {
+        const pull = rows.find(row => row.id === selected);
+        if (pull) showPull(pull);
+        else {
+          selected = undefined;
+          detail.replaceChildren(node('p', 'La pull request non è più nell’elenco delle PR aperte.', 'empty-state'));
+        }
+      }
     } catch (reason) {
       if (request === revision) message.textContent = String(reason);
     }
@@ -320,12 +334,21 @@ export function showCollaboration(host: HTMLElement, path?: string, openDelivery
     title.append(node('h2', pull.name));
     const meta = node('div', '', 'ci-detail-meta');
     meta.append(node('span', '#' + pull.id), node('span', pull.status));
-    if (pull.branch) { const ref = node('span'); ref.append(icon('branch'), pull.branch); meta.append(ref); }
+    if (pull.branch) {
+      const ref = node('span');
+      ref.append(icon('branch'), pull.branch + (pull.target_branch ? ' → ' + pull.target_branch : ''));
+      meta.append(ref);
+    }
+    if (pull.author) meta.append(node('span', pull.author));
     title.append(meta);
     head.append(title);
     const link = openLink(pull.web_url, 'Apri sul provider');
     if (link) head.append(link);
     detail.replaceChildren(head);
+    const provider = remote.value === demoRemote ? 'demo' : remotes.find(entry => entry.remote === remote.value)?.provider;
+    if (provider && provider !== 'git_lab') {
+      detail.append(pullDetail({ path: repo, remote: remote.value, pull: pull.id, sha: pull.commit, provider }));
+    }
   }
 
   async function showRun(run: Item) {

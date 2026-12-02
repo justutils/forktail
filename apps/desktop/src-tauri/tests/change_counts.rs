@@ -40,7 +40,7 @@ fn counts_changes_per_repository_and_submodule_without_double_counting() {
 
     let counts = change_counts(&top).unwrap();
     assert_eq!(counts.changed, 2, "the modified submodule entry is not a file of the parent");
-    let of = |suffix: &str| counts.submodules.iter().find(|entry| entry.directory.ends_with(suffix)).map(|entry| entry.changed);
+    let of = |suffix: &str| counts.submodules.iter().find(|entry| entry.directory.replace('\\', "/").ends_with(suffix)).map(|entry| entry.changed);
     assert_eq!(of("/lib"), Some(1));
     assert_eq!(of("/lib/inner"), Some(2));
     fs::remove_dir_all(base).unwrap();

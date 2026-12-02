@@ -3,12 +3,27 @@ import { icon, type Icon } from './icons';
 import { logGit } from './output';
 import { syncSheet, type SheetFile } from './sync-sheet';
 import { settings } from './settings';
+import { fetchCommand, fetchValue, pullCommand, pullDescription, pullValue } from './git-options';
 
 type SyncStatus = { branch: string | null; upstream: string | null; ahead: number; behind: number };
 type SyncPreview = { branch: string; destination: string | null; commits: { sha: string; subject: string }[]; files: SheetFile[] };
 type Op = 'fetch' | 'pull' | 'push';
 
-const commands: Record<Op, string> = { fetch: 'git fetch', pull: 'git pull --ff-only', push: 'git push' };
+function command(op: Op) {
+  const git = settings().git;
+  return { fetch: fetchCommand(git), pull: pullCommand(git), push: 'git push' }[op];
+}
+
+function actionValue(op: Op) {
+  const git = settings().git;
+  return op === 'fetch' ? fetchValue(git) : op === 'pull' ? pullValue(git) : '';
+}
+
+/** Runs push or pull right away, without the preview sheet. */
+async function runSync(repo: string, op: 'push' | 'pull', done: () => void) {
+  await logGit(repo, command(op), 'git_action', { path: repo, action: op, value: actionValue(op) });
+  done();
+}
 let generation = 0;
 let stopAutoFetch = () => {};
 let stopRefresh = () => {};
@@ -43,7 +58,7 @@ export async function confirmSync(repo: string, op: 'push' | 'pull', done: () =>
     title: push ? 'Invia modifiche' : 'Ricevi modifiche',
     subtitle: push
       ? `Invia ${commitCount(preview.commits.length)} da ${preview.branch} a ${target}.`
-      : `Integra ${commitCount(preview.commits.length)} da ${target} in ${preview.branch} (solo fast-forward).`,
+      : `Integra ${commitCount(preview.commits.length)} da ${target} in ${preview.branch} (${pullDescription(settings().git)}).`,
     listTitle: push ? 'File da inviare' : 'File in arrivo',
     files: preview.files,
     empty: !preview.destination
@@ -58,7 +73,7 @@ export async function confirmSync(repo: string, op: 'push' | 'pull', done: () =>
     sheet.note.classList.remove('error');
     sheet.note.textContent = push ? 'Invio in corso…' : 'Ricezione in corso…';
     try {
-      await logGit(repo, commands[op], 'git_action', { path: repo, action: op, value: '' });
+      await logGit(repo, command(op), 'git_action', { path: repo, action: op, value: actionValue(op) });
       sheet.setBusy(false);
       sheet.dialog.close();
       done();
@@ -101,7 +116,7 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
   menu.append(summary, panel);
 
   const fetch = iconButton('fetch', 'Fetch · scarica i riferimenti remoti');
-  const pull = iconButton('pull', 'Pull · fast-forward');
+  const pull = iconButton('pull', 'Pull');
   const push = iconButton('push', 'Push');
   const pullCount = element('span', 'sync-count');
   const pushCount = element('span', 'sync-count');
@@ -131,7 +146,7 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
       summary.title = status.upstream ? `${status.branch} → ${status.upstream}` : (status.branch ?? 'HEAD scollegato') + ' · nessun branch remoto collegato';
       pullCount.textContent = status.behind ? String(status.behind) : '';
       pushCount.textContent = status.ahead ? String(status.ahead) : '';
-      pull.title = status.behind ? `Pull · ${commitCount(status.behind)} da ricevere` : 'Pull · fast-forward';
+      pull.title = status.behind ? `Pull · ${commitCount(status.behind)} da ricevere` : 'Pull';
       push.title = status.ahead ? `Push · ${commitCount(status.ahead)} da inviare` : 'Push';
       pull.setAttribute('aria-label', pull.title);
       push.setAttribute('aria-label', push.title);
@@ -144,7 +159,7 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
     if (busy) return;
     setBusy(true, fetch);
     try {
-      await logGit(repo, commands.fetch, 'git_action', { path: repo, action: 'fetch', value: '' });
+      await logGit(repo, command('fetch'), 'git_action', { path: repo, action: 'fetch', value: actionValue('fetch') });
       await updateStatus();
     } catch (error) {
       fail(error);
@@ -156,7 +171,7 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
     button.onclick = async () => {
       if (busy) return;
       setBusy(true);
-      try { await confirmSync(repo, op, refresh); }
+      try { await (settings().git.confirmSync ? confirmSync(repo, op, refresh) : runSync(repo, op, refresh)); }
       catch (error) { fail(error); }
       finally { setBusy(false); }
     };
@@ -236,7 +251,7 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
     const timer = window.setInterval(() => {
       if (current !== generation || !host.isConnected) { window.clearInterval(timer); return; }
       if (busy || document.hidden) return;
-      void invoke('git_action', { path: repo, action: 'fetch', value: '' }).then(updateStatus).catch(() => {});
+      void invoke('git_action', { path: repo, action: 'fetch', value: actionValue('fetch') }).then(updateStatus).catch(() => {});
     }, minutes * 60000);
     stopAutoFetch = () => window.clearInterval(timer);
   }

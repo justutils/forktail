@@ -1,5 +1,7 @@
 // App preferences: stored locally, applied live through CSS variables.
 
+import { gitDefaults, type GitSettings } from './git-options';
+
 export type Theme = 'dark' | 'light' | 'system';
 export type Accent = 'green' | 'blue' | 'purple' | 'orange';
 export type Density = 'compact' | 'normal' | 'comfortable';
@@ -17,6 +19,7 @@ export type Settings = {
   autoFetch: number;
   /** View shown when switching to another repository. */
   openView: 'history' | 'work';
+  git: GitSettings;
   ai: {
     enabled: Record<AiProviderId, boolean>;
     ollamaModel: string;
@@ -35,6 +38,7 @@ export const defaults: Settings = {
   codeSize: 12,
   autoFetch: 0,
   openView: 'history',
+  git: gitDefaults,
   ai: {
     enabled: { claude: true, codex: true, cursor: true, ollama: true },
     ollamaModel: 'qwen2.5-coder:3b',
@@ -52,6 +56,7 @@ function load(): Settings {
     return {
       ...defaults,
       ...saved,
+      git: { ...defaults.git, ...saved.git },
       ai: { ...defaults.ai, ...saved.ai, enabled: { ...defaults.ai.enabled, ...saved.ai?.enabled } },
     };
   } catch {

@@ -20,6 +20,8 @@ export type Settings = {
   /** View shown when switching to another repository. */
   openView: 'history' | 'work';
   git: GitSettings;
+  /** Window width in pixels under which the minimal view starts by itself; 0 disables it. */
+  minimalBelow: number;
   ai: {
     enabled: Record<AiProviderId, boolean>;
     ollamaModel: string;
@@ -39,6 +41,7 @@ export const defaults: Settings = {
   autoFetch: 0,
   openView: 'history',
   git: gitDefaults,
+  minimalBelow: 640,
   ai: {
     enabled: { claude: true, codex: true, cursor: true, ollama: true },
     ollamaModel: 'qwen2.5-coder:3b',

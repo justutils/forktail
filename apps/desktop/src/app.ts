@@ -324,13 +324,31 @@ function providerIcon(provider: string, showName = false): HTMLElement {
 
 let projectRevision = 0;
 
-let minimal = localStorage.getItem('client-view') === 'minimal';
+const narrowWindow = () => settings().minimalBelow > 0 && window.innerWidth < settings().minimalBelow;
+let narrow = narrowWindow();
+// The saved choice is only the user's preference: a narrow window shows the minimal view without overwriting it.
+let minimal = narrow || localStorage.getItem('client-view') === 'minimal';
 
 function setView(value: boolean) {
   minimal = value;
-  localStorage.setItem('client-view', minimal ? 'minimal' : 'full');
+  // Choosing the full view in a narrow window lasts until the window crosses the threshold again.
+  if (!narrow) localStorage.setItem('client-view', minimal ? 'minimal' : 'full');
   renderProjects();
 }
+
+/** Switches view when the window width crosses the automatic minimal threshold. */
+function followWindowWidth() {
+  const now = narrowWindow();
+  if (now === narrow) return;
+  narrow = now;
+  minimal = narrow || localStorage.getItem('client-view') === 'minimal';
+  renderProjects();
+}
+let resizing = 0;
+window.addEventListener('resize', () => {
+  window.clearTimeout(resizing);
+  resizing = window.setTimeout(followWindowWidth, 150);
+});
 
 byId('minimal-toggle').onclick = () => setView(true);
 byId('settings-toggle').onclick = () => openSettings();
@@ -342,6 +360,7 @@ let lastLayout = '';
 let relayout = 0;
 let lastFetch = settings().autoFetch;
 onSettingsChange(current => {
+  followWindowWidth();
   setRowHeight(rowHeight());
   if (current.autoFetch !== lastFetch) {
     lastFetch = current.autoFetch;

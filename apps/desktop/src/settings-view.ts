@@ -180,6 +180,9 @@ export function openSettings(initial: Section = 'appearance') {
         row('Vista all’apertura di un repository', '', segmented<'history' | 'work'>([
           { value: 'history', label: 'Cronologia' }, { value: 'work', label: 'Modifiche e merge' },
         ], current.openView, value => set(draft => { draft.openView = value; }))),
+        row('Vista minimal automatica', 'Sotto questa larghezza della finestra l’app passa da sola alla vista minimal e torna alla completa quando la finestra si allarga.', select(
+          [['0', 'Disattivata'], ['560', 'Sotto 560 px'], ['640', 'Sotto 640 px'], ['760', 'Sotto 760 px'], ['900', 'Sotto 900 px']],
+          String(current.minimalBelow), value => set(draft => { draft.minimalBelow = Number(value); }), 'Vista minimal automatica')),
         row('Lingua', 'Per ora l’interfaccia è solo in italiano. Le altre lingue arriveranno in un passo successivo.', element('span', 'setting-soon', 'Italiano')),
       );
     } else if (section === 'git') {

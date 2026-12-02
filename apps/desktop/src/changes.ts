@@ -6,6 +6,8 @@ import { renderPatch } from './diff';
 import { makeResizable } from './resize';
 import { suggestCommitMessage } from './commit-ai';
 import { assistantButton } from './assistant-picker';
+import { settings } from './settings';
+import { pullCommand } from './git-options';
 
 
 type Changes = { unstaged: string[]; staged: string[]; untracked: string[]; conflicted: string[]; codes: Record<string, string> };
@@ -79,13 +81,21 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
       commit_signed: 'git commit -S',
       create_branch: 'git switch -c ' + argument,
       switch_branch: 'git switch ' + argument,
-      pull: 'git pull --ff-only',
+      pull: pullCommand(settings().git),
     } as Record<string, string>)[action] ?? 'git ' + action;
   }
 
   function git(action: string, value = '') {
     return run(async () => {
       await logGit(repo, gitCommand(action, value), 'git_action', { path: repo, action, value });
+      if (action.startsWith('commit') && settings().git.afterCommit === 'push') {
+        try {
+          await logGit(repo, 'git push', 'git_action', { path: repo, action: 'push', value: '' });
+        } catch (error) {
+          refresh();
+          throw new Error('Commit creato, ma il push non è riuscito.\n' + error);
+        }
+      }
       refresh();
     });
   }
@@ -168,7 +178,7 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     };
     status.staged.forEach(file => add(file, true));
     status.unstaged.forEach(file => add(file, false));
-    status.untracked.forEach(file => add(file, false));
+    if (settings().git.untracked === 'show') status.untracked.forEach(file => add(file, false));
     const all = [...entries.values()].sort((a, b) => a.path.localeCompare(b.path));
     const stagedCount = all.filter(entry => entry.staged).length;
 

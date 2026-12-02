@@ -103,8 +103,14 @@ pub fn action(path: &Path, action: &str, value: &str) -> Result<String, String> 
         {
             &["switch", "--", value]
         }
-        "fetch" => &["fetch"],
-        "pull" => &["pull", "--ff-only"],
+        "fetch" if value.is_empty() => &["fetch"],
+        "fetch" if value == "prune" => &["fetch", "--prune"],
+        "pull" if value.is_empty() || value == "ff" => &["pull", "--ff-only"],
+        "pull" if value == "ff-autostash" => &["pull", "--ff-only", "--autostash"],
+        "pull" if value == "rebase" => &["pull", "--rebase"],
+        "pull" if value == "rebase-autostash" => &["pull", "--rebase", "--autostash"],
+        "pull" if value == "merge" => &["pull", "--no-rebase", "--no-edit"],
+        "pull" if value == "merge-autostash" => &["pull", "--no-rebase", "--no-edit", "--autostash"],
         "push" => &["push", "--recurse-submodules=check"],
         _ => return Err("Operazione Git non valida.".into()),
     };

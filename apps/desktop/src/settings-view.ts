@@ -1,17 +1,19 @@
 import { invoke } from '@tauri-apps/api/core';
 import { icon, type Icon } from './icons';
+import type { PullStrategy } from './git-options';
 import {
   codeFonts, defaults, resetSettings, settings, uiFonts, updateSettings,
   type Accent, type AiProviderId, type Density, type Settings, type Theme,
 } from './settings';
 
 type DetectedProvider = { id: AiProviderId; name: string; path: string | null; cloud: boolean };
-type Section = 'appearance' | 'text' | 'behaviour' | 'ai';
+type Section = 'appearance' | 'text' | 'behaviour' | 'git' | 'ai';
 
 const sections: { id: Section; label: string; icon: Icon }[] = [
   { id: 'appearance', label: 'Aspetto', icon: 'palette' },
   { id: 'text', label: 'Testo', icon: 'type' },
   { id: 'behaviour', label: 'Comportamento', icon: 'sliders' },
+  { id: 'git', label: 'Git', icon: 'push' },
   { id: 'ai', label: 'Intelligenza artificiale', icon: 'cpu' },
 ];
 
@@ -179,6 +181,24 @@ export function openSettings(initial: Section = 'appearance') {
           { value: 'history', label: 'Cronologia' }, { value: 'work', label: 'Modifiche e merge' },
         ], current.openView, value => set(draft => { draft.openView = value; }))),
         row('Lingua', 'Per ora l’interfaccia è solo in italiano. Le altre lingue arriveranno in un passo successivo.', element('span', 'setting-soon', 'Italiano')),
+      );
+    } else if (section === 'git') {
+      rows.push(
+        row('Rimuovi i riferimenti remoti eliminati', 'Il fetch, anche quello automatico, toglie i branch remoti che non esistono più sul server (--prune).',
+          toggle(current.git.pruneOnFetch, checked => set(draft => { draft.git.pruneOnFetch = checked; }), 'Rimuovi i riferimenti remoti eliminati')),
+        row('Strategia del Pull', 'Come integrare i commit in arrivo. Con rebase o merge possono comparire conflitti, da risolvere nella vista completa.', segmented<PullStrategy>([
+          { value: 'ff', label: 'Solo fast-forward' }, { value: 'rebase', label: 'Rebase' }, { value: 'merge', label: 'Merge' },
+        ], current.git.pullStrategy, value => set(draft => { draft.git.pullStrategy = value; }))),
+        row('Stash automatico nel Pull', 'Mette da parte le modifiche locali prima del Pull e le ripristina dopo (--autostash). La vista minimal resta solo fast-forward.',
+          toggle(current.git.autoStash, checked => set(draft => { draft.git.autoStash = checked; }), 'Stash automatico nel Pull')),
+        row('Conferma prima di Pull e Push', 'Se disattivata, i pulsanti della barra eseguono l’operazione senza mostrare l’anteprima.',
+          toggle(current.git.confirmSync, checked => set(draft => { draft.git.confirmSync = checked; }), 'Conferma prima di Pull e Push')),
+        row('Dopo il commit', 'Con Push, ogni commit dalla vista Modifiche viene inviato subito al remoto.', segmented<'none' | 'push'>([
+          { value: 'none', label: 'Niente' }, { value: 'push', label: 'Push' },
+        ], current.git.afterCommit, value => set(draft => { draft.git.afterCommit = value; }))),
+        row('File non tracciati', 'Mostrali nell’elenco delle modifiche oppure nascondili.', segmented<'show' | 'hide'>([
+          { value: 'show', label: 'Mostra' }, { value: 'hide', label: 'Nascondi' },
+        ], current.git.untracked, value => set(draft => { draft.git.untracked = value; }))),
       );
     } else {
       rows.push(...aiSection(current));

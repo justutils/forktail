@@ -48,8 +48,13 @@ function commitCount(count: number) {
   return count === 1 ? '1 commit' : count + ' commit';
 }
 
+/** True when a pull stopped because local and remote branches have diverged. */
+export function isDiverged(error: unknown) {
+  return /fast-forward|diverging branches/i.test(String(error));
+}
+
 /** Opens the push/pull preview and runs the operation once confirmed. */
-export async function confirmSync(repo: string, op: 'push' | 'pull', done: () => void) {
+export async function confirmSync(repo: string, op: 'push' | 'pull', done: () => void, diverged = false) {
   const preview = await invoke<SyncPreview>('read_sync_preview', { path: repo, action: op });
   const push = op === 'push';
   const target = preview.destination ?? 'il remoto';
@@ -67,6 +72,52 @@ export async function confirmSync(repo: string, op: 'push' | 'pull', done: () =>
     confirmLabel: push ? 'Push' : 'Pull',
   });
   if (!push) sheet.note.textContent = 'Anteprima basata sull’ultimo Fetch.';
+
+  /** Local and remote have both moved: offer to integrate with a merge or a rebase instead of showing git's hints. */
+  function offerIntegration() {
+    const autostash = settings().git.autoStash;
+    sheet.confirm.hidden = true;
+    sheet.note.classList.remove('error');
+    sheet.note.textContent = `${preview.branch} e ${target} hanno commit diversi, quindi non si può solo avanzare. Scegli come integrarli:`;
+    const choices = element('div', 'sheet-choices');
+    const choose = (label: string, hint: string, strategy: 'merge' | 'rebase') => {
+      const button = element('button', strategy === 'merge' ? 'primary' : '', label);
+      button.type = 'button';
+      button.title = hint;
+      button.onclick = async () => {
+        sheet.setBusy(true);
+        choices.querySelectorAll('button').forEach(each => { each.disabled = true; });
+        sheet.note.textContent = strategy === 'merge' ? 'Merge in corso…' : 'Rebase in corso…';
+        const flag = strategy === 'merge' ? '--no-rebase' : '--rebase';
+        try {
+          await logGit(repo, `git pull ${flag}${autostash ? ' --autostash' : ''}`, 'git_action', { path: repo, action: 'pull', value: strategy + (autostash ? '-autostash' : '') });
+          sheet.setBusy(false);
+          sheet.dialog.close();
+          done();
+        } catch (error) {
+          sheet.setBusy(false);
+          if (/conflict|conflitt/i.test(String(error))) {
+            // The operation stays in progress: take the user to the guided conflict resolver.
+            sheet.dialog.close();
+            localStorage.setItem('merge-view:' + repo, 'conflicts');
+            document.dispatchEvent(new Event('show-merge'));
+            done();
+            return;
+          }
+          choices.querySelectorAll('button').forEach(each => { each.disabled = false; });
+          sheet.note.classList.add('error');
+          sheet.note.textContent = String(error);
+        }
+      };
+      return button;
+    };
+    choices.append(
+      choose('Merge', 'Crea un commit di merge che unisce le due storie', 'merge'),
+      choose('Rebase', 'Riapplica i tuoi commit sopra quelli del remoto, per una storia lineare', 'rebase'),
+    );
+    sheet.confirm.before(choices);
+  }
+  if (diverged) offerIntegration();
   sheet.confirm.onclick = async () => {
     sheet.setBusy(true);
     sheet.confirm.disabled = true;
@@ -80,6 +131,7 @@ export async function confirmSync(repo: string, op: 'push' | 'pull', done: () =>
     } catch (error) {
       sheet.setBusy(false);
       sheet.confirm.disabled = false;
+      if (!push && isDiverged(error)) { offerIntegration(); return; }
       sheet.note.classList.add('error');
       sheet.note.textContent = String(error);
     }
@@ -161,7 +213,11 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
       if (busy) return;
       setBusy(true);
       try { await (settings().git.confirmSync ? confirmSync(repo, op, refresh) : runSync(repo, op, refresh)); }
-      catch (error) { fail(error); }
+      catch (error) {
+        // Without the preview sheet a diverged pull lands here: reopen it with the merge/rebase choice.
+        if (op === 'pull' && isDiverged(error)) await confirmSync(repo, op, refresh, true).catch(fail);
+        else fail(error);
+      }
       finally { setBusy(false); }
     };
   }

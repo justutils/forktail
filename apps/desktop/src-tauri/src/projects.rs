@@ -144,6 +144,25 @@ pub fn move_project(store: &Path, path: &Path, group: &str) -> Result<Vec<Projec
     Ok(projects)
 }
 
+/// Saves the list in the given order. `order` must contain exactly the registered paths.
+pub fn reorder_projects(store: &Path, order: &[PathBuf]) -> Result<Vec<Project>, String> {
+    let projects = list_projects(store)?;
+    if order.len() != projects.len() {
+        return Err("L'ordine non corrisponde ai progetti registrati.".into());
+    }
+    let mut remaining = projects;
+    let mut sorted = Vec::with_capacity(order.len());
+    for path in order {
+        let index = remaining
+            .iter()
+            .position(|project| &project.path == path)
+            .ok_or("L'ordine contiene un progetto sconosciuto o ripetuto.")?;
+        sorted.push(remaining.remove(index));
+    }
+    persist(store, &sorted)?;
+    Ok(sorted)
+}
+
 fn persist(store: &Path, projects: &[Project]) -> Result<(), String> {
     let parent = store.parent().ok_or("Percorso del registro non valido")?;
     fs::create_dir_all(parent).map_err(|error| error.to_string())?;

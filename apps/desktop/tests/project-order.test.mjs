@@ -1,0 +1,22 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { moveNear, sortedByName, withGroupOrder } from '../src/project-order.ts';
+
+test('moveNear puts the item before or after the target', () => {
+  assert.deepEqual(moveNear(['a', 'b', 'c', 'd'], 'd', 'b', false), ['a', 'd', 'b', 'c']);
+  assert.deepEqual(moveNear(['a', 'b', 'c', 'd'], 'a', 'c', true), ['b', 'c', 'a', 'd']);
+  assert.deepEqual(moveNear(['a', 'b'], 'a', 'a', true), ['a', 'b']);
+  assert.deepEqual(moveNear(['a', 'b'], 'a', 'zzz', true), ['a', 'b']);
+});
+
+test('sortedByName ignores case and orders numbers naturally', () => {
+  assert.deepEqual(sortedByName(['utils-link', 'Env-config', 'app10', 'app2'], name => name), ['app2', 'app10', 'Env-config', 'utils-link']);
+});
+
+test('withGroupOrder keeps other groups in place', () => {
+  const all = [
+    { path: '1', group: 'A' }, { path: '2', group: 'B' }, { path: '3', group: 'A' }, { path: '4', group: 'B' }, { path: '5', group: 'A' },
+  ];
+  const result = withGroupOrder(all, 'A', ['5', '1', '3']);
+  assert.deepEqual(result.map(item => item.path), ['5', '2', '1', '4', '3']);
+});

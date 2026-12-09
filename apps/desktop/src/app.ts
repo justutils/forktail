@@ -10,6 +10,7 @@ import { showOutput } from './output';
 import { showRecovery } from './commit-tools';
 import { listWorktrees, showWorktrees } from './linked-worktrees';
 import { folderActions, openFolder } from './folder-actions';
+import { moveNear, sortedByName, withGroupOrder } from './project-order';
 import { showMinimal } from './minimal';
 import { showCollaboration, selectCollaborationView } from './collaboration';
 import { showRollout } from './rollout';
@@ -386,6 +387,66 @@ async function removeProject(path: string) {
   renderProjects();
 }
 
+/** Saves a new order for the repositories of one group; the other groups keep their places. */
+async function saveGroupOrder(group: string, order: string[]) {
+  const next = withGroupOrder(projects, group, order);
+  try {
+    projects = await invoke<Project[]>('reorder_projects', { order: next.map(project => project.path) });
+  } catch (error) {
+    byId('app-error').textContent = String(error);
+    return;
+  }
+  renderProjects();
+}
+
+/**
+ * Drag a repository row up or down inside its group. Pointer based, so it also works where the
+ * webview captures drag and drop for files. A click that ends a drag is swallowed.
+ */
+function dragToReorder(row: HTMLElement, handle: HTMLElement, group: HTMLElement, name: string, paths: string[]) {
+  handle.addEventListener('pointerdown', down => {
+    if (down.button !== 0 || paths.length < 2) return;
+    const startY = down.clientY;
+    let dragging = false;
+    let target: HTMLElement | null = null;
+    let after = false;
+    const rows = () => [...group.querySelectorAll<HTMLElement>(':scope > .project-row')];
+    const clear = () => { for (const each of rows()) each.classList.remove('drop-before', 'drop-after'); };
+    const move = (event: PointerEvent) => {
+      if (!dragging && Math.abs(event.clientY - startY) < 6) return;
+      if (!dragging) { dragging = true; row.classList.add('dragging'); document.body.classList.add('reordering'); }
+      clear();
+      target = null;
+      for (const other of rows()) {
+        if (other === row) continue;
+        const box = other.getBoundingClientRect();
+        if (event.clientY >= box.top && event.clientY <= box.bottom) {
+          target = other;
+          after = event.clientY > box.top + box.height / 2;
+          other.classList.add(after ? 'drop-after' : 'drop-before');
+          break;
+        }
+      }
+    };
+    const stop = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+      row.classList.remove('dragging');
+      document.body.classList.remove('reordering');
+      clear();
+      if (!dragging) return;
+      // The click that follows the drag must not select the repository.
+      window.addEventListener('click', event => { event.stopPropagation(); event.preventDefault(); }, { capture: true, once: true });
+      const to = target?.dataset.path;
+      if (to) void saveGroupOrder(name, moveNear(paths, row.dataset.path!, to, after));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  });
+}
+
 function renderProjects() {
   for (const id of ['full-header', 'full-workspace', 'full-footer']) byId(id).hidden = minimal;
   const minimalHost = byId('minimal-view');
@@ -423,7 +484,25 @@ function renderProjects() {
       localStorage.setItem('collapsed-project-groups', JSON.stringify([...collapsed]));
     });
     const summary = document.createElement('summary');
-    summary.textContent = name || 'Senza gruppo';
+    const groupName = name;
+    const label = document.createElement('span');
+    label.textContent = name || 'Senza gruppo';
+    summary.append(label);
+    // Sort the repositories of this group alphabetically.
+    if (entries.length > 1) {
+      const sort = document.createElement('button');
+      sort.type = 'button';
+      sort.className = 'group-sort';
+      sort.append(icon('sortAz'));
+      sort.title = 'Ordina i repository del gruppo in ordine alfabetico';
+      sort.setAttribute('aria-label', 'Ordina alfabeticamente ' + (name || 'i repository senza gruppo'));
+      sort.onclick = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        void saveGroupOrder(groupName, sortedByName(entries, project => project.name).map(project => project.path));
+      };
+      summary.append(sort);
+    }
     details.append(summary);
     for (const project of entries) {
       const row = document.createElement('div');
@@ -526,6 +605,8 @@ function renderProjects() {
       const rootList = submoduleLists.get(savedTree);
       if (rootList === undefined) loadNestedSubmodules(savedTree);
       details.append(row, children);
+      row.dataset.path = project.path;
+      dragToReorder(row, button, details, groupName, entries.map(entry => entry.path));
       renderSubmoduleTree(children, savedTree, rootList ?? []);
     }
     nav.append(details);

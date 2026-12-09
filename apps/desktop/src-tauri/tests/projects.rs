@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::projects::{import_projects, scan_repositories};
+use progressive_delivery_desktop::projects::{import_projects, reorder_projects, scan_repositories};
 use std::{fs, process::Command};
 
 #[test]
@@ -107,4 +107,28 @@ fn refreshes_imported_provider_from_named_and_ssh_remotes() {
         refresh_providers(list_projects(&store).unwrap())[0].provider,
         "Bitbucket"
     );
+}
+
+#[test]
+fn projects_can_be_reordered_but_not_changed() {
+    let base = std::env::temp_dir().join(format!("pd-projects-order-{}", std::process::id()));
+    let store = base.join("state/projects.json");
+    let mut paths = Vec::new();
+    for name in ["b", "a", "c"] {
+        let repo = base.join(name);
+        fs::create_dir_all(&repo).unwrap();
+        assert!(Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
+        paths.push(repo.canonicalize().unwrap());
+    }
+    import_projects(&store, paths.clone(), "Lavoro").unwrap();
+    let order = vec![paths[1].clone(), paths[2].clone(), paths[0].clone()];
+    let result = reorder_projects(&store, &order).unwrap();
+    assert_eq!(result.iter().map(|project| project.path.clone()).collect::<Vec<_>>(), order);
+    // Missing, repeated or unknown entries are refused and the saved order stays.
+    assert!(reorder_projects(&store, &order[..2]).is_err());
+    assert!(reorder_projects(&store, &[order[0].clone(), order[0].clone(), order[1].clone()]).is_err());
+    assert!(reorder_projects(&store, &[order[0].clone(), order[1].clone(), base.join("x")]).is_err());
+    let again = reorder_projects(&store, &order).unwrap();
+    assert_eq!(again.len(), 3);
+    fs::remove_dir_all(base).unwrap();
 }

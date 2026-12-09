@@ -14,7 +14,7 @@ import {
   Ellipsis, FolderGit2, Sparkles, Terminal, X, GitBranch, ArrowDownToLine, ArrowUpFromLine,
   RefreshCw, Minus, GitCommitHorizontal, Tag, Search, ListFilter, User, Calendar, File, MessageSquare,
   ArrowUp, ArrowDown, Undo2, Redo2, Trash2, RotateCcw, GripVertical, Combine, Pencil, Lock,
-  Settings, Palette, Type, SlidersHorizontal, Cpu, Sun, Moon, Monitor, Check, Folder, ChevronDown, GitPullRequest, Copy,
+  Settings, Palette, Type, SlidersHorizontal, Cpu, Sun, Moon, Monitor, Check, Folder, ChevronDown, GitPullRequest, Copy, ArrowDownAZ,
 } from 'lucide';
 
 const glyphs = {
@@ -67,6 +67,7 @@ const glyphs = {
   sparkles: Sparkles,
   folder: Folder,
   copy: Copy,
+  sortAz: ArrowDownAZ,
   caret: ChevronDown,
 } as const;
 export type Icon = keyof typeof glyphs;

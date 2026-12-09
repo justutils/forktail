@@ -235,7 +235,16 @@ export function showCollaboration(
     afterOperation = window.setTimeout(() => void refreshPipelineBadge(true), 4000);
   };
   document.addEventListener('git-operation', onOperation);
+  // Back on the window after a while away: pull requests and pipelines may have changed meanwhile.
+  const onFocus = () => {
+    if (disposed) return;
+    void refreshPullBadge(true);
+    void refreshPipelineBadge(true);
+    if (section.offsetParent && loaded) void load(true, true);
+  };
+  window.addEventListener('focus', onFocus);
   stopPolling = () => {
+    window.removeEventListener('focus', onFocus);
     window.clearTimeout(afterOperation);
     document.removeEventListener('git-operation', onOperation);
     disposed = true;

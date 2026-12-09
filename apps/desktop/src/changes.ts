@@ -1,3 +1,4 @@
+import { refreshButton } from './refresh-button';
 import { invoke } from '@tauri-apps/api/core';
 import { logGit } from './output';
 import { stashPanel } from './stash';
@@ -58,7 +59,15 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
   makeResizable(diff, { edge: 'left', key: 'detail', min: 280, max: () => body.clientWidth - 260 });
   const message = node('p');
   message.setAttribute('role', 'status');
-  panel.append(node('summary', 'Modifiche locali'), body, stashPanel(repo, refresh, load), message);
+  const summary = node('summary', 'Modifiche locali');
+  const reload = refreshButton('Aggiorna le modifiche locali', event => {
+    // Inside the summary: do not collapse the panel.
+    event?.preventDefault();
+    event?.stopPropagation();
+    void run(load);
+  });
+  summary.append(reload);
+  panel.append(summary, body, stashPanel(repo, refresh, load), message);
   host.append(panel);
   let busy = false;
   let request = 0;
@@ -218,6 +227,14 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
       circle.setAttribute('aria-label', text);
       return circle;
     };
+    // Stage or unstage everything at once, from the toolbar.
+    if (all.length) {
+      const everything = all.every(entry => entry.staged && !entry.unstaged);
+      const bulk = actionButton(everything ? 'Rimuovi tutti' : 'Aggiungi tutti', () => void toggleMany(all, !everything));
+      bulk.className = 'stage-all';
+      bulk.title = everything ? 'Rimuovi tutti i file dallo staging' : 'Aggiungi tutti i file allo staging';
+      toolbar.insertBefore(bulk, views);
+    }
     const fileRow = (entry: Entry, showFolder: boolean) => {
       const row = node('div');
       row.className = 'file-row';
@@ -346,4 +363,22 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     if (panel.open) void run(load);
   };
   if (panel.open) void run(load);
+
+  // Files committed or changed elsewhere (terminal, agent, other tool) must not linger in the list:
+  // look again after Git operations, when the window regains focus, and every few seconds while visible.
+  const typing = () => host.contains(document.activeElement) && document.activeElement instanceof HTMLTextAreaElement;
+  const quietRefresh = () => {
+    if (!host.isConnected) { stop(); return; }
+    if (!panel.open || busy || document.hidden || !host.offsetParent || typing()) return;
+    void run(load);
+  };
+  const onOperation = (event: Event) => { if ((event as CustomEvent<string>).detail === repo) quietRefresh(); };
+  const timer = window.setInterval(quietRefresh, 4000);
+  function stop() {
+    window.clearInterval(timer);
+    window.removeEventListener('focus', quietRefresh);
+    document.removeEventListener('git-operation', onOperation);
+  }
+  window.addEventListener('focus', quietRefresh);
+  document.addEventListener('git-operation', onOperation);
 }

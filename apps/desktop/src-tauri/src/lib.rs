@@ -91,6 +91,18 @@ fn move_project(
 }
 
 #[tauri::command]
+fn reorder_projects(
+    state: tauri::State<'_, Registry>,
+    order: Vec<PathBuf>,
+) -> Result<Vec<Project>, String> {
+    let projects = projects::reorder_projects(
+        &state.0.lock().map_err(|error| error.to_string())?,
+        &order,
+    )?;
+    Ok(projects::refresh_providers(projects))
+}
+
+#[tauri::command]
 async fn clone_repository(
     app: tauri::AppHandle,
     url: String,
@@ -1022,6 +1034,7 @@ pub fn run() {
             scan_repositories,
             import_repositories,
             move_project,
+            reorder_projects,
             clone_repository,
             initialize_repository,
             read_graph,

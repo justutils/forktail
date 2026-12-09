@@ -1,4 +1,4 @@
-use crate::history::run_git;
+use crate::history::{run_git, run_git_write};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -131,7 +131,7 @@ impl Repository {
         accept: &str,
     ) -> Result<String, String> {
         let url = self.api(suffix, query);
-        self.request_url(method, &url, redirects, accept)
+        self.request_url(method, &url, redirects, accept, None)
     }
 
     fn request_url(
@@ -140,13 +140,18 @@ impl Repository {
         url: &Url,
         redirects: bool,
         accept: &str,
+        payload: Option<&Value>,
     ) -> Result<String, String> {
         let mut command = Command::new("curl");
         command.args([
             "--disable",
             "--silent",
             "--show-error",
-            "--fail",
+            if payload.is_some() {
+                "--fail-with-body"
+            } else {
+                "--fail"
+            },
             "--max-time",
             "20",
             "--max-filesize",
@@ -158,9 +163,26 @@ impl Repository {
             "--header",
             &format!("Accept: {accept}"),
         ]);
-        if method == "POST" {
-            command.args(["--request", "POST", "--data", ""]);
-        }
+        let body = if let Some(payload) = payload {
+            let mut file = tempfile::NamedTempFile::new().map_err(|error| error.to_string())?;
+            serde_json::to_writer(&mut file, payload).map_err(|error| error.to_string())?;
+            command.args([
+                "--request",
+                method,
+                "--header",
+                "Content-Type: application/json",
+                "--data-binary",
+            ]);
+            let mut argument = std::ffi::OsString::from("@");
+            argument.push(file.path());
+            command.arg(argument);
+            Some(file)
+        } else {
+            if method == "POST" {
+                command.args(["--request", "POST", "--data", ""]);
+            }
+            None
+        };
         if redirects {
             command.args(["--location", "--max-redirs", "3"]);
         }
@@ -168,8 +190,8 @@ impl Repository {
             command.args(["--header", "X-GitHub-Api-Version: 2022-11-28"]);
         }
         let auth = self.token();
-        if method == "POST" && auth.is_none() {
-            return Err("Serve un account con permessi di scrittura sulle pipeline.".into());
+        if (method == "POST" || payload.is_some()) && auth.is_none() {
+            return Err("Serve un account con permessi di scrittura sul provider.".into());
         }
         if self.provider == Provider::Bitbucket && auth.is_none() {
             return Err("Configura BITBUCKET_ACCESS_TOKEN prima di avviare il client.".into());
@@ -200,7 +222,16 @@ impl Repository {
             }
         }
         let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        drop(body);
         if !output.status.success() {
+            if payload.is_some()
+                && let Ok(data) = serde_json::from_slice::<Value>(&output.stdout)
+            {
+                let message = status(&data, &["/error/message", "/errors/0/message", "/message"]);
+                if !message.is_empty() {
+                    return Err(message.chars().take(500).collect());
+                }
+            }
             let reason = String::from_utf8_lossy(&output.stderr);
             return Err(format!(
                 "Risposta del provider non disponibile. {}",
@@ -569,7 +600,7 @@ pub fn pull_details(
             };
             let body = if let Some(continuation) = continuation {
                 let url = bitbucket_pull_next(repo, id, endpoint, continuation)?;
-                repo.request_url("GET", &url, section == "files", "application/json")?
+                repo.request_url("GET", &url, section == "files", "application/json", None)?
             } else {
                 repo.request_with_accept(
                     "GET",
@@ -775,6 +806,722 @@ pub fn pull_diff(repo: &Repository, id: &str, commit: Option<&str>) -> Result<St
     )
 }
 
+#[derive(Serialize)]
+pub struct PullDraft {
+    source: String,
+    sha: String,
+    published: bool,
+    destination: String,
+    branches: Vec<String>,
+    title: String,
+    repository: String,
+}
+
+pub fn prepare_pull(path: &Path, remote: &str) -> Result<PullDraft, String> {
+    let repo = repository(path, remote)?;
+    if repo.provider == Provider::GitLab {
+        return Err("La creazione è disponibile per GitHub e Bitbucket Cloud.".into());
+    }
+    pull_draft(path, remote, &repo)
+}
+
+fn pull_draft(
+    path: &Path,
+    remote: &str,
+    repo: &Repository,
+) -> Result<PullDraft, String> {
+    let source = run_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .map_err(|_| "Apri un branch locale prima di creare una pull request.")?
+        .trim()
+        .to_owned();
+    let sha = run_git(path, &["rev-parse", "--verify", "HEAD"])?.trim().to_owned();
+    let refs = run_git(
+        path,
+        &[
+            "ls-remote",
+            "--symref",
+            "--",
+            remote,
+            "HEAD",
+            "refs/heads/*",
+        ],
+    )?;
+    let mut default = "";
+    let mut branches = Vec::new();
+    let mut remote_sha: Option<String> = None;
+    for line in refs.lines() {
+        let Some((value, reference)) = line.split_once('\t') else {
+            continue;
+        };
+        if reference == "HEAD" {
+            default = value.strip_prefix("ref: refs/heads/").unwrap_or(default);
+        } else if let Some(branch) = reference.strip_prefix("refs/heads/") {
+            if branch == source {
+                remote_sha = Some(value.to_owned());
+            } else {
+                branches.push(branch.to_owned());
+            }
+        }
+    }
+    let destination = if branches.iter().any(|branch| branch == default) {
+        default.to_owned()
+    } else {
+        branches.first().cloned().unwrap_or_default()
+    };
+    let published = remote_sha.as_deref() == Some(sha.as_str());
+    let title = run_git(path, &["log", "-1", "--format=%s", &sha])
+        .map(|title| title.trim().to_owned())
+        .unwrap_or_else(|_| source.clone());
+    Ok(PullDraft {
+        source,
+        sha,
+        published,
+        destination,
+        branches,
+        title,
+        repository: format!("{}/{}", repo.owner, repo.name),
+    })
+}
+
+#[derive(serde::Deserialize)]
+pub struct CreatePull {
+    source: String,
+    sha: String,
+    repository: String,
+    destination: String,
+    title: String,
+    description: String,
+}
+
+pub fn create_pull(path: &Path, remote: &str, draft: CreatePull) -> Result<String, String> {
+    let title = draft.title.trim();
+    if title.is_empty() || title.chars().count() > 250 || draft.description.len() > 65_536 {
+        return Err("Controlla titolo e descrizione della pull request.".into());
+    }
+    let current = prepare_pull(path, remote)?;
+    if current.source != draft.source
+        || current.sha != draft.sha
+        || current.repository != draft.repository
+    {
+        return Err("Il branch sorgente è cambiato. Riapri il modulo per aggiornarlo.".into());
+    }
+    if !current.published {
+        return Err(
+            "Invia il branch corrente al remoto selezionato prima di creare la pull request."
+                .into(),
+        );
+    }
+    if !current.branches.contains(&draft.destination) {
+        return Err("Scegli un branch di destinazione presente sul remoto.".into());
+    }
+
+    let repo = repository(path, remote)?;
+    if current.repository != format!("{}/{}", repo.owner, repo.name) {
+        return Err("Il repository remoto è cambiato. Riapri il modulo.".into());
+    }
+    let (endpoint, payload, id_key) = match repo.provider {
+        Provider::GitHub => (
+            "pulls",
+            serde_json::json!({
+                "title": title, "head": draft.source, "base": draft.destination, "body": draft.description,
+            }),
+            "/number",
+        ),
+        Provider::Bitbucket => (
+            "pullrequests",
+            serde_json::json!({
+                "title": title, "description": draft.description,
+                "source": { "branch": { "name": draft.source } },
+                "destination": { "branch": { "name": draft.destination } },
+            }),
+            "/id",
+        ),
+        Provider::GitLab => return Err("Provider della pull request non disponibile.".into()),
+    };
+    let url = repo.api(&[endpoint], &[]);
+    let response = repo.request_url("POST", &url, false, "application/json", Some(&payload))?;
+    let result: Value = serde_json::from_str(&response)
+        .map_err(|_| "Risposta di creazione non leggibile. Aggiorna l’elenco delle PR.")?;
+    let id = number(&result, id_key);
+    pull_id(&id)
+        .map_err(|_| "Numero della PR assente nella risposta. Aggiorna l’elenco delle PR.")?;
+    Ok(id)
+}
+
+#[derive(Serialize)]
+pub struct PullComment {
+    author: String,
+    body: String,
+    date: String,
+    state: String,
+}
+
+#[derive(Serialize)]
+pub struct PullDiscussion {
+    comments: Vec<PullComment>,
+    more: bool,
+    next: Option<String>,
+}
+
+pub fn pull_discussion(
+    repo: &Repository,
+    id: &str,
+    page: u32,
+    continuation: Option<&str>,
+) -> Result<PullDiscussion, String> {
+    pull_id(id)?;
+    if !(1..=100).contains(&page) {
+        return Err("Pagina non valida.".into());
+    }
+    let page_text = page.to_string();
+    let (data, github) = match repo.provider {
+        Provider::GitHub => (
+            repo.json(
+                &["issues", id, "comments"],
+                &[("per_page", "30"), ("page", &page_text)],
+            )?,
+            true,
+        ),
+        Provider::Bitbucket => {
+            let data = if let Some(next) = continuation {
+                let url = bitbucket_pull_next(repo, id, "comments", next)?;
+                serde_json::from_str(&repo.request_url(
+                    "GET",
+                    &url,
+                    false,
+                    "application/json",
+                    None,
+                )?)
+                .map_err(|_| "Risposta dei commenti non valida.")?
+            } else {
+                repo.json(&["pullrequests", id, "comments"], &[("pagelen", "30")])?
+            };
+            (data, false)
+        }
+        Provider::GitLab => return Err("Discussione non disponibile per questo provider.".into()),
+    };
+    let entries = if github {
+        data.as_array()
+    } else {
+        data.get("values").and_then(Value::as_array)
+    }
+    .ok_or("Elenco dei commenti non disponibile.")?;
+    let next = (!github)
+        .then(|| string(&data, "/next"))
+        .filter(|value| bitbucket_pull_next(repo, id, "comments", value).is_ok());
+    let mut comments: Vec<PullComment> = entries
+        .iter()
+        .filter(|row| row.get("deleted").and_then(Value::as_bool) != Some(true))
+        .map(|row| PullComment {
+            author: string(
+                row,
+                if github {
+                    "/user/login"
+                } else {
+                    "/user/display_name"
+                },
+            ),
+            body: string(row, if github { "/body" } else { "/content/raw" }),
+            date: string(row, if github { "/created_at" } else { "/created_on" }),
+            state: String::new(),
+        })
+        .collect();
+
+    if github
+        && page == 1
+        && let Ok(reviews) = repo.json(&["pulls", id, "reviews"], &[("per_page", "30")])
+        && let Some(reviews) = reviews.as_array()
+    {
+        comments.extend(
+            reviews
+                .iter()
+                .filter(|row| string(row, "/state") != "PENDING")
+                .map(|row| PullComment {
+                    author: string(row, "/user/login"),
+                    body: string(row, "/body"),
+                    date: string(row, "/submitted_at"),
+                    state: string(row, "/state"),
+                }),
+        );
+        comments.sort_by(|first, second| first.date.cmp(&second.date));
+    }
+    Ok(PullDiscussion {
+        comments,
+        more: if github {
+            entries.len() == 30
+        } else {
+            next.is_some()
+        },
+        next,
+    })
+}
+
+#[derive(Serialize)]
+pub struct MergeCheck {
+    name: String,
+    state: String,
+    required: bool,
+    blocking: bool,
+}
+
+#[derive(Serialize, Default)]
+pub struct MergePreview {
+    source: String,
+    target: String,
+    can_delete: bool,
+    blockers: Vec<String>,
+    warning: Option<String>,
+    checks: Vec<MergeCheck>,
+}
+
+pub fn pull_merge_preview(
+    path: &Path,
+    remote: &str,
+    id: &str,
+    sha: &str,
+    target: Option<&str>,
+) -> Result<MergePreview, String> {
+    pull_id(id)?;
+    let repo = repository(path, remote)?;
+    let endpoint = match repo.provider {
+        Provider::GitHub => "pulls",
+        Provider::Bitbucket => "pullrequests",
+        Provider::GitLab => return Err("Merge non disponibile per questo provider.".into()),
+    };
+    let current = repo.json(&[endpoint, id], &[])?;
+    if !review_head_matches(repo.provider, &current, sha, target) {
+        return Err("La PR è cambiata. Aggiorna l’elenco e ricontrolla le modifiche.".into());
+    }
+    Ok(merge_preview(path, &repo, id, sha, &current))
+}
+
+fn deletable_source(path: &Path, repo: &Repository, current: &Value) -> Option<String> {
+    let (source_ref, source_repo, target_ref, default) = match repo.provider {
+        Provider::GitHub => (
+            "/head/ref",
+            "/head/repo/full_name",
+            "/base/ref",
+            "/base/repo/default_branch",
+        ),
+        Provider::Bitbucket => (
+            "/source/branch/name",
+            "/source/repository/full_name",
+            "/destination/branch/name",
+            "/destination/repository/mainbranch/name",
+        ),
+        Provider::GitLab => return None,
+    };
+    let source = string(current, source_ref);
+    let same_repo =
+        string(current, source_repo).eq_ignore_ascii_case(&format!("{}/{}", repo.owner, repo.name));
+    if source.is_empty() || !same_repo || source == string(current, target_ref) {
+        return None;
+    }
+    let mut default_branch = string(current, default);
+    if default_branch.is_empty() {
+        let metadata = repo.json(&[], &[]).ok()?;
+        default_branch = status(&metadata, &["/default_branch", "/mainbranch/name"]);
+    }
+    if default_branch.is_empty() || source == default_branch {
+        return None;
+    }
+    run_git(path, &["check-ref-format", &format!("refs/heads/{source}")]).ok()?;
+    if repo.provider == Provider::GitHub {
+        let urls = run_git(
+            path,
+            &["remote", "get-url", "--push", "--all", "--", &repo.remote],
+        )
+        .ok()?;
+        let mut lines = urls.lines();
+        let push = Repository::parse(&repo.remote, lines.next()?)?;
+        if lines.next().is_some()
+            || push.provider != repo.provider
+            || !push.owner.eq_ignore_ascii_case(&repo.owner)
+            || !push.name.eq_ignore_ascii_case(&repo.name)
+        {
+            return None;
+        }
+    }
+    Some(source)
+}
+
+fn merge_preview(
+    path: &Path,
+    repo: &Repository,
+    id: &str,
+    sha: &str,
+    current: &Value,
+) -> MergePreview {
+    let github = repo.provider == Provider::GitHub;
+    let mut result = MergePreview {
+        source: string(
+            current,
+            if github {
+                "/head/ref"
+            } else {
+                "/source/branch/name"
+            },
+        ),
+        target: string(
+            current,
+            if github {
+                "/base/ref"
+            } else {
+                "/destination/branch/name"
+            },
+        ),
+        can_delete: deletable_source(path, repo, current).is_some(),
+        ..Default::default()
+    };
+    if current["draft"] == true {
+        result
+            .blockers
+            .push("La pull request è ancora in bozza.".into());
+    }
+
+    let checks = if github {
+        github_merge_checks(repo, id, sha, &mut result)
+    } else {
+        bitbucket_merge_checks(repo, id, &mut result)
+    };
+    if checks.is_err() {
+        result.warning = Some(
+            "Verifica dei check incompleta. Il provider applicherà le regole del branch al merge."
+                .into(),
+        );
+        if github && current["mergeable"] == false {
+            result
+                .blockers
+                .push("GitHub segnala che la PR non è unibile.".into());
+        } else if github
+            && matches!(
+                string(current, "/mergeable_state").as_str(),
+                "blocked" | "behind" | "dirty"
+            )
+        {
+            result
+                .blockers
+                .push("GitHub segnala un blocco sul branch di destinazione.".into());
+        }
+    }
+    result
+}
+
+fn github_merge_checks(
+    repo: &Repository,
+    id: &str,
+    sha: &str,
+    result: &mut MergePreview,
+) -> Result<(), String> {
+    let number = id.parse::<i32>().map_err(|error| error.to_string())?;
+    let payload = serde_json::json!({
+        "query": "query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { mergeStateStatus commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { ... on CheckRun { name status conclusion isRequired(pullRequestNumber: $number) } ... on StatusContext { context state isRequired(pullRequestNumber: $number) } } } } } } } } } }",
+        "variables": { "owner": repo.owner, "repo": repo.name, "number": number },
+    });
+    let url = Url::parse("https://api.github.com/graphql").expect("valid GraphQL URL");
+    let body = repo.request_url("POST", &url, false, "application/json", Some(&payload))?;
+    let data: Value = serde_json::from_str(&body).map_err(|error| error.to_string())?;
+    let pr = data
+        .pointer("/data/repository/pullRequest")
+        .filter(|pr| pr.is_object())
+        .ok_or("Check GitHub non disponibili.")?;
+    let commit = pr
+        .pointer("/commits/nodes/0/commit")
+        .ok_or("Commit GitHub non disponibile.")?;
+    if string(commit, "/oid") != sha {
+        result
+            .blockers
+            .push("Il commit sorgente è cambiato. Aggiorna la PR prima del merge.".into());
+        return Ok(());
+    }
+    if data["errors"].is_array()
+        || commit.pointer("/statusCheckRollup/contexts/pageInfo/hasNextPage")
+            == Some(&Value::Bool(true))
+    {
+        result.warning = Some("GitHub ha restituito un elenco parziale dei check.".into());
+    }
+    if let Some(nodes) = commit
+        .pointer("/statusCheckRollup/contexts/nodes")
+        .and_then(Value::as_array)
+    {
+        result.checks = nodes
+            .iter()
+            .filter_map(|row| {
+                let name = status(row, &["/name", "/context"]);
+                let state = status(row, &["/conclusion", "/state", "/status"]);
+                let required = row.get("isRequired").and_then(Value::as_bool)?;
+                let blocking =
+                    required && !matches!(state.as_str(), "SUCCESS" | "NEUTRAL" | "SKIPPED");
+                (!name.is_empty()).then_some(MergeCheck {
+                    name,
+                    state,
+                    required,
+                    blocking,
+                })
+            })
+            .collect();
+    }
+    let merge_state = string(pr, "/mergeStateStatus");
+    if !result.checks.iter().any(|check| check.blocking) {
+        let reason = match merge_state.as_str() {
+            "BLOCKED" => Some(
+                "Le regole del branch bloccano il merge. Potrebbero mancare check o approvazioni.",
+            ),
+            "BEHIND" => Some("Aggiorna il branch sorgente rispetto alla destinazione."),
+            "DIRTY" => Some("La pull request contiene conflitti di merge."),
+            "DRAFT" if result.blockers.is_empty() => Some("La pull request è ancora in bozza."),
+            _ => None,
+        };
+        if let Some(reason) = reason {
+            result.blockers.push(reason.into());
+        }
+    }
+    if merge_state == "UNKNOWN" {
+        result.warning = Some("GitHub sta ancora calcolando l’idoneità al merge.".into());
+    }
+    Ok(())
+}
+
+fn bitbucket_merge_checks(
+    repo: &Repository,
+    id: &str,
+    result: &mut MergePreview,
+) -> Result<(), String> {
+    let data = repo.json(&["pullrequests", id, "mergeability", "checks"], &[])?;
+    let rows = data
+        .get("values")
+        .and_then(Value::as_array)
+        .ok_or("Check Bitbucket non disponibili.")?;
+    result.checks = rows
+        .iter()
+        .map(|row| {
+            let name = status(row, &["/name", "/key", "/type"]).replace('_', " ");
+            let state = string(row, "/status");
+            let required = row["required"] == true;
+            let blocking = row["blocking"] == true && state != "PASSED";
+            MergeCheck {
+                name,
+                state,
+                required,
+                blocking,
+            }
+        })
+        .collect();
+    if data.get("next").and_then(Value::as_str).is_some() {
+        result.warning = Some("Bitbucket ha restituito un elenco parziale dei check.".into());
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct ReviewOutcome {
+    message: String,
+    merged: bool,
+}
+
+#[derive(serde::Deserialize)]
+pub struct PullReview {
+    sha: String,
+    action: String,
+    body: String,
+    strategy: String,
+    target: Option<String>,
+    #[serde(default)]
+    delete_source: bool,
+}
+
+pub fn review_pull(
+    path: &Path,
+    repo: &Repository,
+    id: &str,
+    review: PullReview,
+) -> Result<ReviewOutcome, String> {
+    let action = review.action.as_str();
+    let sha = review.sha.as_str();
+    let body = review.body.as_str();
+    let strategy = review.strategy.as_str();
+    pull_id(id)?;
+    let body = body.trim();
+    if body.len() > 65_536 {
+        return Err("Il commento è troppo lungo.".into());
+    }
+    let endpoint = match repo.provider {
+        Provider::GitHub => "pulls",
+        Provider::Bitbucket => "pullrequests",
+        Provider::GitLab => return Err("Review non disponibile per questo provider.".into()),
+    };
+    let mut delete_branch = None;
+    if action != "comment" {
+        if !matches!(action, "approve" | "request_changes" | "merge") {
+            return Err("Azione di review non valida.".into());
+        }
+        let current = repo.json(&[endpoint, id], &[])?;
+        if !review_head_matches(repo.provider, &current, sha, review.target.as_deref()) {
+            return Err("La PR è cambiata. Aggiorna l’elenco e ricontrolla le modifiche.".into());
+        }
+        if action == "merge" {
+            let preview = merge_preview(path, repo, id, sha, &current);
+            if let Some(reason) = preview.blockers.first() {
+                return Err(reason.clone());
+            }
+            if let Some(check) = preview.checks.iter().find(|check| check.blocking) {
+                return Err(format!(
+                    "Merge bloccato dal check «{}» ({})",
+                    check.name, check.state
+                ));
+            }
+            if review.delete_source {
+                if !preview.can_delete {
+                    return Err("Il branch sorgente non può essere eliminato da questa PR.".into());
+                }
+                delete_branch = Some(preview.source);
+            }
+        }
+    }
+    let (method, route, payload) = match (repo.provider, action) {
+        (Provider::GitHub, "comment") if !body.is_empty() => (
+            "POST",
+            vec!["issues", id, "comments"],
+            serde_json::json!({ "body": body }),
+        ),
+        (Provider::Bitbucket, "comment") if !body.is_empty() => (
+            "POST",
+            vec![endpoint, id, "comments"],
+            serde_json::json!({ "content": { "raw": body } }),
+        ),
+        (Provider::GitHub, "approve" | "request_changes")
+            if action == "approve" || !body.is_empty() =>
+        {
+            (
+                "POST",
+                vec![endpoint, id, "reviews"],
+                serde_json::json!({
+                    "commit_id": sha, "event": if action == "approve" { "APPROVE" } else { "REQUEST_CHANGES" }, "body": body,
+                }),
+            )
+        }
+        (Provider::Bitbucket, "approve" | "request_changes") => (
+            "POST",
+            vec![
+                endpoint,
+                id,
+                if action == "approve" {
+                    "approve"
+                } else {
+                    "request-changes"
+                },
+            ],
+            serde_json::json!({}),
+        ),
+        (Provider::GitHub, "merge") if matches!(strategy, "merge" | "squash" | "rebase") => (
+            "PUT",
+            vec![endpoint, id, "merge"],
+            serde_json::json!({ "sha": sha, "merge_method": strategy }),
+        ),
+        (Provider::Bitbucket, "merge")
+            if matches!(strategy, "" | "merge_commit" | "squash" | "fast_forward") =>
+        {
+            let mut payload = serde_json::json!({ "close_source_branch": delete_branch.is_some() });
+            if !strategy.is_empty() {
+                payload["merge_strategy"] = serde_json::json!(strategy);
+            }
+            ("POST", vec![endpoint, id, "merge"], payload)
+        }
+        _ => return Err("Controlla il testo o il metodo di merge selezionato.".into()),
+    };
+    let body = repo.request_url(
+        method,
+        &repo.api(&route, &[]),
+        false,
+        "application/json",
+        Some(&payload),
+    )?;
+    let (message, merged) = if action == "merge" {
+        let response: Value = serde_json::from_str(&body)
+            .map_err(|_| "Risposta del merge non leggibile. Aggiorna la PR prima di riprovare.")?;
+        if repo.provider == Provider::GitHub && response["merged"] != true {
+            let message = status(&response, &["/message"]);
+            return Err(if message.is_empty() {
+                "Merge non confermato da GitHub.".into()
+            } else {
+                message
+            });
+        }
+        let merged = response["merged"] == true || string(&response, "/state") == "MERGED";
+        (
+            if merged {
+                "Merge completato."
+            } else {
+                "Merge richiesto. Controlla l’esito sul provider."
+            },
+            merged,
+        )
+    } else {
+        (
+            match action {
+                "approve" => "Approvazione inviata.",
+                "request_changes" => "Richiesta di modifiche inviata.",
+                _ => "Commento pubblicato.",
+            },
+            false,
+        )
+    };
+    let mut message = message.to_owned();
+    if let Some(branch) = delete_branch {
+        if repo.provider == Provider::GitHub && merged {
+            if delete_merged_branch(path, &repo.remote, &branch, sha) {
+                message.push_str(" Branch remoto eliminato.");
+            } else {
+                message.push_str(" Git non ha confermato l’eliminazione del branch remoto. Verifica sul provider.");
+            }
+        } else if repo.provider == Provider::Bitbucket {
+            message.push_str(" Eliminazione del branch richiesta a Bitbucket.");
+        }
+    }
+    Ok(ReviewOutcome { message, merged })
+}
+
+fn delete_merged_branch(path: &Path, remote: &str, branch: &str, expected: &str) -> bool {
+    if crate::history::check_sha(expected).is_err() {
+        return false;
+    }
+    let reference = format!("refs/heads/{branch}");
+    let lease = format!("--force-with-lease={reference}:{expected}");
+    let deletion = format!(":{reference}");
+    run_git_write(
+        path,
+        &[
+            "push",
+            "--no-follow-tags",
+            "--recurse-submodules=no",
+            &lease,
+            "--",
+            remote,
+            &deletion,
+        ],
+    )
+    .is_ok()
+        || run_git(path, &["ls-remote", "--refs", "--", remote, &reference])
+            .is_ok_and(|output| output.trim().is_empty())
+}
+
+fn review_head_matches(
+    provider: Provider,
+    current: &Value,
+    sha: &str,
+    target: Option<&str>,
+) -> bool {
+    let (head_field, target_field) = match provider {
+        Provider::GitHub => ("/head/sha", "/base/ref"),
+        Provider::Bitbucket => ("/source/commit/hash", "/destination/branch/name"),
+        Provider::GitLab => return false,
+    };
+    !sha.is_empty()
+        && string(current, head_field) == sha
+        && target.is_none_or(|target| string(current, target_field) == target)
+        && string(current, "/state").eq_ignore_ascii_case("open")
+}
+
 fn validate_id(provider: Provider, id: &str) -> Result<(), String> {
     let valid = match provider {
         Provider::GitHub | Provider::GitLab => id.parse::<u64>().is_ok(),
@@ -977,5 +1724,139 @@ mod tests {
         let diffstat = format!("{base}/diffstat/abc..def?topic=true&page=2");
         assert!(bitbucket_pull_next(&repo, "42", "diffstat", &diffstat).is_ok());
         assert!(bitbucket_pull_next(&repo, "42", "statuses", &diffstat).is_err());
+    }
+    #[test]
+    fn pull_draft_checks_the_published_source_and_selects_the_remote_default() {
+        let fixture = tempfile::tempdir().unwrap();
+        let working = fixture.path();
+        let remote = working.join("remote.git");
+        let remote = remote.to_str().unwrap();
+        run_git(
+            working,
+            &["init", "--bare", "--initial-branch=main", remote],
+        )
+        .unwrap();
+        run_git(working, &["init", "--initial-branch=main", "."]).unwrap();
+        let commit = |message| {
+            run_git(
+                working,
+                &[
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "commit",
+                    "--allow-empty",
+                    "-m",
+                    message,
+                ],
+            )
+            .unwrap()
+        };
+        commit("Initial");
+        run_git(working, &["push", remote, "main"]).unwrap();
+        run_git(working, &["switch", "-c", "feature"]).unwrap();
+        commit("Add feature");
+        let repo = Repository::parse("origin", "git@github.com:team/project.git").unwrap();
+        assert!(!pull_draft(working, remote, &repo).unwrap().published);
+
+        run_git(working, &["push", remote, "feature"]).unwrap();
+        let draft = pull_draft(working, remote, &repo).unwrap();
+        assert!(draft.published);
+        assert_eq!(draft.source, "feature");
+        assert_eq!(draft.destination, "main");
+        assert_eq!(draft.title, "Add feature");
+
+        commit("Extra local work");
+        assert!(!pull_draft(working, remote, &repo).unwrap().published);
+
+    }
+    #[test]
+    fn refuses_review_when_the_source_or_destination_has_changed() {
+        let github = serde_json::json!({ "state": "open", "head": { "sha": "abc" }, "base": { "ref": "main" } });
+        assert!(review_head_matches(
+            Provider::GitHub,
+            &github,
+            "abc",
+            Some("main")
+        ));
+        assert!(!review_head_matches(
+            Provider::GitHub,
+            &github,
+            "other",
+            Some("main")
+        ));
+        assert!(!review_head_matches(
+            Provider::GitHub,
+            &github,
+            "abc",
+            Some("develop")
+        ));
+        let bitbucket = serde_json::json!({ "state": "MERGED", "source": { "commit": { "hash": "abc" } },
+            "destination": { "branch": { "name": "main" } } });
+        assert!(!review_head_matches(
+            Provider::Bitbucket,
+            &bitbucket,
+            "abc",
+            Some("main")
+        ));
+    }
+    #[test]
+    fn merged_branch_cleanup_preserves_a_remote_branch_with_a_new_tip() {
+        let fixture = tempfile::tempdir().unwrap();
+        let working = fixture.path();
+        let remote_path = working.join("remote.git");
+        let remote = remote_path.to_str().unwrap();
+        run_git(
+            working,
+            &["init", "--bare", "--initial-branch=main", remote],
+        )
+        .unwrap();
+        run_git(working, &["init", "--initial-branch=feature", "."]).unwrap();
+        let commit = |message| {
+            run_git(
+                working,
+                &[
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "--allow-empty",
+                    "-m",
+                    message,
+                ],
+            )
+            .unwrap()
+        };
+        commit("Reviewed");
+        let reviewed = run_git(working, &["rev-parse", "HEAD"]).unwrap();
+        commit("New work");
+        let latest = run_git(working, &["rev-parse", "HEAD"]).unwrap();
+        run_git(working, &["push", remote, "feature"]).unwrap();
+
+        assert!(!delete_merged_branch(
+            working,
+            remote,
+            "feature",
+            reviewed.trim()
+        ));
+        assert!(
+            run_git(
+                working,
+                &["ls-remote", "--refs", remote, "refs/heads/feature"]
+            )
+            .unwrap()
+            .starts_with(latest.trim())
+        );
+        assert!(delete_merged_branch(
+            working,
+            remote,
+            "feature",
+            latest.trim()
+        ));
+        assert!(run_git(working, &["show-ref", "--verify", "refs/heads/feature"]).is_ok());
     }
 }

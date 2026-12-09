@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { statusKind, statusLabels } from './ci-model';
 import { renderPatch } from './diff';
+import { pullReview } from './pull-review';
 
 type Section = 'commits' | 'files' | 'checks';
 type Entry = {
@@ -20,6 +21,7 @@ type PullContext = {
   pull: string;
   sha: string;
   provider: 'git_hub' | 'bitbucket' | 'demo';
+  target?: string;
 };
 
 const tabs: Record<Section, string> = { commits: 'Commit', files: 'File modificati', checks: 'Check' };
@@ -49,7 +51,7 @@ function demo(section: Section, sha: string): Page {
   return { rows: rows[section], more: false, next: null };
 }
 
-export function pullDetail(context: PullContext): HTMLElement {
+export function pullDetail(context: PullContext, onMerged: (message: string) => void): HTMLElement {
   const host = node('section', '', 'pull-detail');
   const nav = node('div', '', 'ci-modes pull-tabs');
   const list = node('div', '', 'pull-entries');
@@ -77,11 +79,28 @@ export function pullDetail(context: PullContext): HTMLElement {
     buttons.set(key, button);
     nav.append(button);
   }
+  const review = pullReview(context, onMerged);
+  review.host.hidden = true;
+  host.append(review.host);
+  const discussion = control('Discussione', () => {
+    revision++;
+    patchRevision++;
+    for (const button of buttons.values()) button.setAttribute('aria-pressed', 'false');
+    discussion.setAttribute('aria-pressed', 'true');
+    for (const panel of [scope, status, list, more, patch]) panel.hidden = true;
+    review.host.hidden = false;
+    review.activate();
+  });
+  discussion.setAttribute('aria-pressed', 'false');
+  nav.append(discussion);
   select('commits');
   return host;
 
   function select(key: Section, sha: string | null = null) {
     section = key;
+    discussion.setAttribute('aria-pressed', 'false');
+    review.host.hidden = true;
+    status.hidden = list.hidden = false;
     commit = sha;
     rawDiff = undefined;
     scope.hidden = !sha;

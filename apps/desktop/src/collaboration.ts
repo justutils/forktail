@@ -3,6 +3,7 @@ import { selectRolloutArtifact } from './rollout';
 import { icon } from './icons';
 import { makeResizable } from './resize';
 import { pullDetail } from './pull-detail';
+import { showCreatePull } from './create-pull';
 import {
   duration, formatDuration, isActive, parseLog, stages, statusKind, statusLabels,
   type CiItem, type StatusKind,
@@ -71,6 +72,8 @@ const demoLog = (commit: string) => [
   '2026-01-19T09:02:29.000Z Test superati · artefatto demo-build.zip',
 ].join('\n');
 
+type CollaborationMode = 'runs' | 'pulls';
+let selectMode: ((mode: CollaborationMode) => void) | undefined;
 let filterCommit: ((sha: string) => void) | undefined;
 let stopPolling = () => {};
 const pullRefreshMs = 60_000;
@@ -90,10 +93,19 @@ export function showCommitRuns(sha: string) {
   filterCommit?.(sha);
 }
 
-export function showCollaboration(host: HTMLElement, path?: string, openDelivery?: () => void) {
+export function selectCollaborationView(mode: CollaborationMode) {
+  selectMode?.(mode);
+}
+
+export function showCollaboration(
+  host: HTMLElement, pullHost: HTMLElement, path?: string,
+  openView?: (view: 'delivery' | 'pulls') => void,
+) {
+  selectMode = undefined;
   filterCommit = undefined;
   stopPolling();
   host.replaceChildren();
+  pullHost.replaceChildren();
   const top = document.getElementById('open-pull-requests') as HTMLButtonElement;
   const count = top.querySelector('span')!;
   top.hidden = true;
@@ -105,22 +117,28 @@ export function showCollaboration(host: HTMLElement, path?: string, openDelivery
   const section = node('section', '', 'ci');
   const sidebar = node('aside', '', 'ci-runs');
   const header = node('div', '', 'ci-runs-header');
-  const modes = node('div', '', 'ci-modes');
-  const pipelines = button('Pipeline', () => { mode = 'runs'; commit = undefined; void load(); });
-  const pulls = button('Pull request', openPullList);
-  modes.append(pipelines, pulls);
+  const heading = node('strong', 'Pipeline');
   const refresh = button('', () => void load(false, true), 'icon-button');
   refresh.append(icon('fetch'));
   refresh.title = 'Aggiorna';
   refresh.setAttribute('aria-label', 'Aggiorna');
-  header.append(modes, refresh);
+  header.append(heading, refresh);
   const remote = node('select');
   remote.setAttribute('aria-label', 'Remoto per CI e pull request');
   const filter = node('div', '', 'ci-filter');
   const message = node('p', '', 'ci-message');
   message.setAttribute('role', 'status');
   const list = node('div', '', 'ci-list');
-  sidebar.append(header, remote, filter, message, list);
+  const create = button('Crea pull request', () => {
+    const remoteName = remote.value;
+    showCreatePull(repo, remoteName, id => {
+      if (disposed || remoteName !== remote.value || mode !== 'pulls') return;
+      void refreshPullBadge(true);
+      void load(false, true, id);
+    });
+  });
+  create.hidden = true;
+  sidebar.append(header, remote, create, filter, message, list);
   const detail = node('section', '', 'ci-detail');
   detail.append(node('p', 'Seleziona una pipeline per vederne stage e job.', 'empty-state'));
   section.append(sidebar, detail);
@@ -132,7 +150,8 @@ export function showCollaboration(host: HTMLElement, path?: string, openDelivery
   let remoteLoad: Promise<void> | undefined;
   let remotes: Remote[] = [];
   let demoCommit: string | null = null;
-  let mode: 'runs' | 'pulls' = 'runs';
+  let mode: CollaborationMode = 'runs';
+  let rememberedPull: string | undefined;
   let commit: string | undefined;
   let revision = 0;
   let detailRevision = 0;
@@ -143,6 +162,8 @@ export function showCollaboration(host: HTMLElement, path?: string, openDelivery
   remote.onchange = () => {
     localStorage.setItem(key, remote.value);
     selected = undefined;
+    rememberedPull = undefined;
+    create.hidden = true;
     detailRevision++;
     refreshDetail = undefined;
     rows = [];
@@ -152,26 +173,33 @@ export function showCollaboration(host: HTMLElement, path?: string, openDelivery
     void refreshPullBadge();
     void load();
   };
-  top.onclick = () => {
-    openDelivery?.();
-    openPullList();
-  };
 
-  function openPullList() {
-    if (mode !== 'pulls') {
-      detailRevision++;
-      refreshDetail = undefined;
-      selected = undefined;
-      rows = [];
-      list.replaceChildren();
-      detail.replaceChildren(node('p', 'Seleziona una pull request.', 'empty-state'));
-    }
-    mode = 'pulls';
+  function moveView(next: CollaborationMode) {
+    if (mode === next) return;
+    mode = next;
     commit = undefined;
-    void load();
+    detailRevision++;
+    refreshDetail = undefined;
+    selected = undefined;
+    rows = [];
+    create.hidden = true;
+    list.replaceChildren();
+    detail.replaceChildren(node('p', mode === 'pulls' ? 'Seleziona una pull request.' : 'Seleziona una pipeline.', 'empty-state'));
+    heading.textContent = mode === 'pulls' ? 'Pull request' : 'Pipeline';
+    (mode === 'pulls' ? pullHost : host).append(section);
   }
+
+  selectMode = next => {
+    if (next === mode) return;
+    moveView(next);
+    void load();
+  };
+  top.onclick = () => {
+    openView?.('pulls');
+    selectMode?.('pulls');
+  };
   filterCommit = sha => {
-    mode = 'runs';
+    moveView('runs');
     commit = sha;
     void load();
     section.scrollIntoView({ block: 'nearest' });
@@ -191,7 +219,11 @@ export function showCollaboration(host: HTMLElement, path?: string, openDelivery
     if (rows.some(row => isActive(statusKind(row.status)))) void load(true);
     void refreshDetail?.();
   }, pollEvery);
-  stopPolling = () => { disposed = true; window.clearInterval(timer); observer.disconnect(); };
+  stopPolling = () => {
+    disposed = true;
+    window.clearInterval(timer);
+    observer.disconnect();
+  };
   void refreshPullBadge();
 
   function loadRemotes() {
@@ -237,10 +269,9 @@ export function showCollaboration(host: HTMLElement, path?: string, openDelivery
     }
   }
 
-  async function load(quiet = false, force = false) {
+  async function load(quiet = false, force = false, created?: string) {
     const request = ++revision;
-    pipelines.setAttribute('aria-pressed', String(mode === 'runs'));
-    pulls.setAttribute('aria-pressed', String(mode === 'pulls'));
+    if (mode !== 'pulls') create.hidden = true;
     filter.replaceChildren();
     if (commit) {
       const chip = node('span', 'Commit ' + commit.slice(0, 8), 'filter-chip');
@@ -256,6 +287,8 @@ export function showCollaboration(host: HTMLElement, path?: string, openDelivery
       await loadRemotes();
       if (disposed || request !== revision) return;
       remote.hidden = remote.options.length < 2;
+      const provider = remotes.find(entry => entry.remote === remote.value)?.provider;
+      create.hidden = mode !== 'pulls' || (provider !== 'git_hub' && provider !== 'bitbucket');
       if (!remote.value) {
         message.textContent = 'Aggiungi un remoto GitHub, Bitbucket Cloud o GitLab.com per vedere pipeline e pull request.';
         list.replaceChildren();
@@ -273,7 +306,14 @@ export function showCollaboration(host: HTMLElement, path?: string, openDelivery
       message.textContent = rows.length ? '' : mode === 'runs' ? 'Nessuna esecuzione trovata.' : 'Nessuna pull request aperta.';
       renderList();
       if (!quiet && mode === 'runs' && rows.length && !rows.some(row => row.id === selected)) void showRun(rows[0]);
-      if (force && mode === 'pulls' && selected) {
+      if (created) {
+        const pull = rows.find(row => row.id === created);
+        if (pull) showPull(pull);
+        message.textContent = 'Pull request #' + created + ' creata.';
+      } else if (mode === 'pulls' && !selected && rememberedPull) {
+        const pull = rows.find(row => row.id === rememberedPull);
+        if (pull) showPull(pull);
+      } else if (force && mode === 'pulls' && selected) {
         const pull = rows.find(row => row.id === selected);
         if (pull) showPull(pull);
         else {
@@ -282,7 +322,9 @@ export function showCollaboration(host: HTMLElement, path?: string, openDelivery
         }
       }
     } catch (reason) {
-      if (request === revision) message.textContent = String(reason);
+      if (request === revision) message.textContent = created
+        ? 'Pull request #' + created + ' creata. Aggiornamento elenco non riuscito: ' + String(reason)
+        : String(reason);
     }
   }
 
@@ -327,6 +369,7 @@ export function showCollaboration(host: HTMLElement, path?: string, openDelivery
 
   function showPull(pull: Item) {
     select(pull.id);
+    rememberedPull = pull.id;
     refreshDetail = undefined;
     detailRevision++;
     const head = node('div', '', 'ci-detail-header');
@@ -342,12 +385,29 @@ export function showCollaboration(host: HTMLElement, path?: string, openDelivery
     if (pull.author) meta.append(node('span', pull.author));
     title.append(meta);
     head.append(title);
+    const actions = node('div', '', 'ci-detail-actions');
     const link = openLink(pull.web_url, 'Apri sul provider');
-    if (link) head.append(link);
+    if (pull.commit?.length >= 12) {
+      actions.append(button('Pipeline del commit', () => {
+        openView?.('delivery');
+        filterCommit?.(pull.commit);
+      }));
+    }
+    if (link) actions.append(link);
+    if (actions.childElementCount) head.append(actions);
     detail.replaceChildren(head);
     const provider = remote.value === demoRemote ? 'demo' : remotes.find(entry => entry.remote === remote.value)?.provider;
     if (provider && provider !== 'git_lab') {
-      detail.append(pullDetail({ path: repo, remote: remote.value, pull: pull.id, sha: pull.commit, provider }));
+      const remoteName = remote.value;
+      detail.append(pullDetail({
+        path: repo, remote: remoteName, pull: pull.id, sha: pull.commit, provider, target: pull.target_branch,
+      }, message => {
+        if (disposed || remoteName !== remote.value || mode !== 'pulls' || selected !== pull.id) return;
+        selected = undefined;
+        rememberedPull = undefined;
+        detail.replaceChildren(node('p', message, 'empty-state'));
+        void load(false, true);
+      }));
     }
   }
 

@@ -1434,3 +1434,19 @@ button.danger-solid:hover:not(:disabled) { filter: brightness(1.1); background: 
 }
 .pull-meta { font-size: calc(11 * var(--u)); color: var(--text-muted); }
 .pull-patch { max-height: 55vh; overflow: auto; margin: 0; padding: .65rem; }
+
+.create-pull-fields { border: 0; padding: 0; margin: .75rem 0; display: grid; gap: .65rem; }
+.create-pull-fields label { display: grid; gap: .25rem; }
+.create-pull-fields textarea { resize: vertical; }
+
+.pull-review, .pull-comments { display: grid; gap: .55rem; }
+.pull-review textarea { resize: vertical; }
+.pull-review .actions { flex-wrap: wrap; }
+.pull-comments article { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .65rem; }
+.pull-comments article p { white-space: pre-wrap; overflow-wrap: anywhere; margin: .35rem 0 0; }
+.pull-comments article time, .pull-comments article span { color: var(--text-muted); font-size: calc(11 * var(--u)); }
+
+.merge-preflight { margin-block: .65rem; }
+.merge-preflight ul { max-height: 11rem; overflow: auto; margin: .4rem 0; padding-inline-start: 1.25rem; }
+.merge-preflight li { overflow-wrap: anywhere; }
+.merge-check-blocked { color: var(--danger); }

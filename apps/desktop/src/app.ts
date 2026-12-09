@@ -10,7 +10,7 @@ import { showOutput } from './output';
 import { showRecovery } from './commit-tools';
 import { listWorktrees, showWorktrees } from './linked-worktrees';
 import { showMinimal } from './minimal';
-import { showCollaboration } from './collaboration';
+import { showCollaboration, selectCollaborationView } from './collaboration';
 import { showRollout } from './rollout';
 import { showSubmodules, type Submodule } from './submodules';
 import { decorateIcons, icon, providerLogo } from './icons';
@@ -57,7 +57,7 @@ const submoduleParents = new Map<string, { root: string; parent: string; entry: 
 const submoduleLists = new Map<string, Submodule[]>();
 const expandedSubmodules = new Set<string>(JSON.parse(localStorage.getItem('expanded-repositories') ?? '[]'));
 let submodulePath: string | undefined;
-const workspacePanes = { history: 'history', work: 'working-copy', delivery: 'delivery', submodules: 'submodules' } as const;
+const workspacePanes = { history: 'history', work: 'working-copy', delivery: 'delivery', pulls: 'pull-requests', submodules: 'submodules' } as const;
 type WorkspaceView = keyof typeof workspacePanes;
 let workspaceView: WorkspaceView = 'history';
 setupPanel();
@@ -71,6 +71,7 @@ function showWorkspaceView(view: WorkspaceView) {
   for (const [key, pane] of Object.entries(workspacePanes)) {
     byId(pane).hidden = key !== view;
   }
+  if (view === 'pulls' || view === 'delivery') selectCollaborationView(view === 'pulls' ? 'pulls' : 'runs');
 }
 
 for (const button of workspaceButtons) {
@@ -392,7 +393,7 @@ function renderProjects() {
     activeWorktree = undefined;
     showMerge(byId('merge'), undefined, () => {});
     showTerminal(byId('terminal'));
-    showCollaboration(byId('collaboration'));
+    showCollaboration(byId('collaboration'), byId('pull-requests'));
     showMinimal(minimalHost, projects, {
       clone: () => showDialog('clone'),
       import: () => showDialog('scan'),
@@ -646,7 +647,7 @@ function renderWorkspace(path?: string) {
   if (path) void refreshSyncBadges();
   showOutput(path);
   showRecovery(byId('recovery'), path, renderProjects);
-  showCollaboration(byId('collaboration'), path, () => showWorkspaceView('delivery'));
+  showCollaboration(byId('collaboration'), byId('pull-requests'), path, view => showWorkspaceView(view));
   showRollout(byId('rollout'), path ? worktreeProjects.get(path) ?? path : undefined);
   byId('path').textContent = path ?? '';
   byId('workspace-views').hidden = !path;

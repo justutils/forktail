@@ -820,6 +820,50 @@ async fn collaboration_pulls(
 }
 
 #[tauri::command]
+async fn collaboration_prepare_pull(path: PathBuf, remote: String) -> Result<collaboration::PullDraft, String> {
+    tauri::async_runtime::spawn_blocking(move || collaboration::prepare_pull(&path, &remote))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn collaboration_create_pull(
+    path: PathBuf, remote: String, draft: collaboration::CreatePull,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || collaboration::create_pull(&path, &remote, draft))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn collaboration_pull_discussion(path: PathBuf, remote: String, pull: String, page: u32, continuation: Option<String>) -> Result<collaboration::PullDiscussion, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        collaboration::pull_discussion(&collaboration::repository(&path, &remote)?, &pull, page, continuation.as_deref())
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn collaboration_merge_preview(
+    path: PathBuf, remote: String, pull: String, sha: String, target: Option<String>,
+) -> Result<collaboration::MergePreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        collaboration::pull_merge_preview(&path, &remote, &pull, &sha, target.as_deref())
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn collaboration_review_pull(
+    path: PathBuf,
+    remote: String,
+    pull: String,
+    review: collaboration::PullReview,
+) -> Result<collaboration::ReviewOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        collaboration::review_pull(&path, &collaboration::repository(&path, &remote)?, &pull, review)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 async fn collaboration_pull_details(
     path: PathBuf,
     remote: String,
@@ -956,7 +1000,12 @@ pub fn run() {
             rollout::demo_rollout,
             collaboration_runs,
             collaboration_pulls,
+            collaboration_prepare_pull,
+            collaboration_create_pull,
             collaboration_pull_details,
+            collaboration_pull_discussion,
+            collaboration_review_pull,
+            collaboration_merge_preview,
             collaboration_pull_diff,
             collaboration_jobs,
             collaboration_artifacts,

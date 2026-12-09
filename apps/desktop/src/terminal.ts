@@ -1,7 +1,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { icon } from './icons';
 import { closePanel, onPanelChange, panelOpen, panelView, showPanel } from './bottom-panel';
-import { codeFontFamily, onSettingsChange, settings } from './settings';
+import { terminalFontFamily, onSettingsChange, settings } from './settings';
 import { availableAssistants } from './assistant-picker';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
@@ -54,6 +54,13 @@ const pendingPrompts = new Map<string, string>();
 const pendingProfiles = new Map<string, { model?: string; effort?: string }>();
 let openProgram: ((program: Program) => void) | undefined;
 
+/** Opens a shell or an agent session in `worktree` without sending any instruction. */
+export function openSession(worktree: string, program: Program) {
+  shown.set(worktree, program);
+  showPanel('terminal');
+  if (currentPath === worktree && openProgram) openProgram(program);
+}
+
 /**
  * Gives `prompt` to an agent working in `worktree`: a running session receives it
  * as typed input, otherwise a new session starts with it as first instruction.
@@ -85,7 +92,7 @@ function terminalOptions() {
   const light = document.documentElement.dataset.theme === 'light';
   return {
     fontSize: settings().codeSize + 1,
-    fontFamily: codeFontFamily(),
+    fontFamily: terminalFontFamily(),
     theme: light
       ? { background: '#fbfbfc', foreground: '#1c1c1f', cursor: '#1c1c1f', selectionBackground: '#c9dcf5' }
       : { background: '#0b0b0c', foreground: '#e6e6e6', cursor: '#e6e6e6', selectionBackground: '#3a3f4b' },
@@ -279,6 +286,9 @@ export function showTerminal(host: HTMLElement, path?: string) {
   };
   refresh = update;
   openProgram = program => { if (!sessions.has(key(program))) select(program); else update(); };
+  // Switching to a repository with nothing open in the terminal: collapse the panel instead of showing a black area.
+  const hasSession = tabs.some(tab => sessions.has(key(tab.program)) || pendingPrompts.has(key(tab.program)));
+  if (panelOpen() && panelView() === 'terminal' && !hasSession) closePanel();
   update();
 }
 

@@ -4,6 +4,7 @@ import { icon } from './icons';
 import { makeResizable } from './resize';
 import { pullDetail } from './pull-detail';
 import { showCreatePull } from './create-pull';
+import { setTabBadge } from './tab-badges';
 import {
   duration, formatDuration, isActive, parseLog, stages, statusKind, statusLabels,
   type CiItem, type StatusKind,
@@ -106,10 +107,8 @@ export function showCollaboration(
   stopPolling();
   host.replaceChildren();
   pullHost.replaceChildren();
-  const top = document.getElementById('open-pull-requests') as HTMLButtonElement;
-  const count = top.querySelector('span')!;
-  top.hidden = true;
-  top.onclick = null;
+  setTabBadge('pulls', null);
+  setTabBadge('delivery', null);
   if (!path) return;
   const repo = path;
   const key = 'collaboration-remote:' + repo;
@@ -133,7 +132,6 @@ export function showCollaboration(
     const remoteName = remote.value;
     showCreatePull(repo, remoteName, id => {
       if (disposed || remoteName !== remote.value || mode !== 'pulls') return;
-      void refreshPullBadge(true);
       void load(false, true, id);
     });
   });
@@ -169,7 +167,9 @@ export function showCollaboration(
     rows = [];
     list.replaceChildren();
     detail.replaceChildren(node('p', mode === 'pulls' ? 'Seleziona una pull request.' : 'Seleziona una pipeline.', 'empty-state'));
-    top.hidden = true;
+    setTabBadge('pulls', null);
+    setTabBadge('delivery', null);
+    pipelineChecked = 0;
     void refreshPullBadge();
     void load();
   };
@@ -194,10 +194,6 @@ export function showCollaboration(
     moveView(next);
     void load();
   };
-  top.onclick = () => {
-    openView?.('pulls');
-    selectMode?.('pulls');
-  };
   filterCommit = sha => {
     moveView('runs');
     commit = sha;
@@ -215,16 +211,42 @@ export function showCollaboration(
     if (!section.isConnected) { stopPolling(); return; }
     if (document.hidden) return;
     void refreshPullBadge();
+    void refreshPipelineBadge();
     if (!section.offsetParent || !loaded) return;
     if (rows.some(row => isActive(statusKind(row.status)))) void load(true);
     void refreshDetail?.();
   }, pollEvery);
+  // Pull requests created or changed elsewhere in the app (e.g. from the history menu): refresh the badge
+  // and the list right away, and go to the new pull request.
+  const onPullsChanged = (event: Event) => {
+    const detail = (event as CustomEvent<{ path: string; created?: string }>).detail;
+    if (disposed || detail?.path !== repo) return;
+    void refreshPullBadge(true);
+    if (detail.created) {
+      openView?.('pulls');
+      selectMode?.('pulls');
+      void load(false, true, detail.created);
+    } else if (mode === 'pulls') void load(true, true);
+  };
+  document.addEventListener('pull-requests-changed', onPullsChanged);
+  // A push or commit can start a new pipeline: look again soon after any Git operation on this repository.
+  let afterOperation = 0;
+  const onOperation = (event: Event) => {
+    if (disposed || (event as CustomEvent<string>).detail !== repo) return;
+    window.clearTimeout(afterOperation);
+    afterOperation = window.setTimeout(() => void refreshPipelineBadge(true), 4000);
+  };
+  document.addEventListener('git-operation', onOperation);
   stopPolling = () => {
+    window.clearTimeout(afterOperation);
+    document.removeEventListener('git-operation', onOperation);
     disposed = true;
     window.clearInterval(timer);
     observer.disconnect();
+    document.removeEventListener('pull-requests-changed', onPullsChanged);
   };
   void refreshPullBadge();
+  void refreshPipelineBadge(true);
 
   function loadRemotes() {
     return remoteLoad ??= Promise.all([
@@ -260,14 +282,51 @@ export function showCollaboration(
       const pulls = await pullRows(remoteName, force);
       if (disposed || remoteName !== remote.value) return;
       const label = pulls.length >= 30 ? '30+' : String(pulls.length);
-      count.textContent = label;
-      top.title = 'PR aperte · ' + label;
-      top.setAttribute('aria-label', top.title);
-      top.hidden = pulls.length === 0;
+      setTabBadge('pulls', pulls.length ? { kind: 'count', text: label, title: pulls.length === 1 ? '1 pull request aperta' : label + ' pull request aperte' } : null);
     } catch {
       // Authentication and provider errors remain available in the pull request view.
     }
   }
+
+  /** Outcome of the latest pipeline on the current branch, shown on the Pipeline tab. */
+  let pipelineChecked = 0;
+  async function refreshPipelineBadge(force = false) {
+    const wait = lastPipeline === 'running' ? 20_000 : 60_000;
+    if (!force && Date.now() - pipelineChecked < wait) return;
+    pipelineChecked = Date.now();
+    try {
+      await loadRemotes();
+      const remoteName = remote.value;
+      if (disposed || !remoteName || remoteName === demoRemote) return;
+      const [status, runs, pulls] = await Promise.all([
+        invoke<{ branch: string | null }>('read_sync_status', { path: repo }),
+        invoke<Item[]>('collaboration_runs', { path: repo, remote: remoteName }),
+        pullRows(remoteName).catch(() => [] as Item[]),
+      ]);
+      if (disposed || remoteName !== remote.value) return;
+      // Branches that matter: the current one and the open pull requests aimed at it.
+      const branches = new Set<string>();
+      if (status.branch) branches.add(status.branch);
+      for (const pull of pulls) if (pull.branch && (!status.branch || pull.target_branch === status.branch)) branches.add(pull.branch);
+      // Latest run of each branch (runs come newest first), then the most urgent outcome.
+      const latest = [...branches].flatMap(branch => runs.find(run => run.branch === branch) ?? []);
+      const outcome = (run: Item) => { const kind = statusKind(run.status); return kind === 'pending' ? 'running' : kind; };
+      const pick = (kind: string) => latest.find(run => outcome(run) === kind);
+      const failed = pick('failed');
+      const running = pick('running');
+      const success = pick('success');
+      const describe = (run: Item) => `${run.name} · ${run.branch} · ${statusLabels[statusKind(run.status)].toLowerCase()}`;
+      lastPipeline = failed ? 'failed' : running ? 'running' : success ? 'success' : undefined;
+      setTabBadge('delivery',
+        failed ? { kind: 'danger', title: 'Pipeline non riuscita: ' + describe(failed) }
+        : running ? { kind: 'running', title: 'Pipeline in corso: ' + describe(running) }
+        : success ? { kind: 'success', title: 'Ultime pipeline riuscite: ' + describe(success) }
+        : null);
+    } catch {
+      // Errors stay visible in the pipeline view.
+    }
+  }
+  let lastPipeline: StatusKind | 'running' | undefined;
 
   async function load(quiet = false, force = false, created?: string) {
     const request = ++revision;
@@ -334,14 +393,18 @@ export function showCollaboration(
       const card = node('button', '', 'ci-run');
       card.type = 'button';
       card.setAttribute('aria-pressed', String(row.id === selected));
-      const title = node('span', mode === 'pulls' ? `#${row.id} · ${row.name}` : row.name, 'ci-run-title');
+      const number = mode === 'pulls' ? row.id : row.number;
+      const title = node('span', '', 'ci-run-title');
+      if (number) title.append(node('span', '#' + number, 'ci-run-number'));
+      title.append(row.name);
+      title.title = row.name;
+      // Fixed columns, so branch, hash, author and date line up from one row to the next.
       const meta = node('span', '', 'ci-run-meta');
-      if (mode === 'runs' && row.number) meta.append(node('span', '#' + row.number));
-      if (row.branch) { const ref = node('span'); ref.append(icon('branch'), row.branch); meta.append(ref); }
-      if (row.commit) meta.append(node('code', row.commit.slice(0, 8)));
-      if (row.author) { const author = node('span'); author.append(icon('user'), row.author); meta.append(author); }
-      const date = when(row.created_at);
-      if (date) meta.append(node('span', date));
+      const ref = node('span', '', 'ci-col-ref');
+      if (row.branch) { ref.append(icon('branch'), node('span', row.branch)); ref.title = row.branch; }
+      const author = node('span', row.author ?? '', 'ci-col-author');
+      author.title = row.author ?? '';
+      meta.append(ref, node('code', row.commit ? row.commit.slice(0, 8) : '', 'ci-col-hash'), author, node('span', when(row.created_at), 'ci-col-date'));
       card.append(title, mode === 'runs' ? statusBadge(kind) : node('span', row.status, 'ci-run-state'), meta);
       card.onclick = () => mode === 'runs' ? void showRun(row) : showPull(row);
       return card;

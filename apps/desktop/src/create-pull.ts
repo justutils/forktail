@@ -10,7 +10,8 @@ type Draft = {
   repository: string;
 };
 
-export function showCreatePull(path: string, remote: string, onCreated: (id: string) => void) {
+/** `source` is the branch to open the pull request from; omit it for the current branch. */
+export function showCreatePull(path: string, remote: string, onCreated: (id: string) => void, source?: string) {
   const dialog = document.createElement('dialog');
   const heading = document.createElement('h2');
   heading.textContent = 'Crea pull request';
@@ -86,7 +87,7 @@ export function showCreatePull(path: string, remote: string, onCreated: (id: str
 
   document.body.append(dialog);
   dialog.showModal();
-  void invoke<Draft>('collaboration_prepare_pull', { path, remote }).then(result => {
+  void invoke<Draft>('collaboration_prepare_pull', { path, remote, source }).then(result => {
     if (!dialog.open) return;
     draft = result;
     context.textContent = result.repository + ' · Da ' + result.source + ' (' + result.sha.slice(0, 8) + ')';

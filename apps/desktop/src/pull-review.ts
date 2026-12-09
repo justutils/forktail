@@ -55,6 +55,8 @@ export function pullReview(context: Context, onMerged: (message: string) => void
   let loading = false;
   let busy = false;
   let mergeRequested = false;
+  /** Listeners told the outcome of each action, so other parts of the page can show it. */
+  const outcomes = new Set<(message: string, failed: boolean) => void>();
   const input = node('textarea');
   input.rows = 4;
   input.maxLength = 16_384;
@@ -133,6 +135,7 @@ export function pullReview(context: Context, onMerged: (message: string) => void
       const outcome = await invoke<Outcome>('collaboration_review_pull', {
         ...args, review: { sha: context.sha, action, body, strategy, target: context.target || null, delete_source: deleteSource },
       });
+      document.dispatchEvent(new CustomEvent('pull-review-changed', { detail: { path: context.path, pull: context.pull } }));
       if (body && action !== 'merge') input.value = '';
       if (action === 'merge') mergeRequested = true;
       if (outcome.merged) onMerged(outcome.message);
@@ -143,8 +146,10 @@ export function pullReview(context: Context, onMerged: (message: string) => void
         await load();
       }
       status.textContent = outcome.message;
+      for (const listener of outcomes) listener(outcome.message, false);
     } catch (error) {
       status.textContent = String(error);
+      for (const listener of outcomes) listener(String(error), true);
     } finally {
       busy = false;
       update();
@@ -214,5 +219,14 @@ export function pullReview(context: Context, onMerged: (message: string) => void
     });
   }
 
-  return { host, activate: () => { if (!loaded) void load(); } };
+  return {
+    host,
+    activate: () => { if (!loaded) void load(); },
+    /** Actions for buttons placed elsewhere on the page. */
+    approve: () => send('approve'),
+    requestChanges: (reason: string) => { input.value = reason; return send('request_changes'); },
+    merge: confirmMerge,
+    mergeRequested: () => mergeRequested,
+    onOutcome: (listener: (message: string, failed: boolean) => void) => { outcomes.add(listener); },
+  };
 }

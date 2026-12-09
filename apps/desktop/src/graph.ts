@@ -5,6 +5,7 @@ import { logGit } from './output';
 import { tagPanel } from './tags';
 import { squashPanel } from './commit-tools';
 import { showCommitRuns } from './collaboration';
+import { showCreatePull } from './create-pull';
 import { refChips, renderPatch } from './diff';
 import { makeResizable } from './resize';
 import { openHistoryEditor } from './history-editor';
@@ -229,6 +230,21 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
   }
 
   /** Menu for a branch or tag label: actions depend on the kind of reference. */
+  /**
+   * Opens the pull request form for `source` (the current branch when omitted), on the
+   * given remote or else the repository's remote with a supported provider.
+   */
+  async function openPullRequest(source?: string, preferred?: string) {
+    try {
+      const remotes = await invoke<{ remote: string }[]>('collaboration_remotes', { path: repo });
+      const remote = remotes.find(entry => entry.remote === preferred) ?? remotes.find(entry => entry.remote === 'origin') ?? remotes[0];
+      if (!remote) throw new Error('Nessun remoto con GitHub, GitLab o Bitbucket: non posso aprire una pull request.');
+      showCreatePull(repo, remote.remote, created => {
+        document.dispatchEvent(new CustomEvent('pull-requests-changed', { detail: { path: repo, created } }));
+      }, source);
+    } catch (error) { document.dispatchEvent(new CustomEvent('app-error', { detail: String(error) })); }
+  }
+
   function refMenu(event: MouseEvent, chip: HTMLElement, line: Line) {
     event.preventDefault();
     event.stopPropagation();
@@ -241,6 +257,8 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
       items = [
         { label: `Push di ${name}…`, icon: 'push', action: () => void confirmSync(repo, 'push', done).catch(fail) },
         { label: `Pull in ${name}…`, icon: 'pull', action: () => void confirmSync(repo, 'pull', done).catch(fail) },
+        { separator: true },
+        { label: `Apri pull request da ${name}…`, icon: 'pullRequest', action: () => void openPullRequest(name) },
         { separator: true },
         { label: 'Crea branch da qui…', icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
         { label: 'Rinomina branch…', icon: 'edit', action: () => void rename(name) },
@@ -257,6 +275,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
         { separator: true },
         { label: `Merge di ${name} in ${targetBranch}…`, icon: 'combine', action: () => compare('refs/heads/' + name) },
         { label: `Ribasa ${targetBranch} su ${name}…`, icon: 'up', action: () => compare('refs/heads/' + name) },
+        { label: `Apri pull request da ${name}…`, icon: 'pullRequest', action: () => void openPullRequest(name) },
         { separator: true },
         { label: 'Crea branch da qui…', icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
         { label: 'Rinomina branch…', icon: 'edit', action: () => void rename(name) },
@@ -271,6 +290,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
         { separator: true },
         { label: `Merge di ${name} in ${targetBranch}…`, icon: 'combine', action: () => compare('refs/remotes/' + name) },
         { label: `Ribasa ${targetBranch} su ${name}…`, icon: 'up', action: () => compare('refs/remotes/' + name) },
+        { label: `Apri pull request da ${local}…`, icon: 'pullRequest', action: () => void openPullRequest(local, name.slice(0, name.indexOf('/'))) },
         { separator: true },
         { label: 'Crea branch da qui…', icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
         { label: 'Elimina branch remoto…', icon: 'remove', danger: true, action: () => void deleteRemoteBranch(name) },
@@ -445,6 +465,46 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     summary.textContent = 'Caricamento…';
     void load(0);
   }
+
+  /** Reads the history again (new commits, tags, branches) keeping the scroll position. */
+  async function refreshHistory() {
+    const scroll = graph.scrollTop;
+    toolbar.refresh.disabled = true;
+    toolbar.refresh.classList.add('spinning');
+    reload();
+    const token = loadToken;
+    // The first page is ready when the status message is cleared.
+    for (let wait = 0; wait < 100 && summary.textContent && token === loadToken; wait++) await new Promise(resolve => setTimeout(resolve, 50));
+    graph.scrollTop = scroll;
+    toolbar.refresh.disabled = false;
+    toolbar.refresh.classList.remove('spinning');
+  }
+  toolbar.refresh.onclick = () => void refreshHistory();
+  // Any Git operation run from the app (commit, tag, branch, push…) updates the history, once per burst of operations.
+  let pending = 0;
+  const onOperation = (event: Event) => {
+    if (current !== generation || !container.isConnected) { document.removeEventListener('git-operation', onOperation); return; }
+    if ((event as CustomEvent<string>).detail !== repo) return;
+    window.clearTimeout(pending);
+    pending = window.setTimeout(() => {
+      if (current !== generation || toolbar.refresh.disabled) return;
+      // A hidden history (another view is open) is refreshed when it comes back.
+      if (container.offsetParent) void refreshHistory(); else stale = true;
+    }, 400);
+  };
+  let stale = false;
+  const visibility = new IntersectionObserver(entries => {
+    if (current !== generation) { visibility.disconnect(); return; }
+    if (stale && entries.some(entry => entry.isIntersecting)) { stale = false; void refreshHistory(); }
+  });
+  visibility.observe(container);
+  document.addEventListener('git-operation', onOperation);
+  // Tags or commits made in the integrated terminal or by an agent are picked up when the app regains focus.
+  const onFocus = () => {
+    if (current !== generation || !container.isConnected) { window.removeEventListener('focus', onFocus); return; }
+    if (!toolbar.refresh.disabled) void refreshHistory();
+  };
+  window.addEventListener('focus', onFocus);
 
   async function load(offset: number) {
     const token = loadToken;

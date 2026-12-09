@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { statusKind, statusLabels } from './ci-model';
 import { renderPatch } from './diff';
 import { pullReview } from './pull-review';
+import { pullOverview } from './pull-overview';
 
 type Section = 'commits' | 'files' | 'checks';
 type Entry = {
@@ -63,7 +64,7 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
   patch.hidden = true;
   const more = control('Carica altri risultati', () => void load());
   more.hidden = true;
-  host.append(nav, scope, status, list, more, patch);
+  host.append(pullOverview(context, () => review), nav, scope, status, list, more, patch);
   const buttons = new Map<Section, HTMLButtonElement>();
   let section: Section = 'commits';
   let page = 1;

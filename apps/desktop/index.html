@@ -11,7 +11,6 @@
     </div>
     <div id="sync-bar"></div>
     <div class="header-side header-end">
-      <button id="open-pull-requests" class="header-icon" data-icon="pullRequest" type="button" hidden><span></span></button>
       <button id="settings-toggle" class="header-icon" data-icon="settings" type="button" aria-label="Impostazioni" title="Impostazioni (Ctrl+,)"></button>
       <button id="minimal-toggle" class="header-icon" data-icon="minimal" type="button" aria-label="Passa alla vista minimal" title="Vista minimal"></button>
     </div>
@@ -34,7 +33,6 @@
     <main class="repository-workspace">
       <div class="repository-toolbar">
         <div class="repository-controls">
-          <div id="worktrees" class="actions branch-controls"></div>
           <div id="submodule-context" class="actions" hidden></div>
           <p id="path"></p>
         </div>
@@ -47,6 +45,7 @@
         <button id="submodules-tab" type="button" data-view="submodules" data-icon="git" aria-controls="submodules" aria-pressed="false" hidden>Submodule</button>
         <button type="button" data-view="pulls" data-icon="pullRequest" aria-controls="pull-requests" aria-pressed="false">Pull request</button>
         <button type="button" data-view="delivery" data-icon="delivery" aria-controls="delivery" aria-pressed="false">Pipeline e rollout</button>
+        <button id="worktrees-tab" type="button" data-view="worktrees" data-icon="folder" aria-controls="worktrees" aria-pressed="false">Worktree</button>
       </nav>
       <div id="operation-banner" role="status" hidden></div>
       <div id="history" class="workspace-pane"></div>
@@ -54,6 +53,7 @@
         <div id="merge"></div><div id="changes"></div><div id="recovery"></div>
       </section>
       <section id="submodules" class="workspace-pane" aria-label="Submodule" hidden></section>
+      <section id="worktrees" class="workspace-pane" aria-label="Worktree" hidden></section>
       <section id="pull-requests" class="workspace-pane" aria-label="Pull request" hidden></section>
       <section id="delivery" class="workspace-pane" aria-label="Pipeline e rollout" hidden>
         <div id="collaboration"></div><div id="rollout"></div>

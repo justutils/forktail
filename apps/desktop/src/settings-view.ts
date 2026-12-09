@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { icon, type Icon } from './icons';
 import type { PullStrategy } from './git-options';
 import {
-  codeFonts, defaults, resetSettings, settings, uiFonts, updateSettings,
+  codeFonts, defaults, resetSettings, settings, terminalFonts, uiFonts, updateSettings,
   type Accent, type AiProviderId, type Density, type Settings, type Theme,
 } from './settings';
 
@@ -87,10 +87,10 @@ function slider(min: number, max: number, value: number, unit: string, change: (
 }
 
 /** Font picker: suggested families plus a free text field for anything installed. */
-function fontPicker(options: string[], value: string, change: (value: string) => void, label: string) {
+function fontPicker(options: string[], value: string, change: (value: string) => void, label: string, defaultLabel = 'Predefinito di sistema') {
   const wrapper = element('div', 'font-picker');
   const known = options.includes(value) || !value;
-  const choice = select([['', 'Predefinito di sistema'], ...options.map((font): [string, string] => [font, font]), ['custom', 'Altro…']],
+  const choice = select([['', defaultLabel], ...options.map((font): [string, string] => [font, font]), ['custom', 'Altro…']],
     known ? value : 'custom', next => {
       custom.hidden = next !== 'custom';
       if (next === 'custom') custom.focus();
@@ -168,7 +168,8 @@ export function openSettings(initial: Section = 'appearance') {
       rows.push(
         row('Font dell’interfaccia', 'Menu, elenchi e pulsanti.', fontPicker(uiFonts, current.uiFont, value => set(draft => { draft.uiFont = value; }), 'Font dell’interfaccia')),
         row('Dimensione dell’interfaccia', '', slider(11, 17, current.uiSize, ' px', value => updateSettings(draft => { draft.uiSize = value; }), 'Dimensione dell’interfaccia')),
-        row('Font del codice', 'Diff, terminale, log e messaggi.', fontPicker(codeFonts, current.codeFont, value => set(draft => { draft.codeFont = value; }), 'Font del codice')),
+        row('Font del codice', 'Diff, log e messaggi.', fontPicker(codeFonts, current.codeFont, value => set(draft => { draft.codeFont = value; }), 'Font del codice')),
+        row('Font del terminale', 'Per vedere le icone del prompt (Powerline, starship) serve un Nerd Font installato; altrimenti viene usato il font del codice.', fontPicker(terminalFonts, current.terminalFont, value => set(draft => { draft.terminalFont = value; }), 'Font del terminale', 'Come il font del codice')),
         row('Dimensione del codice', '', slider(10, 18, current.codeSize, ' px', value => updateSettings(draft => { draft.codeSize = value; }), 'Dimensione del codice')),
         preview,
       );

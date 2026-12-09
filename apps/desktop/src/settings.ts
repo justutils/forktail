@@ -15,6 +15,8 @@ export type Settings = {
   uiSize: number;
   codeFont: string;
   codeSize: number;
+  /** Font of the integrated terminal; empty uses the code font. */
+  terminalFont: string;
   /** Minutes between background fetches; 0 disables them. */
   autoFetch: number;
   /** View shown when switching to another repository. */
@@ -38,6 +40,7 @@ export const defaults: Settings = {
   uiSize: 13,
   codeFont: '',
   codeSize: 12,
+  terminalFont: '',
   autoFetch: 0,
   openView: 'history',
   git: gitDefaults,
@@ -98,6 +101,9 @@ const rowHeights: Record<Density, number> = { compact: 24, normal: 28, comfortab
 
 export const uiFonts = ['Inter', 'Cantarell', 'Noto Sans', 'Ubuntu', 'Segoe UI', 'Roboto', 'Source Sans 3'];
 export const codeFonts = ['JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Source Code Pro', 'Ubuntu Mono', 'DejaVu Sans Mono', 'Hack'];
+export const terminalFonts = ['JetBrainsMono Nerd Font Mono', 'FiraCode Nerd Font Mono', 'Hack Nerd Font Mono', 'MesloLGS NF', 'NotoMono Nerd Font Mono', 'AdwaitaMono Nerd Font Mono', 'Symbols Nerd Font Mono'];
+// Last resort for the icons of Nerd Font prompts (Powerline, starship), whatever font is chosen.
+const symbolFallback = "'Symbols Nerd Font Mono', 'JetBrainsMono Nerd Font Mono', 'FiraCode Nerd Font Mono', 'Hack Nerd Font Mono', 'MesloLGS NF', 'NotoMono Nerd Font Mono', 'AdwaitaMono Nerd Font Mono'";
 const uiFallback = "Inter, 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, Ubuntu, sans-serif";
 const codeFallback = "ui-monospace, 'JetBrains Mono', 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace";
 
@@ -112,6 +118,11 @@ export function rowHeight() {
 
 export function codeFontFamily() {
   return quoted(current.codeFont) + codeFallback;
+}
+
+/** Terminal font: its own choice, else the code font, then Nerd Font fallbacks for prompt icons. */
+export function terminalFontFamily() {
+  return quoted(current.terminalFont || current.codeFont) + symbolFallback + ', ' + codeFallback;
 }
 
 const systemDark = window.matchMedia('(prefers-color-scheme: dark)');

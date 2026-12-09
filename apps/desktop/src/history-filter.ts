@@ -116,11 +116,16 @@ export function historyToolbar(repo: string, changed: (filter: HistoryFilter) =>
   toggle.append(icon('filter'));
   toggle.setAttribute('aria-label', 'Filtri');
   toggle.title = 'Filtri';
+  const refresh = element('button', 'icon-button filter-toggle history-refresh');
+  refresh.type = 'button';
+  refresh.append(icon('fetch'));
+  refresh.setAttribute('aria-label', 'Aggiorna la cronologia');
+  refresh.title = 'Aggiorna la cronologia (rilegge commit, branch e tag locali)';
   const count = element('span', 'history-count');
   count.setAttribute('role', 'status');
   const popover = element('div', 'filter-popover');
   popover.hidden = true;
-  toolbar.append(search, toggle, count, popover);
+  toolbar.append(search, toggle, refresh, count, popover);
 
   function apply(next: HistoryFilter) {
     filter = Object.fromEntries(Object.entries(next).filter(([, value]) => value)) as HistoryFilter;
@@ -291,6 +296,7 @@ export function historyToolbar(repo: string, changed: (filter: HistoryFilter) =>
   render();
   return {
     element: toolbar,
+    refresh,
     filter: () => filter,
     showCount(total: number | null) {
       count.textContent = total === null ? '' : total === 1 ? '1 risultato' : total + ' risultati';

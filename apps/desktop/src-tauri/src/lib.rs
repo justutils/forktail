@@ -591,6 +591,20 @@ async fn add_worktree(
 }
 
 #[tauri::command]
+async fn init_worktree_submodules(app: tauri::AppHandle, path: PathBuf) -> Result<String, String> {
+    mutate(app, path, |path| linked_worktrees::init_submodules(path)).await
+}
+
+#[tauri::command]
+async fn remove_worktree(
+    app: tauri::AppHandle,
+    path: PathBuf,
+    target: PathBuf,
+) -> Result<String, String> {
+    mutate(app, path, move |path| linked_worktrees::remove(path, &target)).await
+}
+
+#[tauri::command]
 async fn list_stashes(path: PathBuf) -> Result<Vec<stash::Entry>, String> {
     tauri::async_runtime::spawn_blocking(move || stash::list(&path))
         .await
@@ -820,8 +834,8 @@ async fn collaboration_pulls(
 }
 
 #[tauri::command]
-async fn collaboration_prepare_pull(path: PathBuf, remote: String) -> Result<collaboration::PullDraft, String> {
-    tauri::async_runtime::spawn_blocking(move || collaboration::prepare_pull(&path, &remote))
+async fn collaboration_prepare_pull(path: PathBuf, remote: String, source: Option<String>) -> Result<collaboration::PullDraft, String> {
+    tauri::async_runtime::spawn_blocking(move || collaboration::prepare_pull(&path, &remote, source.as_deref()))
         .await.map_err(|error| error.to_string())?
 }
 
@@ -837,6 +851,15 @@ async fn collaboration_create_pull(
 async fn collaboration_pull_discussion(path: PathBuf, remote: String, pull: String, page: u32, continuation: Option<String>) -> Result<collaboration::PullDiscussion, String> {
     tauri::async_runtime::spawn_blocking(move || {
         collaboration::pull_discussion(&collaboration::repository(&path, &remote)?, &pull, page, continuation.as_deref())
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn collaboration_pull_overview(
+    path: PathBuf, remote: String, pull: String,
+) -> Result<collaboration::PullOverview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        collaboration::pull_overview(&collaboration::repository(&path, &remote)?, &pull)
     }).await.map_err(|error| error.to_string())?
 }
 
@@ -1006,6 +1029,7 @@ pub fn run() {
             collaboration_pull_discussion,
             collaboration_review_pull,
             collaboration_merge_preview,
+            collaboration_pull_overview,
             collaboration_pull_diff,
             collaboration_jobs,
             collaboration_artifacts,
@@ -1046,6 +1070,8 @@ pub fn run() {
             list_branches,
             list_worktrees,
             add_worktree,
+            remove_worktree,
+            init_worktree_submodules,
             preview_merge,
             read_merge_state,
             start_merge,

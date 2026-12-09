@@ -57,7 +57,7 @@ const submoduleParents = new Map<string, { root: string; parent: string; entry: 
 const submoduleLists = new Map<string, Submodule[]>();
 const expandedSubmodules = new Set<string>(JSON.parse(localStorage.getItem('expanded-repositories') ?? '[]'));
 let submodulePath: string | undefined;
-const workspacePanes = { history: 'history', work: 'working-copy', delivery: 'delivery', pulls: 'pull-requests', submodules: 'submodules' } as const;
+const workspacePanes = { history: 'history', work: 'working-copy', delivery: 'delivery', pulls: 'pull-requests', submodules: 'submodules', worktrees: 'worktrees' } as const;
 type WorkspaceView = keyof typeof workspacePanes;
 let workspaceView: WorkspaceView = 'history';
 setupPanel();
@@ -116,7 +116,8 @@ function showSubmoduleContext(path?: string) {
   host.replaceChildren();
   const context = path && path === submodulePath ? submoduleParents.get(path) : undefined;
   host.hidden = !context;
-  byId('worktrees').hidden = !!context;
+  byId('worktrees-tab').hidden = !!context;
+  if (context && workspaceView === 'worktrees') showWorkspaceView('history');
   const project = projects.find(project => project.path === active);
   byId('title').textContent = context?.entry.path ?? project?.name ?? 'Seleziona un progetto';
   const provider = context?.entry.provider ?? project?.provider;
@@ -554,6 +555,7 @@ function renderProjects() {
       showWorktrees(host, trees, path, next => {
         submodulePath = undefined;
         select(next);
+        showWorkspaceView('history');
       }, loadWorktrees);
     };
     select(selected);

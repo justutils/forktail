@@ -8,6 +8,9 @@ use std::{
 };
 use url::Url;
 
+mod pull_overview;
+pub use pull_overview::{pull_overview, PullOverview};
+
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
@@ -817,24 +820,42 @@ pub struct PullDraft {
     repository: String,
 }
 
-pub fn prepare_pull(path: &Path, remote: &str) -> Result<PullDraft, String> {
+/// `source` is the branch to open the pull request from (a remote-only branch works too);
+/// without it the current branch is used.
+pub fn prepare_pull(path: &Path, remote: &str, source: Option<&str>) -> Result<PullDraft, String> {
     let repo = repository(path, remote)?;
     if repo.provider == Provider::GitLab {
         return Err("La creazione è disponibile per GitHub e Bitbucket Cloud.".into());
     }
-    pull_draft(path, remote, &repo)
+    pull_draft(path, remote, &repo, source)
 }
 
 fn pull_draft(
     path: &Path,
     remote: &str,
     repo: &Repository,
+    source: Option<&str>,
 ) -> Result<PullDraft, String> {
-    let source = run_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .map_err(|_| "Apri un branch locale prima di creare una pull request.")?
-        .trim()
-        .to_owned();
-    let sha = run_git(path, &["rev-parse", "--verify", "HEAD"])?.trim().to_owned();
+    let source = match source {
+        Some(name) => {
+            if name.starts_with('-')
+                || run_git(path, &["check-ref-format", &format!("refs/heads/{name}")]).is_err()
+            {
+                return Err("Nome del branch sorgente non valido.".into());
+            }
+            name.to_owned()
+        }
+        None => run_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+            .map_err(|_| "Apri un branch locale prima di creare una pull request.")?
+            .trim()
+            .to_owned(),
+    };
+    let local = run_git(
+        path,
+        &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{source}")],
+    )
+    .ok()
+    .map(|sha| sha.trim().to_owned());
     let refs = run_git(
         path,
         &[
@@ -868,7 +889,13 @@ fn pull_draft(
     } else {
         branches.first().cloned().unwrap_or_default()
     };
+    // The local branch wins when it exists (an unpushed commit asks for a push first);
+    // a branch that only exists on the remote is used as it is on the server.
+    let sha = local
+        .or_else(|| remote_sha.clone())
+        .ok_or("Il branch sorgente non esiste: crea almeno un commit sul branch.")?;
     let published = remote_sha.as_deref() == Some(sha.as_str());
+    // The commit may not be downloaded yet for a branch seen only on the remote.
     let title = run_git(path, &["log", "-1", "--format=%s", &sha])
         .map(|title| title.trim().to_owned())
         .unwrap_or_else(|_| source.clone());
@@ -898,7 +925,7 @@ pub fn create_pull(path: &Path, remote: &str, draft: CreatePull) -> Result<Strin
     if title.is_empty() || title.chars().count() > 250 || draft.description.len() > 65_536 {
         return Err("Controlla titolo e descrizione della pull request.".into());
     }
-    let current = prepare_pull(path, remote)?;
+    let current = prepare_pull(path, remote, Some(&draft.source))?;
     if current.source != draft.source
         || current.sha != draft.sha
         || current.repository != draft.repository
@@ -1758,18 +1785,27 @@ mod tests {
         run_git(working, &["switch", "-c", "feature"]).unwrap();
         commit("Add feature");
         let repo = Repository::parse("origin", "git@github.com:team/project.git").unwrap();
-        assert!(!pull_draft(working, remote, &repo).unwrap().published);
+        assert!(!pull_draft(working, remote, &repo, None).unwrap().published);
 
         run_git(working, &["push", remote, "feature"]).unwrap();
-        let draft = pull_draft(working, remote, &repo).unwrap();
+        let draft = pull_draft(working, remote, &repo, None).unwrap();
         assert!(draft.published);
         assert_eq!(draft.source, "feature");
         assert_eq!(draft.destination, "main");
         assert_eq!(draft.title, "Add feature");
 
         commit("Extra local work");
-        assert!(!pull_draft(working, remote, &repo).unwrap().published);
+        assert!(!pull_draft(working, remote, &repo, None).unwrap().published);
 
+        // A branch that only exists on the remote can be the source too.
+        run_git(working, &["switch", "main"]).unwrap();
+        run_git(working, &["branch", "-D", "feature"]).unwrap();
+        let remote_only = pull_draft(working, remote, &repo, Some("feature")).unwrap();
+        assert!(remote_only.published);
+        assert_eq!(remote_only.source, "feature");
+        assert_eq!(remote_only.destination, "main");
+        assert!(pull_draft(working, remote, &repo, Some("missing")).is_err());
+        assert!(pull_draft(working, remote, &repo, Some("--upload-pack=x")).is_err());
     }
     #[test]
     fn refuses_review_when_the_source_or_destination_has_changed() {

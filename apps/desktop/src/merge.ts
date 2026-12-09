@@ -1,3 +1,4 @@
+import { setTabBadge } from './tab-badges';
 import { invoke } from '@tauri-apps/api/core';
 import { logGit } from './output';
 import { icon } from './icons';
@@ -47,6 +48,7 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
   host.replaceChildren();
   const banner = document.getElementById('operation-banner');
   if (banner) { banner.hidden = true; banner.replaceChildren(); }
+  setTabBadge('work', null);
   if (!path) return;
   const repo = path;
   const viewKey = 'merge-view:' + repo;
@@ -122,6 +124,11 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
   /** Persistent notice shown in every view while a merge, rebase, cherry-pick or revert is paused. */
   function renderBanner(result: State) {
     lastState = result;
+    // Tab mark: conflicts to solve, or an operation waiting only for its confirmation.
+    const label = operationName(result.operation);
+    setTabBadge('work', result.status === 'conflict'
+      ? { kind: 'warning', text: String(result.files.length), title: `${capitalize(label)} in corso: ${result.files.length === 1 ? '1 file in conflitto' : result.files.length + ' file in conflitto'}` }
+      : result.status === 'resolved' ? { kind: 'info', title: `${capitalize(label)} in corso: conflitti risolti, da completare` } : null);
     const banner = document.getElementById('operation-banner');
     if (!banner) return;
     if (result.status === 'idle') { banner.hidden = true; banner.replaceChildren(); return; }

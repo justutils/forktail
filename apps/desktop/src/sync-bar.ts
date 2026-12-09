@@ -95,14 +95,8 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
   const current = ++generation;
   stopAutoFetch();
   stopRefresh();
-  // Open pull requests button (filled in by collaboration.ts): it lives in the
-  // pill next to Pull/Push, and goes back to the header while no repository is open.
-  const pullRequests = document.getElementById('open-pull-requests');
   host.replaceChildren();
-  if (!path) {
-    if (pullRequests) document.querySelector('.header-end')?.prepend(pullRequests);
-    return;
-  }
+  if (!path) return;
   const repo = path;
   const pill = element('div', 'sync-pill');
 
@@ -123,11 +117,6 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
   pull.append(pullCount);
   push.append(pushCount);
   pill.append(menu, element('span', 'pill-divider'), fetch, pull, push);
-  if (pullRequests) {
-    pullRequests.className = 'sync-button pull-requests-button';
-    pullRequests.querySelector('span')?.classList.add('sync-count');
-    pill.append(element('span', 'pill-divider pull-requests-divider'), pullRequests);
-  }
   host.append(pill);
 
   let busy = false;

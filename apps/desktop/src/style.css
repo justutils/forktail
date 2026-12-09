@@ -132,10 +132,8 @@ details[open]:not(.project-menu, .library-menu, .agent-session-menu, .minimal-me
 .tab-badge[data-kind=running] { background: var(--warning); animation: pulse 1.2s ease-in-out infinite; }
 .tab-badge[data-kind=info] { background: var(--text-faint); }
 .app-mark {
-  display: grid; place-items: center; flex: 0 0 auto; width: 24px; height: 24px; border-radius: 7px;
-  background: linear-gradient(135deg, #3ad16a, #1f8f45); color: #03210c;
+  flex: 0 0 auto; width: 24px; height: 24px;
 }
-.app-mark .ui-icon { width: 14px; height: 14px; stroke-width: 2.2; }
 
 /* Branch + quick sync pill */
 #sync-bar:empty { display: none; }
@@ -1053,7 +1051,6 @@ button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger
   --diff-added: #11632c;
   --diff-removed: #a3231f;
 }
-:root[data-theme=light] .app-mark { color: #fff; }
 :root[data-theme=light] .ref { background: color-mix(in srgb, var(--c) 13%, white); }
 :root[data-theme=light] .graph-lanes .commit-node { stroke: var(--surface); }
 :root[data-theme=light] .branch-button { color: var(--primary); }

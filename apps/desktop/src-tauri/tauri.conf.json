@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Progressive Delivery",
+  "productName": "Cairn",
   "version": "0.1.0",
   "identifier": "app.progressivedelivery.desktop",
   "build": {
@@ -13,7 +13,7 @@
     "withGlobalTauri": false,
     "windows": [
       {
-        "title": "Progressive Delivery",
+        "title": "Cairn",
         "width": 1120,
         "height": 740
       }

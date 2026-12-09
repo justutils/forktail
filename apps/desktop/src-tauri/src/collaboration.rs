@@ -230,7 +230,7 @@ impl Repository {
             if payload.is_some()
                 && let Ok(data) = serde_json::from_slice::<Value>(&output.stdout)
             {
-                let message = status(&data, &["/error/message", "/errors/0/message", "/message"]);
+                let message = provider_error_message(&data);
                 if !message.is_empty() {
                     return Err(message.chars().take(500).collect());
                 }
@@ -248,6 +248,20 @@ impl Repository {
         serde_json::from_str(&self.request("GET", suffix, query, false)?)
             .map_err(|_| "Risposta del provider non valida.".into())
     }
+}
+
+fn provider_error_message(data: &Value) -> String {
+    let detail = data["errors"].as_array().and_then(|errors| {
+        errors.iter().find_map(|error| {
+            error
+                .as_str()
+                .or_else(|| error["message"].as_str())
+                .filter(|message| !message.trim().is_empty())
+        })
+    });
+    detail.map(str::to_owned).unwrap_or_else(|| {
+        status(data, &["/error/message", "/message"])
+    })
 }
 
 pub fn remotes(path: &Path) -> Result<Vec<Repository>, String> {
@@ -1386,6 +1400,16 @@ pub fn review_pull(
         if !review_head_matches(repo.provider, &current, sha, review.target.as_deref()) {
             return Err("La PR è cambiata. Aggiorna l’elenco e ricontrolla le modifiche.".into());
         }
+        if repo.provider == Provider::GitHub && action == "approve" {
+            let url = Url::parse("https://api.github.com/user").expect("valid GitHub user URL");
+            let viewer = repo
+                .request_url("GET", &url, false, "application/json", None)
+                .ok()
+                .and_then(|response| serde_json::from_str::<Value>(&response).ok());
+            if viewer.as_ref().is_some_and(|viewer| github_viewer_is_author(viewer, &current)) {
+                return Err("GitHub richiede un altro account per approvare una pull request che hai aperto tu.".into());
+            }
+        }
         if action == "merge" {
             let preview = merge_preview(path, repo, id, sha, &current);
             if let Some(reason) = preview.blockers.first() {
@@ -1530,6 +1554,10 @@ fn delete_merged_branch(path: &Path, remote: &str, branch: &str, expected: &str)
     .is_ok()
         || run_git(path, &["ls-remote", "--refs", "--", remote, &reference])
             .is_ok_and(|output| output.trim().is_empty())
+}
+
+fn github_viewer_is_author(viewer: &Value, pull: &Value) -> bool {
+    viewer["id"].as_u64().is_some_and(|id| pull["user"]["id"].as_u64() == Some(id))
 }
 
 fn review_head_matches(
@@ -1707,6 +1735,30 @@ pub fn control_run(repo: &Repository, run: &str, action: &str) -> Result<(), Str
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn github_self_approval_requires_matching_account_ids() {
+        let pull = serde_json::json!({ "user": { "id": 42 } });
+        assert!(github_viewer_is_author(&serde_json::json!({ "id": 42 }), &pull));
+        assert!(!github_viewer_is_author(&serde_json::json!({ "id": 12 }), &pull));
+        assert!(!github_viewer_is_author(&Value::Null, &Value::Null));
+    }
+
+    #[test]
+    fn provider_errors_prefer_actionable_details() {
+        for detail in [
+            serde_json::json!({"message": "Review rejected"}),
+            serde_json::json!("Review rejected"),
+        ] {
+            let body = serde_json::json!({
+                "message": "Unprocessable Entity",
+                "errors": [{"code": "invalid"}, detail],
+            });
+            assert_eq!(provider_error_message(&body), "Review rejected");
+        }
+        let body = serde_json::json!({"error": {"message": "Permission denied"}});
+        assert_eq!(provider_error_message(&body), "Permission denied");
+    }
+
     use super::*;
 
     #[test]

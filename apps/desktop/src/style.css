@@ -122,7 +122,8 @@ details[open]:not(.project-menu, .library-menu, .agent-session-menu, .minimal-me
   min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; font-size: calc(10 * var(--u)); font-weight: 700; line-height: 1;
   font-variant-numeric: tabular-nums;
 }
-.tab-badge .ui-icon { width: 10px; height: 10px; stroke-width: 3; color: inherit; margin: 0; }
+/* More specific than the active tab's green icon rule, so the mark inside the badge keeps the badge's own color. */
+#workspace-views button .tab-badge .ui-icon, #workspace-views button[aria-pressed=true] .tab-badge .ui-icon { width: 10px; height: 10px; stroke-width: 3; color: inherit; margin: 0; }
 .tab-badge[data-kind=count] { background: var(--primary); color: #fff; }
 .tab-badge[data-kind=warning] { background: var(--warning); color: #1c1400; }
 .tab-badge[data-kind=danger] { background: var(--danger); color: #fff; }
@@ -628,7 +629,7 @@ body.resizing * { cursor: col-resize !important; }
 .search-clear { min-height: 22px; width: 22px; }
 .search-clear .ui-icon { width: 13px; height: 13px; }
 .filter-toggle { width: 30px; min-height: 30px; border-radius: 8px; }
-.history-refresh.spinning > .ui-icon { animation: spin .9s linear infinite; }
+.refresh-button.spinning > .ui-icon, .history-refresh.spinning > .ui-icon { animation: spin .9s linear infinite; }
 .filter-toggle[aria-pressed=true] { background: var(--selection); color: #fff; }
 .filter-toggle[aria-pressed=true] .ui-icon { color: #fff; }
 .history-count { color: var(--text-muted); font-size: calc(12 * var(--u)); white-space: nowrap; }
@@ -1545,3 +1546,7 @@ button.danger-solid:hover:not(:disabled) { filter: brightness(1.1); background: 
 .worktree-state[data-dirty=true] { color: var(--warning); }
 .worktree-init { grid-column: 1 / -1; display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 .worktree-init small { color: var(--text-muted); }
+#path-actions { display: inline-flex; gap: 2px; flex: 0 0 auto; }
+#path-actions:empty { display: none; }
+.path-action { width: 24px; min-height: 24px; height: 24px; color: var(--text-muted); }
+.path-action .ui-icon { width: 14px; height: 14px; }

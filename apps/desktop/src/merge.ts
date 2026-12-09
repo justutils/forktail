@@ -1,3 +1,4 @@
+import { refreshButton } from './refresh-button';
 import { setTabBadge } from './tab-badges';
 import { invoke } from '@tauri-apps/api/core';
 import { logGit } from './output';
@@ -274,7 +275,7 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
       contents.append(heading, element('p', preview.commits.length + ' commit in ingresso · Merge standard · ' + preview.prediction),
         ...preview.blockers.map(reason => element('p', reason)),
         ...preview.warnings.map(reason => element('p', reason)), details, messageField, merge, rebase);
-      if (preview.blockers.length) contents.append(button('Aggiorna confronto', () => void load()));
+      if (preview.blockers.length) contents.append(refreshButton('Aggiorna il confronto', () => void load()));
       contents.append(grid);
       let selection = 0;
       async function showFiles(commit?: Commit) {
@@ -369,7 +370,7 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
     view.append(notice);
     function showAgentNotice(agent: string) {
       notice.hidden = false;
-      const reload = button('Ricarica i file', () => void guard(() => conflicts(shownFile ?? state.files[0])), true);
+      const reload = refreshButton('Ricarica i file', () => void guard(() => conflicts(shownFile ?? state.files[0])));
       const text = element('span', agent + ' lavora ai conflitti nel pannello in basso. L’app ricarica da sola i file quando li modifica; poi rivedi le modifiche e segnale come risolte.');
       const dismiss = button('', () => { localStorage.removeItem(delegationKey); notice.hidden = true; if (lastState) renderBanner(lastState); });
       dismiss.className = 'icon-button';

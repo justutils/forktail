@@ -975,6 +975,15 @@ async fn collaboration_control(
     .map_err(|error| error.to_string())?
 }
 
+/// Opens a repository or worktree folder in the file manager. Only git working folders are accepted.
+#[tauri::command]
+fn open_repository_folder(path: PathBuf) -> Result<(), String> {
+    if !path.is_absolute() || !path.is_dir() || !path.join(".git").exists() {
+        return Err("La cartella non è un repository Git.".into());
+    }
+    platform::open_folder(&path)
+}
+
 #[tauri::command]
 fn open_collaboration_link(link: String) -> Result<(), String> {
     let url = url::Url::parse(&link).map_err(|error| error.to_string())?;
@@ -1036,6 +1045,7 @@ pub fn run() {
             collaboration_logs,
             collaboration_control,
             open_collaboration_link,
+            open_repository_folder,
             read_commit_tags,
             list_checkpoints,
             restore_checkpoint,

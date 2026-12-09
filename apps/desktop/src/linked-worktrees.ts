@@ -5,6 +5,7 @@ import { setTabBadge } from './tab-badges';
 import { openSession } from './terminal';
 import { availableAssistants, assistantIcon } from './assistant-picker';
 import { showContextMenu } from './context-menu';
+import { openFolder } from './folder-actions';
 
 export type Worktree = { path: string; branch: string | null; available: boolean; missing_submodules: number };
 
@@ -147,7 +148,14 @@ export function showWorktrees(
         ...agents.map(agent => ({ label: agent.name, icon: assistantIcon(agent.id), action: () => start(agent.id as 'claude' | 'codex' | 'cursor') })),
       ]);
     };
-    actions.append(open, terminal);
+    const folder = element('button', 'icon-button');
+    folder.type = 'button';
+    folder.append(icon('folder'));
+    folder.title = 'Apri la cartella nel file manager';
+    folder.setAttribute('aria-label', 'Apri la cartella di ' + (tree.branch ?? tree.path));
+    folder.disabled = !tree.available;
+    folder.onclick = () => void openFolder(tree.path);
+    actions.append(open, terminal, folder);
     if (index > 0) {
       const remove = element('button', 'icon-button');
       remove.type = 'button';

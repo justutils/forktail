@@ -74,6 +74,23 @@ pub fn choose_folder() -> Result<Option<String>, String> {
     Ok((!path.is_empty()).then(|| path.to_owned()))
 }
 
+/// Shows a folder in the system file manager.
+pub fn open_folder(path: &std::path::Path) -> Result<(), String> {
+    let mut command = if cfg!(target_os = "macos") {
+        Command::new("open")
+    } else if cfg!(windows) {
+        Command::new("explorer.exe")
+    } else {
+        Command::new("xdg-open")
+    };
+    command.arg(path);
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 pub fn open_url(url: &str) -> Result<(), String> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     let mut command = {

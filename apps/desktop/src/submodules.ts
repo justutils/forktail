@@ -1,3 +1,4 @@
+import { refreshButton } from './refresh-button';
 import { invoke } from '@tauri-apps/api/core';
 import { icon } from './icons';
 import { logGit } from './output';
@@ -48,7 +49,7 @@ export function showSubmodules(
   const path = parent;
   const header = element('div');
   header.className = 'submodules-header';
-  header.append(element('h2', 'Submodule'), control('Aggiorna elenco', () => void load()));
+  header.append(element('h2', 'Submodule'), refreshButton('Aggiorna l’elenco dei submodule', () => void load()));
   const status = element('p');
   status.setAttribute('role', 'status');
   const list = element('div');

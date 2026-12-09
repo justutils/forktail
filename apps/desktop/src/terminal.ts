@@ -280,7 +280,8 @@ export function showTerminal(host: HTMLElement, path?: string) {
     destroy(identity);
     const next = (Object.keys(labels) as Program[]).find(other => sessions.has(key(other)));
     if (next) shown.set(worktree, next);
-    else { shown.delete(worktree); showPanel('output'); }
+    // Last session of this repository closed: nothing left to show, so the panel collapses.
+    else { shown.delete(worktree); closePanel(); }
     update();
     void session.opening.then(() => invoke('close_terminal', { id: session.id })).catch(warn);
   };

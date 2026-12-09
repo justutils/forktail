@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { selectRolloutArtifact } from './rollout';
 import { icon } from './icons';
+import { refreshButton } from './refresh-button';
 import { makeResizable } from './resize';
 import { pullDetail } from './pull-detail';
 import { showCreatePull } from './create-pull';
@@ -117,10 +118,7 @@ export function showCollaboration(
   const sidebar = node('aside', '', 'ci-runs');
   const header = node('div', '', 'ci-runs-header');
   const heading = node('strong', 'Pipeline');
-  const refresh = button('', () => void load(false, true), 'icon-button');
-  refresh.append(icon('fetch'));
-  refresh.title = 'Aggiorna';
-  refresh.setAttribute('aria-label', 'Aggiorna');
+  const refresh = refreshButton('Aggiorna', () => void load(false, true));
   header.append(heading, refresh);
   const remote = node('select');
   remote.setAttribute('aria-label', 'Remoto per CI e pull request');

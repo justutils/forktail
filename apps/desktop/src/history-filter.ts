@@ -1,3 +1,4 @@
+import { refreshButton } from './refresh-button';
 import { invoke } from '@tauri-apps/api/core';
 import { icon, type Icon } from './icons';
 
@@ -116,11 +117,8 @@ export function historyToolbar(repo: string, changed: (filter: HistoryFilter) =>
   toggle.append(icon('filter'));
   toggle.setAttribute('aria-label', 'Filtri');
   toggle.title = 'Filtri';
-  const refresh = element('button', 'icon-button filter-toggle history-refresh');
-  refresh.type = 'button';
-  refresh.append(icon('fetch'));
-  refresh.setAttribute('aria-label', 'Aggiorna la cronologia');
-  refresh.title = 'Aggiorna la cronologia (rilegge commit, branch e tag locali)';
+  const refresh = refreshButton('Aggiorna la cronologia (rilegge commit, branch e tag locali)');
+  refresh.classList.add('filter-toggle', 'history-refresh');
   const count = element('span', 'history-count');
   count.setAttribute('role', 'status');
   const popover = element('div', 'filter-popover');

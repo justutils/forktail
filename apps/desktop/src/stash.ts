@@ -1,3 +1,4 @@
+import { refreshButton } from './refresh-button';
 import { invoke } from '@tauri-apps/api/core';
 import { logGit } from './output';
 
@@ -32,9 +33,7 @@ export function stashPanel(path: string, refresh: () => void, refreshChanges: ()
   message.setAttribute('role', 'status');
   const list = document.createElement('div');
   list.className = 'actions';
-  const reload = document.createElement('button');
-  reload.type = 'button';
-  reload.textContent = 'Aggiorna stash';
+  const reload = refreshButton('Aggiorna l’elenco degli stash');
   form.append(name, label, save);
   list.append(picker, apply, reload);
   panel.append(summary, form, list, patch, message);

@@ -9,6 +9,7 @@ import { showSyncBar } from './sync-bar';
 import { showOutput } from './output';
 import { showRecovery } from './commit-tools';
 import { listWorktrees, showWorktrees } from './linked-worktrees';
+import { folderActions, openFolder } from './folder-actions';
 import { showMinimal } from './minimal';
 import { showCollaboration, selectCollaborationView } from './collaboration';
 import { showRollout } from './rollout';
@@ -452,6 +453,12 @@ function renderProjects() {
       trigger.append(icon('more'));
       trigger.setAttribute('aria-label', 'Azioni per ' + project.name);
       const options = document.createElement('div');
+      const reveal = document.createElement('button');
+      reveal.textContent = 'Apri la cartella';
+      reveal.onclick = () => {
+        menu.open = false;
+        void openFolder(project.path);
+      };
       const move = document.createElement('button');
       move.textContent = 'Sposta in un gruppo…';
       move.onclick = () => {
@@ -472,7 +479,7 @@ function renderProjects() {
           remove.disabled = false;
         }
       };
-      options.append(move, remove);
+      options.append(reveal, move, remove);
       menu.append(trigger, options);
       const badge = document.createElement('button');
       badge.className = 'pending-badge';
@@ -652,6 +659,7 @@ function renderWorkspace(path?: string) {
   showCollaboration(byId('collaboration'), byId('pull-requests'), path, view => showWorkspaceView(view));
   showRollout(byId('rollout'), path ? worktreeProjects.get(path) ?? path : undefined);
   byId('path').textContent = path ?? '';
+  byId('path-actions').replaceChildren(...(path ? folderActions(path) : []));
   byId('workspace-views').hidden = !path;
   showWorkspaceView(workspaceView);
   showSyncBar(byId('sync-bar'), path, renderProjects);

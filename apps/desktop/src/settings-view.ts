@@ -16,7 +16,7 @@ const sections: { id: Section; label: string; icon: Icon }[] = [
   { id: 'behaviour', label: 'Comportamento', icon: 'sliders' },
   { id: 'git', label: 'Git', icon: 'push' },
   { id: 'account', label: 'Account', icon: 'user' },
-  { id: 'ai', label: 'Intelligenza artificiale', icon: 'cpu' },
+  { id: 'ai', label: 'Assistenti AI', icon: 'cpu' },
 ];
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') {

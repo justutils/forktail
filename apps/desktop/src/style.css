@@ -1125,6 +1125,19 @@ button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger
 .provider-text .provider-found { color: var(--success); }
 .provider-text .provider-missing { color: var(--text-faint); }
 .provider-list > .setting-row { padding: .4rem .2rem .6rem; border: 0; }
+.account-card { display: grid; gap: .6rem; padding: .75rem .85rem; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); }
+.account-head { display: flex; align-items: center; gap: .8rem; }
+.account-form { display: flex; flex-wrap: wrap; gap: .4rem; }
+.account-form input { flex: 1 1 12rem; min-width: 0; }
+.account-help { color: var(--text-muted); font-size: calc(11.5 * var(--u)); line-height: 1.5; }
+.account-note { margin: 0; color: var(--success); font-size: calc(12 * var(--u)); }
+.account-note.error { color: var(--danger); }
+.account-note:empty { display: none; }
+.account-identity { border-top: 1px solid var(--border); padding-top: .5rem; }
+.account-identity > summary { color: var(--text-muted); font-size: calc(12 * var(--u)); overflow-wrap: anywhere; cursor: pointer; }
+.account-identity > .account-form { margin: .5rem 0; }
+.identity-source { color: var(--text-faint); font-size: calc(11.5 * var(--u)); overflow-wrap: anywhere; }
+.identity-used { overflow-wrap: anywhere; }
 :root[data-theme=light] .provider[data-provider="GitHub"] .provider-logo, :root[data-theme=light] .provider-logo[data-provider="GitHub"] { color: var(--text); }
 
 

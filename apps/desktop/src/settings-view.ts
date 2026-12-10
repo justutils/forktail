@@ -1,19 +1,21 @@
 import { invoke } from '@tauri-apps/api/core';
 import { icon, type Icon } from './icons';
 import type { PullStrategy } from './git-options';
+import { accountSection } from './account-settings';
 import {
   codeFonts, defaults, resetSettings, settings, terminalFonts, uiFonts, updateSettings,
   type Accent, type AiProviderId, type Density, type Settings, type Theme,
 } from './settings';
 
 type DetectedProvider = { id: AiProviderId; name: string; path: string | null; cloud: boolean };
-type Section = 'appearance' | 'text' | 'behaviour' | 'git' | 'ai';
+type Section = 'appearance' | 'text' | 'behaviour' | 'git' | 'account' | 'ai';
 
 const sections: { id: Section; label: string; icon: Icon }[] = [
   { id: 'appearance', label: 'Aspetto', icon: 'palette' },
   { id: 'text', label: 'Testo', icon: 'type' },
   { id: 'behaviour', label: 'Comportamento', icon: 'sliders' },
   { id: 'git', label: 'Git', icon: 'push' },
+  { id: 'account', label: 'Account', icon: 'user' },
   { id: 'ai', label: 'Intelligenza artificiale', icon: 'cpu' },
 ];
 
@@ -206,6 +208,8 @@ export function openSettings(initial: Section = 'appearance') {
           { value: 'show', label: 'Mostra' }, { value: 'hide', label: 'Nascondi' },
         ], current.git.untracked, value => set(draft => { draft.git.untracked = value; }))),
       );
+    } else if (section === 'account') {
+      rows.push(...accountSection());
     } else {
       rows.push(...aiSection(current));
     }

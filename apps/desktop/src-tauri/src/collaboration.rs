@@ -90,31 +90,6 @@ impl Repository {
         url
     }
 
-    fn token(&self) -> Option<String> {
-        let value = match self.provider {
-            Provider::GitHub => std::env::var("GH_TOKEN")
-                .ok()
-                .or_else(|| std::env::var("GITHUB_TOKEN").ok())
-                .or_else(|| {
-                    let output = Command::new("gh")
-                        .args(["auth", "token", "--hostname", "github.com"])
-                        .output()
-                        .ok()?;
-                    output
-                        .status
-                        .success()
-                        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-                }),
-            Provider::Bitbucket => std::env::var("BITBUCKET_ACCESS_TOKEN").ok(),
-            Provider::GitLab => std::env::var("GITLAB_TOKEN").ok(),
-        }?;
-        (!value.is_empty()
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"._~+/=-".contains(&byte)))
-        .then_some(value)
-    }
-
     fn request(
         &self,
         method: &str,
@@ -192,12 +167,12 @@ impl Repository {
         if self.provider == Provider::GitHub {
             command.args(["--header", "X-GitHub-Api-Version: 2022-11-28"]);
         }
-        let auth = self.token();
+        let auth = crate::accounts::resolve(self.provider);
         if (method == "POST" || payload.is_some()) && auth.is_none() {
-            return Err("Serve un account con permessi di scrittura sul provider.".into());
+            return Err("Serve un account con permessi di scrittura: collegalo in Impostazioni → Account.".into());
         }
         if self.provider == Provider::Bitbucket && auth.is_none() {
-            return Err("Configura BITBUCKET_ACCESS_TOKEN prima di avviare il client.".into());
+            return Err("Collega l’account Bitbucket in Impostazioni → Account.".into());
         }
         if auth.is_some() {
             command.args(["--config", "-"]);
@@ -213,12 +188,12 @@ impl Repository {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| format!("Impossibile avviare curl: {error}"))?;
-        if let Some(token) = auth {
+        if let Some(credential) = auth {
             let mut stdin = child
                 .stdin
                 .take()
                 .ok_or("Configurazione HTTP non disponibile.")?;
-            if let Err(error) = writeln!(stdin, "header = \"Authorization: Bearer {token}\"") {
+            if let Err(error) = writeln!(stdin, "{}", credential.curl_config()) {
                 drop(stdin);
                 let _ = child.wait();
                 return Err(error.to_string());

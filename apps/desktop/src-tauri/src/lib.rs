@@ -1,10 +1,12 @@
 pub mod submodules;
+mod accounts;
 mod agent_status;
 pub mod ai;
 mod collaboration;
 mod platform;
 mod rollout;
 pub mod history;
+pub mod identity;
 pub mod history_edit;
 pub mod linked_worktrees;
 pub mod merge;
@@ -503,6 +505,58 @@ fn read_sync_summary(path: PathBuf, action: String) -> Result<String, String> {
 #[tauri::command]
 async fn read_branch_info(path: PathBuf, name: String) -> Result<refs::BranchInfo, String> {
     tauri::async_runtime::spawn_blocking(move || refs::branch_info(&path, &name))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn read_identity(app: tauri::AppHandle, path: PathBuf) -> Result<identity::RepositoryIdentity, String> {
+    let directory = app.path().app_config_dir().map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || identity::read(&path, &directory))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn save_identity(app: tauri::AppHandle, path: PathBuf, name: String, email: String) -> Result<(), String> {
+    mutate(app, path, move |path| identity::save(path, &name, &email)).await
+}
+
+#[tauri::command]
+async fn read_provider_identities(app: tauri::AppHandle) -> Result<Vec<identity::ProviderIdentity>, String> {
+    let directory = app.path().app_config_dir().map_err(|error| error.to_string())?;
+    // Git needs an existing directory to run in.
+    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || identity::providers(&directory))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn save_provider_identity(app: tauri::AppHandle, provider: String, name: String, email: String) -> Result<(), String> {
+    let directory = app.path().app_config_dir().map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || identity::save_provider(&directory, &provider, &name, &email))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn read_accounts() -> Result<accounts::Accounts, String> {
+    tauri::async_runtime::spawn_blocking(accounts::list)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn save_account(provider: String, token: String, email: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || accounts::save(&provider, &token, &email))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn remove_account(provider: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || accounts::remove(&provider))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -1116,6 +1170,13 @@ pub fn run() {
             suggest_commit_message,
             ref_action,
             read_remotes,
+            read_accounts,
+            read_identity,
+            save_identity,
+            read_provider_identities,
+            save_provider_identity,
+            save_account,
+            remove_account,
             remote_action,
             read_branch_info,
             preview_history_edit,

@@ -746,11 +746,13 @@ async function refreshSyncBadges() {
 }
 document.addEventListener('git-operation', () => void refreshSyncBadges());
 window.addEventListener('focus', () => void refreshSyncBadges());
-// A changed remote can change the provider of a repository, and with it icons, pull requests and pipelines.
-document.addEventListener('remotes-changed', () => void invoke<Project[]>('list_projects').then(result => {
-  projects = result;
-  renderProjects();
-}).catch(() => {}));
+// A changed remote or account changes what providers can show: icons, pull requests and pipelines.
+for (const change of ['remotes-changed', 'accounts-changed']) {
+  document.addEventListener(change, () => void invoke<Project[]>('list_projects').then(result => {
+    projects = result;
+    renderProjects();
+  }).catch(() => {}));
+}
 window.setInterval(() => { if (!document.hidden) void refreshSyncBadges(); }, 30000);
 
 function renderWorkspace(path?: string) {

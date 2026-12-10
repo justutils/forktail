@@ -3,6 +3,7 @@ import { icon, type Icon } from './icons';
 import { logGit } from './output';
 import { syncSheet, type SheetFile } from './sync-sheet';
 import { showRemotes } from './remotes';
+import { showIdentity } from './identity';
 import { settings } from './settings';
 import { fetchCommand, fetchValue, pullCommand, pullDescription, pullValue } from './git-options';
 
@@ -256,8 +257,12 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
     remotes.type = 'button';
     remotes.append(icon('settings'), element('span', '', 'Gestisci remote…'));
     remotes.onclick = () => { menu.open = false; showRemotes(repo); };
+    const identity = element('button', 'branch-item');
+    identity.type = 'button';
+    identity.append(icon('user'), element('span', '', 'Identità per i commit…'));
+    identity.onclick = () => { menu.open = false; void showIdentity(repo).catch(fail); };
     panel.replaceChildren(element('h4', '', 'Branch locali'), list, element('div', 'menu-separator'), form, message,
-      element('div', 'menu-separator'), remotes);
+      element('div', 'menu-separator'), remotes, identity);
     try {
       const refs = await invoke<string[]>('list_branches', { path: repo });
       const branches = refs.filter(ref => ref.startsWith('refs/heads/')).map(ref => ref.slice('refs/heads/'.length));

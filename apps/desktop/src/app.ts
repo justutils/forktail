@@ -5,7 +5,7 @@ import { acceptDroppedFolders } from './drop-folder';
 import { showHistory } from './graph';
 import { agentSessions, selectAgent, showTerminal, type AgentSession } from './terminal';
 import { renderAgentAttention, renderAgentBadges } from './agent-badges';
-import { showMerge } from './merge';
+import { refreshMerge, showMerge } from './merge';
 import { showChanges } from './changes';
 import { showSyncBar } from './sync-bar';
 import { showOutput } from './output';
@@ -371,7 +371,7 @@ onSettingsChange(current => {
   setRowHeight(rowHeight());
   if (current.autoFetch !== lastFetch) {
     lastFetch = current.autoFetch;
-    if (!minimal) showSyncBar(byId('sync-bar'), activeWorktree, renderProjects);
+    if (!minimal) showSyncBar(byId('sync-bar'), activeWorktree, refreshWorkspace);
   }
   // Row height and fonts change the graph geometry: redraw it once the user stops dragging.
   const layout = [current.density, current.uiSize, current.uiFont].join('|');
@@ -665,6 +665,20 @@ function renderProjects() {
     select(selected);
   }
 
+  refreshTrees = () => void listWorktrees(root).then(trees => {
+    if (revision !== projectRevision || !activeWorktree) return;
+    for (const tree of trees) worktreeNames.set(tree.path, tree.branch ?? tree.path);
+    updateAgents();
+    // Inside a submodule the tab keeps the project's selected worktree.
+    const shown = trees.some(tree => tree.path === activeWorktree) ? activeWorktree : localStorage.getItem(key) ?? root;
+    showWorktrees(host, trees, shown, next => {
+      submodulePath = undefined;
+      localStorage.setItem(key, next);
+      renderProjects();
+      showWorkspaceView('history');
+    }, loadWorktrees);
+  }).catch(() => {});
+
   void loadWorktrees().catch(error => {
     if (revision === projectRevision) {
       renderWorkspace(root);
@@ -749,9 +763,29 @@ window.addEventListener('focus', () => void refreshSyncBadges());
 // A changed remote or account changes what providers can show: icons, pull requests and pipelines.
 for (const change of ['remotes-changed', 'accounts-changed']) {
   document.addEventListener(change, () => void invoke<Project[]>('list_projects').then(result => {
-    projects = result;
-    renderProjects();
+    if (JSON.stringify(result) !== JSON.stringify(projects)) {
+      projects = result;
+      renderProjects();
+    } else if (!minimal && activeWorktree) {
+      showCollaboration(byId('collaboration'), byId('pull-requests'), activeWorktree, view => showWorkspaceView(view));
+    }
   }).catch(() => {}));
+}
+
+/** Reads the worktrees tab again for the project shown. */
+let refreshTrees = () => {};
+
+/**
+ * After an operation on the repository shown: history, changes, title bar, badges and lists follow the
+ * `git-operation` event, so the views are updated where they changed instead of being rebuilt.
+ */
+function refreshWorkspace() {
+  if (!activeWorktree) return;
+  document.dispatchEvent(new CustomEvent('git-operation', { detail: activeWorktree }));
+  refreshMerge();
+  refreshTrees();
+  // Inside a submodule the header says whether HEAD is detached.
+  if (activeWorktree === submodulePath) showSubmoduleContext(activeWorktree);
 }
 window.setInterval(() => { if (!document.hidden) void refreshSyncBadges(); }, 30000);
 
@@ -759,14 +793,14 @@ function renderWorkspace(path?: string) {
   activeWorktree = path;
   if (path) void refreshSyncBadges();
   showOutput(path);
-  showRecovery(byId('recovery'), path, renderProjects);
+  showRecovery(byId('recovery'), path, refreshWorkspace);
   showCollaboration(byId('collaboration'), byId('pull-requests'), path, view => showWorkspaceView(view));
   showRollout(byId('rollout'), path ? worktreeProjects.get(path) ?? path : undefined);
   byId('path').textContent = path ?? '';
   byId('path-actions').replaceChildren(...(path ? folderActions(path) : []));
   byId('workspace-views').hidden = !path;
   showWorkspaceView(workspaceView);
-  showSyncBar(byId('sync-bar'), path, renderProjects);
+  showSyncBar(byId('sync-bar'), path, refreshWorkspace);
   showSubmoduleContext(path);
   fetchOnOpen(path);
   const tab = byId('submodules-tab');
@@ -784,12 +818,7 @@ function renderWorkspace(path?: string) {
     submoduleLists.set(path, entries);
     const tree = byId('projects').querySelector<HTMLDetailsElement>('[data-submodules-for="' + CSS.escape(active) + '"]');
     if (tree) renderSubmoduleTree(tree, path, entries);
-  }, () => {
-    if (activeWorktree !== path) return;
-    showChanges(byId('changes'), path, renderProjects);
-    showHistory(byId('history'), path, setBranch, onCommitOperation);
-    void refreshSyncBadges();
-  });
+  }, () => { if (activeWorktree === path) refreshWorkspace(); });
   const setBranch = (branch: string) => {
     const current = document.getElementById('current-branch');
     if (current) current.textContent = branch;
@@ -799,15 +828,12 @@ function renderWorkspace(path?: string) {
       localStorage.setItem('merge-view:' + path, 'conflicts');
       showWorkspaceView('work');
     }
-    renderWorkspace(path);
+    refreshWorkspace();
   };
   showHistory(byId('history'), path, setBranch, onCommitOperation);
-  showChanges(byId('changes'), path, renderProjects);
+  showChanges(byId('changes'), path, refreshWorkspace);
   showTerminal(byId('terminal'), path);
-  showMerge(byId('merge'), path, () => {
-    showHistory(byId('history'), path, setBranch, onCommitOperation);
-    showChanges(byId('changes'), path, renderProjects);
-  });
+  showMerge(byId('merge'), path, refreshWorkspace);
 }
 
 function renderDialog() {

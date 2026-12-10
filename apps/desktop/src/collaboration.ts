@@ -154,6 +154,9 @@ export function showCollaboration(
   let selected: string | undefined;
   let rows: Item[] = [];
   let refreshDetail: (() => Promise<void>) | undefined;
+  // Declared before the first badge refresh, which reads it.
+  let lastPipeline: StatusKind | 'running' | undefined;
+  let pipelineChecked = 0;
 
   remote.onchange = () => {
     localStorage.setItem(key, remote.value);
@@ -296,7 +299,6 @@ export function showCollaboration(
   }
 
   /** Outcome of the latest pipeline on the current branch, shown on the Pipeline tab. */
-  let pipelineChecked = 0;
   async function refreshPipelineBadge(force = false) {
     const wait = lastPipeline === 'running' ? 20_000 : 60_000;
     if (!force && Date.now() - pipelineChecked < wait) return;
@@ -333,7 +335,6 @@ export function showCollaboration(
       // Errors stay visible in the pipeline view.
     }
   }
-  let lastPipeline: StatusKind | 'running' | undefined;
 
   async function load(quiet = false, force = false, created?: string) {
     const request = ++revision;

@@ -96,18 +96,41 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     } as Record<string, string>)[action] ?? 'git ' + action;
   }
 
-  function git(action: string, value = '') {
+  /** The file whose diff is open, and what the diff panel currently shows. */
+  let shown: string | undefined;
+  let drawnDiff = '';
+
+  function closeDiff() {
+    request++;
+    shown = undefined;
+    drawnDiff = '';
+    diff.hidden = true;
+    diff.replaceChildren();
+    for (const row of files.querySelectorAll<HTMLElement>('.file-row')) row.classList.remove('selected');
+  }
+
+  /** Reads the list again and keeps the open diff open. Nothing else is rebuilt, so nothing flashes. */
+  async function reloadChanges() {
+    await load();
+    if (!shown) return;
+    const row = files.querySelector<HTMLElement>('.file-row[data-file="' + CSS.escape(shown) + '"]');
+    if (row) await readDiff(shown, row.dataset.staged === 'true'); else closeDiff();
+  }
+
+  function git(action: string, value = '', push = false) {
     return run(async () => {
+      const finish = async () => { await reloadChanges(); refresh(); };
       await logGit(repo, gitCommand(action, value), 'git_action', { path: repo, action, value });
-      if (action.startsWith('commit') && settings().git.afterCommit === 'push') {
+      if (action.startsWith('commit')) drafts.delete(repo);
+      if (push) {
         try {
           await logGit(repo, 'git push', 'git_action', { path: repo, action: 'push', value: '' });
         } catch (error) {
-          refresh();
+          await finish();
           throw new Error('Commit creato, ma il push non è riuscito.\n' + error);
         }
       }
-      refresh();
+      await finish();
     });
   }
 
@@ -115,17 +138,17 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     const selected = ++request;
     const patch = await invoke<string>('read_worktree_diff', { path: repo, file, staged });
     if (request !== selected) return;
+    shown = file;
     for (const row of files.querySelectorAll<HTMLElement>('.file-row')) {
       row.classList.toggle('selected', row.dataset.file === file && row.dataset.staged === String(staged));
     }
+    // Same diff as on screen: keep it, with its scroll position.
+    const signature = JSON.stringify([file, staged, patch]);
+    if (signature === drawnDiff) return;
+    drawnDiff = signature;
     const header = node('div');
     header.className = 'detail-header';
-    const close = actionButton('', () => {
-      request++;
-      diff.hidden = true;
-      diff.replaceChildren();
-      for (const row of files.querySelectorAll<HTMLElement>('.file-row')) row.classList.remove('selected');
-    }, 'close');
+    const close = actionButton('', closeDiff, 'close');
     close.className = 'close-detail';
     close.setAttribute('aria-label', 'Chiudi diff');
     header.append(node('h3', file), close);
@@ -140,14 +163,14 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     for (let hunk = 0; hunk < count; hunk++) {
       hunks.append(actionButton('Aggiungi blocco ' + (hunk + 1), () => void run(async () => {
         await logGit(repo, 'git apply --cached · ' + file + ' · blocco ' + (hunk + 1), 'stage_hunk', { path: repo, file, expected: patch, hunk });
-        refresh();
+        await reloadChanges();
       })));
     }
   }
 
   async function load() {
     const status = await invoke<Changes>('read_changes', { path: repo });
-    const signature = JSON.stringify([status, localStorage.getItem('changes-tree'), settings().git.untracked]);
+    const signature = JSON.stringify([status, localStorage.getItem('changes-tree'), settings().git.untracked, settings().git.afterCommit]);
     if (signature === drawn) return;
     drawn = signature;
     files.replaceChildren();
@@ -218,7 +241,7 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
           await logGit(repo, gitCommand(stage ? 'stage' : 'unstage', entry.path), 'git_action', { path: repo, action: stage ? 'stage' : 'unstage', value: entry.path });
         }
       }
-      refresh();
+      await reloadChanges();
     });
     const stageCircle = (items: Entry[], label: string) => {
       const full = items.every(entry => entry.staged && !entry.unstaged);
@@ -348,17 +371,22 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     sign.onchange = () => localStorage.setItem('commit-sign', String(sign.checked));
     signLabel.append(sign, 'Firma commit');
     signLabel.title = 'Firma con la chiave GPG o SSH configurata in Git (git commit -S)';
-    const submit = actionButton('Commit', () => {
-      if (submit.disabled) return;
-      drafts.delete(repo);
-      void git(sign.checked ? 'commit_signed' : 'commit', commit.value);
-    }, 'commit');
+    const record = (push: boolean) => {
+      const button = actionButton(push ? 'Commit & Push' : 'Commit', () => {
+        if (!button.disabled) void git(sign.checked ? 'commit_signed' : 'commit', commit.value, push);
+      }, push ? 'push' : 'commit');
+      return button;
+    };
+    const only = record(false);
+    const andPush = record(true);
+    // The Git setting picks the highlighted button, which is also the Ctrl+Enter one.
+    const submit = settings().git.afterCommit === 'push' ? andPush : only;
     submit.classList.add('primary');
-    const update = () => { submit.disabled = !!conflicted.length || !stagedCount || !commit.value.trim(); };
+    const update = () => { only.disabled = andPush.disabled = !!conflicted.length || !stagedCount || !commit.value.trim(); };
     commit.oninput = () => { drafts.set(repo, commit.value); update(); };
     commit.onkeydown = event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); submit.click(); } };
     update();
-    foot.append(signLabel, submit);
+    foot.append(signLabel, only, andPush);
     box.append(head, field, foot);
     files.append(box);
   }
@@ -372,12 +400,13 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
   // Files committed or changed elsewhere (terminal, agent, other tool) must not linger in the list:
   // look again after Git operations, when the window regains focus, and every few seconds while visible.
   const typing = () => host.contains(document.activeElement) && document.activeElement instanceof HTMLTextAreaElement;
-  const quietRefresh = () => {
+  const reloadIfIdle = () => {
     if (!host.isConnected) { stop(); return; }
-    if (!panel.open || busy || document.hidden || !host.offsetParent || typing()) return;
-    void run(load);
+    if (panel.open && !busy && !typing()) void run(reloadChanges);
   };
-  const onOperation = (event: Event) => { if ((event as CustomEvent<string>).detail === repo) quietRefresh(); };
+  // Polling skips a hidden list; an operation updates it anyway, so it is current when shown.
+  const quietRefresh = () => { if (!document.hidden && (!host.isConnected || host.offsetParent)) reloadIfIdle(); };
+  const onOperation = (event: Event) => { if ((event as CustomEvent<string>).detail === repo) reloadIfIdle(); };
   const timer = window.setInterval(quietRefresh, 4000);
   function stop() {
     window.clearInterval(timer);

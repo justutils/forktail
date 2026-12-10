@@ -201,8 +201,8 @@ export function openSettings(initial: Section = 'appearance') {
           toggle(current.git.autoStash, checked => set(draft => { draft.git.autoStash = checked; }), 'Stash automatico nel Pull')),
         row('Conferma prima di Pull e Push', 'Se disattivata, i pulsanti della barra eseguono l’operazione senza mostrare l’anteprima.',
           toggle(current.git.confirmSync, checked => set(draft => { draft.git.confirmSync = checked; }), 'Conferma prima di Pull e Push')),
-        row('Dopo il commit', 'Con Push, ogni commit dalla vista Modifiche viene inviato subito al remoto.', segmented<'none' | 'push'>([
-          { value: 'none', label: 'Niente' }, { value: 'push', label: 'Push' },
+        row('Pulsante principale del commit', 'Quale pulsante è in evidenza nella vista Modifiche, e risponde a Ctrl+Invio.', segmented<'none' | 'push'>([
+          { value: 'none', label: 'Commit' }, { value: 'push', label: 'Commit & Push' },
         ], current.git.afterCommit, value => set(draft => { draft.git.afterCommit = value; }))),
         row('File non tracciati', 'Mostrali nell’elenco delle modifiche oppure nascondili.', segmented<'show' | 'hide'>([
           { value: 'show', label: 'Mostra' }, { value: 'hide', label: 'Nascondi' },

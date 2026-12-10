@@ -397,7 +397,11 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     });
     actions.append(...buttons);
     const basePicker = document.createElement('div');
-    detail.replaceChildren(header, actions, basePicker, tagPanel(repo, selection.sha, () => onCommitOperation(false)), squashPanel(repo, selection.sha, () => onCommitOperation(false)), filesTitle, files, diff, message);
+    // A new tag shows in the detail; a squash replaces the commit, so its detail closes.
+    detail.replaceChildren(header, actions, basePicker,
+      tagPanel(repo, selection.sha, () => { onCommitOperation(false); void selectCommit(selection); }),
+      squashPanel(repo, selection.sha, () => { onCommitOperation(false); close.click(); }),
+      filesTitle, files, diff, message);
 
     async function selectFile(file: string) {
       choose({ ...selection, file });
@@ -485,6 +489,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
   async function refreshHistory() {
     if (refreshing) { again = true; return; }
     refreshing = true;
+    forgetCatalog(repo);
     toolbar.refresh.disabled = true;
     toolbar.refresh.classList.add('spinning');
     const token = loadToken;

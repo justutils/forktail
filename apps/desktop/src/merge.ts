@@ -24,6 +24,12 @@ function operationName(operation: State['operation']) {
 
 let generation = 0;
 let stopWatching = () => {};
+let refreshCurrent = () => {};
+
+/** Brings the merge view and its banner up to date after an operation run elsewhere in the app. */
+export function refreshMerge() {
+  refreshCurrent();
+}
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '') {
   const node = document.createElement(tag);
@@ -45,6 +51,7 @@ function branchName(ref: string) {
 
 export function showMerge(host: HTMLElement, path: string | undefined, refreshHistory: () => void) {
   stopWatching();
+  refreshCurrent = () => {};
   const current = ++generation;
   host.replaceChildren();
   const banner = document.getElementById('operation-banner');
@@ -514,6 +521,16 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
     window.removeEventListener('focus', refreshOnFocus);
     document.removeEventListener('visibilitychange', refreshOnFocus);
   };
+
+  refreshCurrent = () => void guard(async () => {
+    const state = await updateStatus();
+    if (current !== generation) return;
+    const saved = localStorage.getItem(viewKey);
+    // An open conflict editor is left alone, with whatever is being typed in it.
+    if (state.status !== 'idle') { if (body.hidden || saved !== 'conflicts') await conflicts(); }
+    else if (saved === 'comparison') await comparison();
+    else showView();
+  });
 
   graph.hidden = true;
   void guard(async () => {

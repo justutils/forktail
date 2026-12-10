@@ -99,6 +99,8 @@ export function stashPanel(path: string, refresh: () => void, refreshChanges: ()
     void run(async () => {
       await logGit(path, 'git stash push' + (include.checked ? ' --include-untracked' : ''),
         'save_stash', { path, message: name.value, includeUntracked: include.checked });
+      name.value = '';
+      await load();
       refresh();
     });
   };
@@ -112,6 +114,7 @@ export function stashPanel(path: string, refresh: () => void, refreshChanges: ()
       await refreshChanges().catch(() => {});
       throw error;
     }
+    await load();
     refresh();
   });
   panel.ontoggle = () => {

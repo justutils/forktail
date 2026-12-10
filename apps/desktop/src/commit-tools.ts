@@ -77,6 +77,11 @@ export function showRecovery(host: HTMLElement, path: string | undefined, refres
   form.append(choices, branch, submit);
   panel.append(summary, status, form);
   host.append(panel);
+  // A rewrite saves a new recovery point: an open list follows.
+  document.addEventListener('git-operation', function onOperation(event: Event) {
+    if (!panel.isConnected) { document.removeEventListener('git-operation', onOperation); return; }
+    if ((event as CustomEvent<string>).detail === path && panel.open) panel.dispatchEvent(new Event('toggle'));
+  });
   panel.ontoggle = async () => {
     if (!panel.open) return;
     try {

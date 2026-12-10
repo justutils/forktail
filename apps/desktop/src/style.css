@@ -1238,7 +1238,8 @@ button.file-name small { color: var(--text-faint); font-size: calc(11.5 * var(--
 }
 .commit-foot { display: flex; align-items: center; gap: .6rem; }
 .commit-sign { display: inline-flex; align-items: center; gap: .45rem; margin-right: auto; color: var(--text-muted); cursor: pointer; }
-.commit-foot .primary { min-width: 8rem; height: 36px; font-size: calc(14 * var(--u)); }
+.commit-foot { flex-wrap: wrap; }
+.commit-foot button { min-width: 8rem; height: 36px; font-size: calc(14 * var(--u)); }
 button.file-name { align-items: center; }
 
 /* Delegation to an agent */

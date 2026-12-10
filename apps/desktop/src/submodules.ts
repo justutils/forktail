@@ -55,12 +55,21 @@ export function showSubmodules(
   const list = element('div');
   host.append(header, status, list);
   let busy = false;
+  /** What the list currently shows: an identical read is not redrawn. */
+  let drawn = '';
   void load();
+  document.addEventListener('git-operation', function onOperation(event: Event) {
+    if (request !== serial) { document.removeEventListener('git-operation', onOperation); return; }
+    if ((event as CustomEvent<string>).detail === path && !busy) void load();
+  });
 
   async function load() {
     try {
       const entries = await invoke<Submodule[]>('list_submodules', { path });
       if (request !== serial) return;
+      const signature = JSON.stringify(entries);
+      if (signature === drawn) return;
+      drawn = signature;
       const cards = entries.map(render);
       list.replaceChildren(...cards);
       if (!entries.length) status.textContent = 'Nessun submodule in questo worktree.';

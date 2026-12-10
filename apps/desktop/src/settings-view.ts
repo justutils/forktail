@@ -175,6 +175,8 @@ export function openSettings(initial: Section = 'appearance') {
       );
     } else if (section === 'behaviour') {
       rows.push(
+        row('Fetch alla selezione', 'Quando apri un repository scarica i riferimenti remoti, anche dei submodule.',
+          toggle(current.fetchOnOpen, checked => set(draft => { draft.fetchOnOpen = checked; }), 'Fetch alla selezione')),
         row('Fetch automatico', 'Aggiorna i riferimenti remoti in background per mostrare i commit da ricevere.', select(
           [['0', 'Disattivato'], ['5', 'Ogni 5 minuti'], ['15', 'Ogni 15 minuti'], ['30', 'Ogni 30 minuti']],
           String(current.autoFetch), value => set(draft => { draft.autoFetch = Number(value); }), 'Fetch automatico')),

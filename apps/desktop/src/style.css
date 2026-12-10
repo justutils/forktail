@@ -195,6 +195,12 @@ main { flex: 1; min-width: 0; }
   display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-sm); color: var(--text-muted);
 }
 .library-menu > summary:hover, .library-menu[open] > summary { background: var(--hover); color: var(--text); }
+/* The row menus appear on hover, the add button is always there. */
+.project-menu.library-menu > summary { opacity: 1; color: var(--text-muted); }
+.project-menu.library-menu > summary:hover, .project-menu.library-menu[open] > summary { color: var(--text); }
+#drop-overlay { position: fixed; inset: 8px; z-index: 50; display: grid; place-items: center; pointer-events: none; border: 2px dashed var(--accent); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+#drop-overlay[hidden] { display: none; }
+#drop-overlay p { margin: 0; padding: .6rem 1rem; border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); color: var(--text); font-weight: 600; }
 #projects > details { margin-bottom: .35rem; }
 #projects > details > summary {
   padding: .3rem .4rem; font-size: calc(11 * var(--u)); font-weight: 600; letter-spacing: .04em; color: var(--text-faint); text-transform: uppercase;
@@ -369,7 +375,11 @@ pre:empty { display: none; }
 .graph-lanes .commit-node { stroke: var(--bg); stroke-width: 1.5; }
 .graph-lanes .hollow-node { fill: var(--bg); }
 .graph-row[aria-pressed=true] .commit-node { stroke: #fff; stroke-width: 2; }
-.commit-description { display: flex; align-items: center; gap: .45rem; min-width: 0; overflow: hidden; }
+.commit-description { display: flex; align-items: center; gap: .45rem; min-width: 0; overflow: hidden; align-self: stretch; padding-left: .6rem; }
+.graph-header > :nth-child(2) { padding-left: .6rem; }
+/* Continuous bar before the text: commits to pull (green, like the pull badge) and to push (blue). */
+.graph-row[data-sync=incoming] .commit-description { box-shadow: inset 1.5px 0 var(--success); }
+.graph-row[data-sync=outgoing] .commit-description { box-shadow: inset 1.5px 0 var(--info); }
 .commit-subject, .commit-author, .commit-date { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .graph-merge .commit-subject { color: var(--text-muted); }
 .graph-row[aria-pressed=true] .commit-subject { color: inherit; }
@@ -1154,7 +1164,7 @@ button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger
 .conflict-side-head > div { display: grid; min-width: 0; line-height: 1.25; }
 .conflict-side-head small { color: var(--text-faint); font-size: calc(11 * var(--u)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conflict-side-head button { min-height: 26px; font-size: calc(12 * var(--u)); }
-.ours .conflict-side-head { box-shadow: inset 3px 0 var(--info); }
+.ours .conflict-side-head { box-shadow: inset 1.5px 0 var(--info); }
 .theirs .conflict-side-head { box-shadow: inset 3px 0 var(--purple); }
 .conflict-code { padding: .35rem 0; overflow-x: auto; }
 .ours .code-line.changed { background: color-mix(in srgb, var(--info) 13%, transparent); }
@@ -1319,10 +1329,11 @@ button.file-name { align-items: center; }
   font-size: calc(12.5 * var(--u)); font-weight: 400; line-height: 28px; text-align: left;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.submodule-tree > button > .ui-icon { width: 15px; height: 15px; margin-right: .5rem; vertical-align: -3px; color: var(--text-muted); }
+.submodule-tree > button > .ui-icon { width: 15px; height: 15px; margin-right: .5rem; vertical-align: -3px; }
+.submodule-tree > button > .ui-icon:not(.provider-logo) { color: var(--text-muted); }
 .submodule-tree > button > .provider-logo { fill: currentColor; stroke: none; }
 .submodule-tree > button:hover:not(:disabled) { background: var(--surface-2); border: 0; color: var(--text); }
-.submodule-tree > button:hover:not(:disabled) > .ui-icon { color: var(--text); }
+.submodule-tree > button:hover:not(:disabled) > .ui-icon:not(.provider-logo) { color: var(--text); }
 .submodule-tree > button:disabled { opacity: .45; font-style: italic; }
 .submodule-tree > button[aria-pressed=true], .submodule-tree > button[aria-current=true] { background: var(--active); color: var(--text); font-weight: 550; }
 
@@ -1392,7 +1403,8 @@ button.danger-solid:hover:not(:disabled) { filter: brightness(1.1); background: 
   font-size: calc(12.5 * var(--u)); font-weight: 400; line-height: 28px; text-align: left;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.submodule-entry > .ui-icon { width: 15px; height: 15px; margin-right: .5rem; vertical-align: -3px; color: var(--text-muted); }
+.submodule-entry > .ui-icon { width: 15px; height: 15px; margin-right: .5rem; vertical-align: -3px; }
+.submodule-entry > .ui-icon:not(.provider-logo) { color: var(--text-muted); }
 .submodule-entry > .provider-logo { fill: currentColor; stroke: none; }
 .submodule-entry:hover:not(:disabled) { background: var(--surface-2); border: 0; color: var(--text); }
 .submodule-entry:disabled { opacity: .45; font-style: italic; }
@@ -1569,4 +1581,15 @@ button.danger-solid:hover:not(:disabled) { filter: brightness(1.1); background: 
 .project-row.drop-before::after { top: -1px; }
 .project-row.drop-after::after { bottom: -1px; }
 :root[data-theme=light] .project-row.drop-before::after, :root[data-theme=light] .project-row.drop-after::after { background: rgb(0 0 0 / .18); }
-body.reordering, body.reordering * { cursor: grabbing !important; user-select: none; }
+/* Same line for whole groups. */
+#projects > details { position: relative; }
+#projects > details.dragging { opacity: .55; }
+#projects > details.drop-before::after, #projects > details.drop-after::after {
+  content: ''; position: absolute; left: 6px; right: 6px; height: 1px; background: rgb(255 255 255 / .2); pointer-events: none;
+}
+#projects > details.drop-before::after { top: -3px; }
+#projects > details.drop-after::after { bottom: -3px; }
+:root[data-theme=light] #projects > details.drop-before::after, :root[data-theme=light] #projects > details.drop-after::after { background: rgb(0 0 0 / .18); }
+/* The sidebar is dragged to reorder, so its text is never selected (WebKit needs the prefix). */
+#sidebar { -webkit-user-select: none; user-select: none; }
+body.reordering, body.reordering * { cursor: grabbing !important; -webkit-user-select: none !important; user-select: none !important; }

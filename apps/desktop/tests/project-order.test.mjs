@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { moveNear, sortedByName, withGroupOrder } from '../src/project-order.ts';
+import { moveNear, sortedByName, withGroupOrder, withGroupsOrder } from '../src/project-order.ts';
 
 test('moveNear puts the item before or after the target', () => {
   assert.deepEqual(moveNear(['a', 'b', 'c', 'd'], 'd', 'b', false), ['a', 'd', 'b', 'c']);
@@ -19,4 +19,9 @@ test('withGroupOrder keeps other groups in place', () => {
   ];
   const result = withGroupOrder(all, 'A', ['5', '1', '3']);
   assert.deepEqual(result.map(item => item.path), ['5', '2', '1', '4', '3']);
+});
+
+test('withGroupsOrder moves whole groups and keeps their inner order', () => {
+  const all = [{ path: '1', group: 'A' }, { path: '2', group: '' }, { path: '3', group: 'A' }, { path: '4', group: 'B' }];
+  assert.deepEqual(withGroupsOrder(all, ['B', 'A', '']).map(item => item.path), ['4', '1', '3', '2']);
 });

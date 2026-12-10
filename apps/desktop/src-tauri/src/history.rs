@@ -21,6 +21,10 @@ pub struct GraphPage {
     pub next: Option<usize>,
     /// Number of matching commits when a filter is active.
     pub total: Option<usize>,
+    /// Commits of this page that are on the current branch's upstream but not yet pulled.
+    pub incoming: Vec<String>,
+    /// Commits of this page that are on the current branch but not yet pushed.
+    pub outgoing: Vec<String>,
 }
 
 pub fn run_git(path: &Path, args: &[&str]) -> Result<String, String> {
@@ -144,6 +148,21 @@ fn parse_lines(output: &str) -> Vec<GraphLine> {
         .collect()
 }
 
+/// Splits the page's commits that differ between HEAD and its upstream into
+/// (incoming, outgoing). Both are empty without an upstream.
+fn unsynced(path: &Path, lines: &[GraphLine]) -> (Vec<String>, Vec<String>) {
+    let list = run_git(path, &["rev-list", "--left-right", "HEAD...@{upstream}"]).unwrap_or_default();
+    let shown: HashSet<&str> = lines.iter().map(|line| line.sha.as_str()).collect();
+    let side = |mark: char| -> Vec<String> {
+        list.lines()
+            .filter_map(|line| line.strip_prefix(mark))
+            .filter(|sha| shown.contains(sha))
+            .map(str::to_owned)
+            .collect()
+    };
+    (side('>'), side('<'))
+}
+
 pub fn graph(path: &Path, offset: usize, filter: &GraphFilter) -> Result<GraphPage, String> {
     let branch = run_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
         .map(|name| name.trim().to_owned())
@@ -216,6 +235,8 @@ pub fn graph(path: &Path, offset: usize, filter: &GraphFilter) -> Result<GraphPa
                 dirty,
                 next: None,
                 total: Some(0),
+                incoming: Vec::new(),
+                outgoing: Vec::new(),
             });
         }
     }
@@ -235,7 +256,10 @@ pub fn graph(path: &Path, offset: usize, filter: &GraphFilter) -> Result<GraphPa
         let mut lines = parse_lines(&run_git(path, &args)?);
         let next = (lines.len() > PAGE_SIZE).then(|| offset + PAGE_SIZE);
         lines.truncate(PAGE_SIZE);
+        let (incoming, outgoing) = unsynced(path, &lines);
         return Ok(GraphPage {
+            incoming,
+            outgoing,
             lines,
             branch,
             head,
@@ -305,7 +329,7 @@ pub fn graph(path: &Path, offset: usize, filter: &GraphFilter) -> Result<GraphPa
         }
         nearest[i] = found;
     }
-    let lines = page
+    let lines: Vec<GraphLine> = page
         .into_iter()
         .map(|mut line| {
             let mut parents: Vec<String> = Vec::new();
@@ -325,7 +349,10 @@ pub fn graph(path: &Path, offset: usize, filter: &GraphFilter) -> Result<GraphPa
             line
         })
         .collect();
+    let (incoming, outgoing) = unsynced(path, &lines);
     Ok(GraphPage {
+        incoming,
+        outgoing,
         lines,
         branch,
         head,

@@ -19,6 +19,8 @@ export type Settings = {
   terminalFont: string;
   /** Minutes between background fetches; 0 disables them. */
   autoFetch: number;
+  /** Fetch a repository and its submodules when it is selected. */
+  fetchOnOpen: boolean;
   /** View shown when switching to another repository. */
   openView: 'history' | 'work';
   git: GitSettings;
@@ -42,6 +44,7 @@ export const defaults: Settings = {
   codeSize: 12,
   terminalFont: '',
   autoFetch: 0,
+  fetchOnOpen: true,
   openView: 'history',
   git: gitDefaults,
   minimalBelow: 640,

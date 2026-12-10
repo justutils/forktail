@@ -14,7 +14,7 @@ import { confirmSync } from './sync-bar';
 import { backendFilter, forgetCatalog, hasFilter, historyToolbar } from './history-filter';
 
 type Line = { sha: string; parents: string[]; refs: string; subject: string; author: string; date: number };
-type Page = { lines: Line[]; branch: string; head: string | null; dirty: boolean; next: number | null; total: number | null };
+type Page = { lines: Line[]; branch: string; head: string | null; dirty: boolean; next: number | null; total: number | null; incoming: string[]; outgoing: string[] };
 
 const dateFormat = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -456,28 +456,60 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     }
   }
 
-  function reload() {
-    loadToken++;
+  /** Pages currently on screen, to redraw only when a new read differs. */
+  let drawn: Page[] = [];
+  let refreshing = false;
+  let again = false;
+
+  const read = (offset: number) => invoke<Page>('read_graph', { path: repo, offset, filter: backendFilter(toolbar.filter()) });
+
+  function clear() {
     place = createLayout();
     commits.clear();
     lanes = 1;
+    drawn = [];
     graph.replaceChildren(header);
+  }
+
+  function reload() {
+    loadToken++;
+    clear();
     summary.textContent = 'Caricamento…';
     void load(0);
   }
 
-  /** Reads the history again (new commits, tags, branches) keeping the scroll position. */
+  /**
+   * Reads the history again (new commits, tags, branches). Unchanged history is left untouched,
+   * so clicks are never lost; changed history is swapped in one step, keeping the scroll position.
+   */
   async function refreshHistory() {
-    const scroll = graph.scrollTop;
+    if (refreshing) { again = true; return; }
+    refreshing = true;
     toolbar.refresh.disabled = true;
     toolbar.refresh.classList.add('spinning');
-    reload();
     const token = loadToken;
-    // The first page is ready when the status message is cleared.
-    for (let wait = 0; wait < 100 && summary.textContent && token === loadToken; wait++) await new Promise(resolve => setTimeout(resolve, 50));
-    graph.scrollTop = scroll;
-    toolbar.refresh.disabled = false;
-    toolbar.refresh.classList.remove('spinning');
+    try {
+      const pages = [await read(0)];
+      for (let next = pages[0].next; next !== null && pages.length < drawn.length; next = pages[pages.length - 1].next) pages.push(await read(next));
+      // Dropped when the filter changed or more commits were loaded meanwhile.
+      const shorter = pages.length < drawn.length && pages[pages.length - 1].next !== null;
+      if (current !== generation || token !== loadToken || shorter) return;
+      if (JSON.stringify(pages) === JSON.stringify(drawn)) return;
+      const first = !drawn.length;
+      const scroll = graph.scrollTop;
+      loadToken++;
+      clear();
+      for (const page of pages) draw(page);
+      graph.scrollTop = scroll;
+      if (first && selected) void selectCommit(selected);
+    } catch (error) {
+      if (current === generation && token === loadToken) summary.textContent = String(error);
+    } finally {
+      refreshing = false;
+      toolbar.refresh.disabled = false;
+      toolbar.refresh.classList.remove('spinning');
+      if (again && current === generation) { again = false; void refreshHistory(); }
+    }
   }
   toolbar.refresh.onclick = () => void refreshHistory();
   // Any Git operation run from the app (commit, tag, branch, push…) updates the history, once per burst of operations.
@@ -487,7 +519,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     if ((event as CustomEvent<string>).detail !== repo) return;
     window.clearTimeout(pending);
     pending = window.setTimeout(() => {
-      if (current !== generation || toolbar.refresh.disabled) return;
+      if (current !== generation) return;
       // A hidden history (another view is open) is refreshed when it comes back.
       if (container.offsetParent) void refreshHistory(); else stale = true;
     }, 400);
@@ -508,90 +540,100 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
 
   async function load(offset: number) {
     const token = loadToken;
-    const filter = toolbar.filter();
     try {
-      const page = await invoke<Page>('read_graph', { path: repo, offset, filter: backendFilter(filter) });
+      const page = await read(offset);
       if (current !== generation || token !== loadToken) return;
-      targetBranch = page.branch;
-      setBranch(page.branch);
-      summary.textContent = '';
-      toolbar.showCount(page.total);
-      if (!offset && !page.lines.length) {
-        graph.append(cell('empty-state', hasFilter(filter) ? 'Nessun commit corrisponde ai filtri.' : 'Nessun commit.'));
-        return;
-      }
-      const rows: HTMLElement[] = [];
-      if (!offset && page.dirty && page.head && !hasFilter(filter)) {
-        const layout = place({ sha: '', parents: [page.head] });
-        const row = document.createElement('button');
-        row.className = 'graph-row graph-uncommitted';
-        row.append(renderRow(layout, { virtual: true }), cell('commit-subject', 'Modifiche non salvate'), cell('commit-date', ''), cell('commit-author', ''), cell('commit-hash', '*'));
-        row.title = 'Apri le modifiche locali';
-        row.onclick = () => document.dispatchEvent(new Event('show-working-copy'));
-        row.oncontextmenu = event => {
-          event.preventDefault();
-          showContextMenu(event.clientX, event.clientY, [
-            { label: 'Apri modifiche locali', icon: 'work', action: () => document.dispatchEvent(new Event('show-working-copy')) },
-          ]);
-        };
-        lanes = Math.max(lanes, layout.width);
-        rows.push(row);
-      }
-      for (const line of page.lines) {
-        const layout = place(line);
-        commits.set(line.sha, line);
-        lanes = Math.max(lanes, layout.width);
-        const sha = line.sha;
-        const row = document.createElement('button');
-        row.className = 'graph-row';
-        row.dataset.sha = sha;
-        row.setAttribute('aria-pressed', String(selected?.sha === sha));
-        const description = document.createElement('span');
-        description.className = 'commit-description';
-        if (line.refs) {
-          const refs = document.createElement('span');
-          refs.className = 'commit-refs';
-          const chips = refChips(line.refs);
-          for (const chip of chips) {
-            if (chip.dataset.kind !== 'tag') chip.style.setProperty('--c', laneColor(layout.color));
-            chip.oncontextmenu = event => refMenu(event, chip, line);
-            // The folded remote part (`│ origin`) has the remote branch menu.
-            for (const part of chip.querySelectorAll<HTMLElement>('.ref-remote')) part.oncontextmenu = event => refMenu(event, part, line);
-            chip.prepend(icon(chip.dataset.kind === 'tag' ? 'tag' : 'branch'));
-          }
-          refs.append(...chips);
-          description.append(refs);
-        }
-        description.append(cell('commit-subject', line.subject));
-        if (line.parents.length > 1) row.classList.add('graph-merge');
-        const date = new Date(line.date * 1000);
-        const when = cell('commit-date', line.date ? dateFormat.format(date) : '');
-        when.title = date.toLocaleString('it-IT');
-        row.append(
-          renderRow(layout, { head: sha === page.head, merge: line.parents.length > 1 }),
-          description, when, cell('commit-author', line.author), cell('commit-hash', sha.slice(0, 8)),
-        );
-        row.title = line.subject;
-        row.onclick = () => void selectCommit({ sha }, line.subject);
-        row.oncontextmenu = event => commitMenu(event, line, page.head);
-        rows.push(row);
-      }
-      graph.style.setProperty('--graph-width', Math.max(48, laneStep * lanes + 16) + 'px');
-      graph.append(...rows);
-      if (page.next !== null) {
-        const next = page.next;
-        const more = document.createElement('button');
-        more.textContent = 'Carica altri commit';
-        more.className = 'load-more';
-        more.onclick = () => {
-          more.remove();
-          void load(next);
-        };
-        graph.append(more);
-      }
+      draw(page);
       if (!offset && selected) void selectCommit(selected);
     } catch (error) {
       if (current === generation && token === loadToken) summary.textContent = String(error);
+    }
+  }
+
+  /** Appends one page of commits below those already shown. */
+  function draw(page: Page) {
+    const filter = toolbar.filter();
+    const first = !drawn.length;
+    drawn.push(page);
+    graph.querySelector('.load-more')?.remove();
+    targetBranch = page.branch;
+    setBranch(page.branch);
+    summary.textContent = '';
+    toolbar.showCount(page.total);
+    if (first && !page.lines.length) {
+      graph.append(cell('empty-state', hasFilter(filter) ? 'Nessun commit corrisponde ai filtri.' : 'Nessun commit.'));
+      return;
+    }
+    const rows: HTMLElement[] = [];
+    if (first && page.dirty && page.head && !hasFilter(filter)) {
+      const layout = place({ sha: '', parents: [page.head] });
+      const row = document.createElement('button');
+      row.className = 'graph-row graph-uncommitted';
+      row.append(renderRow(layout, { virtual: true }), cell('commit-subject', 'Modifiche non salvate'), cell('commit-date', ''), cell('commit-author', ''), cell('commit-hash', '*'));
+      row.title = 'Apri le modifiche locali';
+      row.onclick = () => document.dispatchEvent(new Event('show-working-copy'));
+      row.oncontextmenu = event => {
+        event.preventDefault();
+        showContextMenu(event.clientX, event.clientY, [
+          { label: 'Apri modifiche locali', icon: 'work', action: () => document.dispatchEvent(new Event('show-working-copy')) },
+        ]);
+      };
+      lanes = Math.max(lanes, layout.width);
+      rows.push(row);
+    }
+    for (const line of page.lines) {
+      const layout = place(line);
+      commits.set(line.sha, line);
+      lanes = Math.max(lanes, layout.width);
+      const sha = line.sha;
+      const row = document.createElement('button');
+      row.className = 'graph-row';
+      row.dataset.sha = sha;
+      row.setAttribute('aria-pressed', String(selected?.sha === sha));
+      const description = document.createElement('span');
+      description.className = 'commit-description';
+      if (line.refs) {
+        const refs = document.createElement('span');
+        refs.className = 'commit-refs';
+        const chips = refChips(line.refs);
+        for (const chip of chips) {
+          if (chip.dataset.kind !== 'tag') chip.style.setProperty('--c', laneColor(layout.color));
+          chip.oncontextmenu = event => refMenu(event, chip, line);
+          // The folded remote part (`│ origin`) has the remote branch menu.
+          for (const part of chip.querySelectorAll<HTMLElement>('.ref-remote')) part.oncontextmenu = event => refMenu(event, part, line);
+          chip.prepend(icon(chip.dataset.kind === 'tag' ? 'tag' : 'branch'));
+        }
+        refs.append(...chips);
+        description.append(refs);
+      }
+      description.append(cell('commit-subject', line.subject));
+      if (line.parents.length > 1) row.classList.add('graph-merge');
+      const date = new Date(line.date * 1000);
+      const when = cell('commit-date', line.date ? dateFormat.format(date) : '');
+      when.title = date.toLocaleString('it-IT');
+      row.append(
+        renderRow(layout, { head: sha === page.head, merge: line.parents.length > 1 }),
+        description, when, cell('commit-author', line.author), cell('commit-hash', sha.slice(0, 8)),
+      );
+      const sync = page.incoming.includes(sha) ? 'incoming' : page.outgoing.includes(sha) ? 'outgoing' : '';
+      if (sync) row.dataset.sync = sync;
+      row.title = line.subject + (sync === 'incoming' ? '\nSul remoto, non ancora scaricato' : sync === 'outgoing' ? '\nSolo in locale, non ancora pushato' : '');
+      row.onclick = () => void selectCommit({ sha }, line.subject);
+      row.oncontextmenu = event => commitMenu(event, line, page.head);
+      rows.push(row);
+    }
+    graph.style.setProperty('--graph-width', Math.max(48, laneStep * lanes + 16) + 'px');
+    graph.append(...rows);
+    if (page.next !== null) {
+      const next = page.next;
+      const more = document.createElement('button');
+      more.textContent = 'Carica altri commit';
+      more.className = 'load-more';
+      more.onclick = () => {
+        more.remove();
+        void load(next);
+      };
+      graph.append(more);
     }
   }
 

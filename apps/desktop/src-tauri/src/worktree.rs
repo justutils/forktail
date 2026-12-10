@@ -14,7 +14,7 @@ pub struct Changes {
     /// Files with unresolved conflicts; they are left out of the other lists.
     pub conflicted: Vec<String>,
     /// Two-letter `git status` code for every changed path (index, worktree).
-    pub codes: std::collections::HashMap<String, String>,
+    pub codes: std::collections::BTreeMap<String, String>,
 }
 
 pub fn changes(path: &Path) -> Result<Changes, String> {
@@ -105,6 +105,9 @@ pub fn action(path: &Path, action: &str, value: &str) -> Result<String, String> 
         }
         "fetch" if value.is_empty() => &["fetch"],
         "fetch" if value == "prune" => &["fetch", "--prune"],
+        // Also every initialized submodule, used when a repository is selected.
+        "fetch" if value == "all" => &["fetch", "--recurse-submodules=yes", "--jobs=4"],
+        "fetch" if value == "all-prune" => &["fetch", "--recurse-submodules=yes", "--jobs=4", "--prune"],
         "pull" if value.is_empty() || value == "ff" => &["pull", "--ff-only"],
         "pull" if value == "ff-autostash" => &["pull", "--ff-only", "--autostash"],
         "pull" if value == "rebase" => &["pull", "--rebase"],

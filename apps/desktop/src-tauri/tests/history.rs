@@ -130,3 +130,30 @@ fn filters_reconnect_matches_to_their_nearest_visible_ancestor() {
     assert!(graph(&path, 0, &bad_date).is_err());
     fs::remove_dir_all(path).unwrap();
 }
+
+#[test]
+fn history_marks_commits_to_pull_and_to_push() {
+    let base = std::env::temp_dir().join(format!("pd-history-sync-{}", std::process::id()));
+    let project = base.join("repo");
+    fs::create_dir_all(&project).unwrap();
+    let record = |message: &str| {
+        git(&project, &["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", message]);
+        let head = Command::new("git").current_dir(&project).args(["rev-parse", "HEAD"]).output().unwrap();
+        String::from_utf8_lossy(&head.stdout).trim().to_owned()
+    };
+    git(&project, &["init", "-q", "-b", "main"]);
+    record("Shared");
+    let page = graph(&project, 0, &GraphFilter::default()).unwrap();
+    assert!(page.incoming.is_empty() && page.outgoing.is_empty());
+
+    git(&project, &["switch", "-qc", "upstream"]);
+    let remote_only = record("Remote");
+    git(&project, &["switch", "-q", "main"]);
+    let local_only = record("Local");
+    git(&project, &["branch", "-q", "--set-upstream-to=upstream"]);
+
+    let page = graph(&project, 0, &GraphFilter::default()).unwrap();
+    assert_eq!(page.incoming, [remote_only]);
+    assert_eq!(page.outgoing, [local_only]);
+    fs::remove_dir_all(base).unwrap();
+}

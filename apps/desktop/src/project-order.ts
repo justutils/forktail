@@ -24,3 +24,8 @@ export function withGroupOrder<T extends { path: string; group: string }>(all: T
   const queue = order.map(path => byPath.get(path)).filter((item): item is T => !!item);
   return all.map(item => (item.group === group ? queue.shift() ?? item : item));
 }
+
+/** Full list with whole groups placed in the order of `groups`; inside a group nothing changes. */
+export function withGroupsOrder<T extends { group: string }>(all: T[], groups: string[]): T[] {
+  return [...all].sort((a, b) => groups.indexOf(a.group) - groups.indexOf(b.group));
+}

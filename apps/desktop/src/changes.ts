@@ -71,6 +71,8 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
   host.append(panel);
   let busy = false;
   let request = 0;
+  /** What the file list currently shows: an identical read is not redrawn, so clicks are never lost. */
+  let drawn = '';
 
   async function run(work: () => Promise<void>) {
     if (busy) return;
@@ -145,6 +147,9 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
 
   async function load() {
     const status = await invoke<Changes>('read_changes', { path: repo });
+    const signature = JSON.stringify([status, localStorage.getItem('changes-tree'), settings().git.untracked]);
+    if (signature === drawn) return;
+    drawn = signature;
     files.replaceChildren();
     const conflicted = status.conflicted ?? [];
     if (conflicted.length) {

@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { selectAll, selectedPaths } from './import-selection';
+import { planDrop, type Scan } from './drop-model';
+import { acceptDroppedFolders } from './drop-folder';
 import { showHistory } from './graph';
 import { agentSessions, selectAgent, showTerminal, type AgentSession } from './terminal';
 import { renderAgentAttention, renderAgentBadges } from './agent-badges';
@@ -10,7 +12,8 @@ import { showOutput } from './output';
 import { showRecovery } from './commit-tools';
 import { listWorktrees, showWorktrees } from './linked-worktrees';
 import { folderActions, openFolder } from './folder-actions';
-import { moveNear, sortedByName, withGroupOrder } from './project-order';
+import { fetchOnOpen } from './fetch-on-open';
+import { moveNear, sortedByName, withGroupOrder, withGroupsOrder } from './project-order';
 import { showMinimal } from './minimal';
 import { showCollaboration, selectCollaborationView } from './collaboration';
 import { showRollout } from './rollout';
@@ -389,7 +392,10 @@ async function removeProject(path: string) {
 
 /** Saves a new order for the repositories of one group; the other groups keep their places. */
 async function saveGroupOrder(group: string, order: string[]) {
-  const next = withGroupOrder(projects, group, order);
+  await saveOrder(withGroupOrder(projects, group, order));
+}
+
+async function saveOrder(next: Project[]) {
   try {
     projects = await invoke<Project[]>('reorder_projects', { order: next.map(project => project.path) });
   } catch (error) {
@@ -400,25 +406,30 @@ async function saveGroupOrder(group: string, order: string[]) {
 }
 
 /**
- * Drag a repository row up or down inside its group. Pointer based, so it also works where the
- * webview captures drag and drop for files. A click that ends a drag is swallowed.
+ * Drag `item` by its `handle` up or down among its siblings matching `selector`. Pointer based, so it also
+ * works where the webview captures drag and drop for files. A click that ends a drag is swallowed.
  */
-function dragToReorder(row: HTMLElement, handle: HTMLElement, group: HTMLElement, name: string, paths: string[]) {
+function dragToReorder(item: HTMLElement, handle: HTMLElement, selector: string, onDrop: (target: HTMLElement, after: boolean) => void) {
   handle.addEventListener('pointerdown', down => {
-    if (down.button !== 0 || paths.length < 2) return;
+    const control = (down.target as Element).closest('button');
+    // Buttons inside the handle (the A→Z one on a group) keep their own click.
+    if (down.button !== 0 || (control && control !== handle && handle.contains(control))) return;
+    const siblings = () => [...item.parentElement!.querySelectorAll<HTMLElement>(':scope > ' + selector)];
+    if (siblings().length < 2) return;
     const startY = down.clientY;
     let dragging = false;
     let target: HTMLElement | null = null;
     let after = false;
-    const rows = () => [...group.querySelectorAll<HTMLElement>(':scope > .project-row')];
-    const clear = () => { for (const each of rows()) each.classList.remove('drop-before', 'drop-after'); };
+    const clear = () => { for (const each of siblings()) each.classList.remove('drop-before', 'drop-after'); };
     const move = (event: PointerEvent) => {
       if (!dragging && Math.abs(event.clientY - startY) < 6) return;
-      if (!dragging) { dragging = true; row.classList.add('dragging'); document.body.classList.add('reordering'); }
+      if (!dragging) { dragging = true; item.classList.add('dragging'); document.body.classList.add('reordering'); }
+      // Nothing outside the sidebar gets selected while the pointer travels over it.
+      window.getSelection()?.removeAllRanges();
       clear();
       target = null;
-      for (const other of rows()) {
-        if (other === row) continue;
+      for (const other of siblings()) {
+        if (other === item) continue;
         const box = other.getBoundingClientRect();
         if (event.clientY >= box.top && event.clientY <= box.bottom) {
           target = other;
@@ -432,14 +443,15 @@ function dragToReorder(row: HTMLElement, handle: HTMLElement, group: HTMLElement
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', stop);
       window.removeEventListener('pointercancel', stop);
-      row.classList.remove('dragging');
+      item.classList.remove('dragging');
       document.body.classList.remove('reordering');
       clear();
       if (!dragging) return;
-      // The click that follows the drag must not select the repository.
-      window.addEventListener('click', event => { event.stopPropagation(); event.preventDefault(); }, { capture: true, once: true });
-      const to = target?.dataset.path;
-      if (to) void saveGroupOrder(name, moveNear(paths, row.dataset.path!, to, after));
+      // The click that follows the drag must not select the repository or fold the group.
+      const swallow = (event: Event) => { event.stopPropagation(); event.preventDefault(); };
+      window.addEventListener('click', swallow, { capture: true, once: true });
+      window.setTimeout(() => window.removeEventListener('click', swallow, { capture: true }));
+      if (target) onDrop(target, after);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', stop);
@@ -504,6 +516,9 @@ function renderProjects() {
       summary.append(sort);
     }
     details.append(summary);
+    details.dataset.group = name;
+    dragToReorder(details, summary, 'details', (target, after) =>
+      void saveOrder(withGroupsOrder(projects, moveNear([...grouped.keys()], groupName, target.dataset.group!, after))));
     for (const project of entries) {
       const row = document.createElement('div');
       row.className = 'project-row';
@@ -606,7 +621,8 @@ function renderProjects() {
       if (rootList === undefined) loadNestedSubmodules(savedTree);
       details.append(row, children);
       row.dataset.path = project.path;
-      dragToReorder(row, button, details, groupName, entries.map(entry => entry.path));
+      dragToReorder(row, button, '.project-row', (target, after) => void saveGroupOrder(groupName,
+        moveNear(entries.map(entry => entry.path), project.path, target.dataset.path!, after)));
       renderSubmoduleTree(children, savedTree, rootList ?? []);
     }
     nav.append(details);
@@ -745,6 +761,7 @@ function renderWorkspace(path?: string) {
   showWorkspaceView(workspaceView);
   showSyncBar(byId('sync-bar'), path, renderProjects);
   showSubmoduleContext(path);
+  fetchOnOpen(path);
   const tab = byId('submodules-tab');
   tab.hidden = true;
   showSubmodules(byId('submodules'), path, entry => { if (path) openSubmodule(entry, path); }, entries => {
@@ -892,6 +909,41 @@ async function run(action: () => Promise<void>) {
     renderDialog();
   }
 }
+
+/** Folders dragged into the window: same import as the dialog, without the steps when there is nothing to choose. */
+async function addDropped(folders: string[]) {
+  if (busy || dialog.open) return;
+  busy = true;
+  byId('app-error').textContent = '';
+  try {
+    const scans: Scan<Candidate>[] = await Promise.all(folders.map(async folder => ({
+      folder,
+      found: await invoke<Candidate[]>('scan_repositories', { folder }).catch(() => null),
+    })));
+    const { direct, nested, empty } = planDrop(scans);
+    if (direct.length) {
+      projects = await invoke('import_repositories', { paths: direct, group: '' });
+      active = direct[0];
+      localStorage.setItem('active-project', active);
+      renderProjects();
+    }
+    if (nested.length) {
+      showDialog('scan');
+      pathInput.value = folders[0];
+      candidates = nested;
+      checked = selectAll(candidates, false);
+      scanned = true;
+    } else if (empty.length) {
+      document.dispatchEvent(new CustomEvent('app-error', { detail: 'Nessun repository Git in: ' + empty.join(', ') }));
+    }
+  } catch (error) {
+    document.dispatchEvent(new CustomEvent('app-error', { detail: String(error) }));
+  } finally {
+    busy = false;
+    if (dialog.open) renderDialog();
+  }
+}
+acceptDroppedFolders(folders => void addDropped(folders));
 
 for (const button of document.querySelectorAll<HTMLButtonElement>('[data-mode]')) {
   button.onclick = () => {

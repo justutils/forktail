@@ -1350,6 +1350,18 @@ button.file-name { align-items: center; }
 
 /* Form dialogs (delete branch, create branch) */
 .form-dialog { width: min(460px, 92vw); }
+.remotes-dialog { width: min(540px, 92vw); }
+.remotes-dialog.busy { cursor: progress; }
+.remotes-dialog.busy .remotes-body { pointer-events: none; opacity: .6; }
+.remotes-dialog .branch-error:empty { display: none; }
+.remotes-body { margin-top: .6rem; }
+.remote-list { display: grid; gap: .5rem; }
+.remote-row { display: flex; align-items: center; gap: .35rem; padding: .55rem .7rem; border: 1px solid var(--border); border-radius: var(--radius); }
+.remote-text { flex: 1; min-width: 0; display: grid; gap: .2rem; }
+.remote-title { display: flex; align-items: center; gap: .55rem; }
+.remote-used { color: var(--success); font-size: calc(11.5 * var(--u)); }
+.remote-follow { height: 20px; min-height: 0; padding: 0 .45rem; border: 1px solid var(--border-strong); background: transparent; color: var(--text-muted); font-size: calc(11 * var(--u)); font-weight: 500; }
+.remote-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: calc(11.5 * var(--u)); }
 .form-dialog form { display: grid; gap: .7rem; }
 .form-dialog label:not(.form-check) { margin-top: 0; }
 .form-text { color: var(--text-muted); font-size: calc(12.5 * var(--u)); line-height: 1.5; }

@@ -12,6 +12,7 @@ pub mod minimal_sync;
 pub mod projects;
 pub mod recovery;
 pub mod refs;
+pub mod remotes;
 pub mod stash;
 pub mod terminal;
 pub mod worktree;
@@ -504,6 +505,35 @@ async fn read_branch_info(path: PathBuf, name: String) -> Result<refs::BranchInf
     tauri::async_runtime::spawn_blocking(move || refs::branch_info(&path, &name))
         .await
         .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn read_remotes(path: PathBuf) -> Result<remotes::Remotes, String> {
+    tauri::async_runtime::spawn_blocking(move || remotes::list(&path))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn remote_action(
+    app: tauri::AppHandle,
+    path: PathBuf,
+    action: String,
+    name: String,
+    fields: Option<remotes::RemoteFields>,
+) -> Result<String, String> {
+    mutate(app, path, move |path| {
+        let fields = fields.unwrap_or_default();
+        match action.as_str() {
+            "add" => remotes::add(path, &fields),
+            "update" => remotes::update(path, &name, &fields),
+            "remove" => remotes::remove(path, &name),
+            "fetch" => remotes::fetch(path, &name),
+            "set_upstream" => remotes::set_upstream(path, &name),
+            _ => Err("Operazione non valida.".into()),
+        }
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1085,6 +1115,8 @@ pub fn run() {
             detect_ai_providers,
             suggest_commit_message,
             ref_action,
+            read_remotes,
+            remote_action,
             read_branch_info,
             preview_history_edit,
             apply_history_edit,

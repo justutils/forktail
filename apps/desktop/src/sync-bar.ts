@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { icon, type Icon } from './icons';
 import { logGit } from './output';
 import { syncSheet, type SheetFile } from './sync-sheet';
+import { showRemotes } from './remotes';
 import { settings } from './settings';
 import { fetchCommand, fetchValue, pullCommand, pullDescription, pullValue } from './git-options';
 
@@ -251,7 +252,12 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
     input.onkeydown = event => { if (event.key === 'Enter' && input.value.trim()) create.click(); };
     const form = element('div', 'branch-create');
     form.append(input, create);
-    panel.replaceChildren(element('h4', '', 'Branch locali'), list, element('div', 'menu-separator'), form, message);
+    const remotes = element('button', 'branch-item');
+    remotes.type = 'button';
+    remotes.append(icon('settings'), element('span', '', 'Gestisci remote…'));
+    remotes.onclick = () => { menu.open = false; showRemotes(repo); };
+    panel.replaceChildren(element('h4', '', 'Branch locali'), list, element('div', 'menu-separator'), form, message,
+      element('div', 'menu-separator'), remotes);
     try {
       const refs = await invoke<string[]>('list_branches', { path: repo });
       const branches = refs.filter(ref => ref.startsWith('refs/heads/')).map(ref => ref.slice('refs/heads/'.length));

@@ -2,6 +2,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { icon, type Icon } from './icons';
 import { logGit } from './output';
 import { askForm } from './context-menu';
+import { showProviderRepositorySettings, canManageProvider } from './provider-repository-settings';
+import { showPublishRepository } from './publish-repository';
 import { maskedUrl } from './remotes-model';
 
 type Remote = { name: string; url: string; push_url: string | null };
@@ -140,12 +142,22 @@ export function showRemotes(repo: string) {
       if (remote.push_url) text.append(element('code', 'remote-url', 'push: ' + maskedUrl(remote.push_url)));
       row.append(text, iconButton('edit', 'Modifica ' + remote.name, () => edit(remote)),
         iconButton('remove', 'Rimuovi ' + remote.name, () => void remove(remote)));
+      if (canManageProvider(remote.url)) {
+        const settings = iconButton('settings', 'Impostazioni sul provider', () => showProviderRepositorySettings(repo, remote.name, render));
+        row.insertBefore(settings, row.lastElementChild);
+      }
       list.append(row);
     }
     if (!state.remotes.length) list.append(element('p', 'form-text', 'Nessun remote: questo repository esiste solo su questo computer.'));
     const add = button('Aggiungi remote', () => edit());
     add.prepend(icon('plus'));
     const footer = element('div', 'dialog-footer');
+    if (!state.remotes.length) {
+      footer.append(button('Pubblica repository', () => {
+        dialog.close();
+        showPublishRepository(repo);
+      }));
+    }
     footer.append(add, button('Chiudi', () => dialog.close(), 'primary'));
     body.replaceChildren(list, footer);
   }

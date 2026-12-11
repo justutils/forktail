@@ -160,6 +160,47 @@ async fn list_provider_repositories(app: tauri::AppHandle, provider: String) -> 
     .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+async fn publication_destinations(path: PathBuf, provider: String) -> Result<provider_repos::Destinations, String> {
+    tauri::async_runtime::spawn_blocking(move || provider_repos::destinations(&path, &provider))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn publication_projects(owner: String) -> Result<Vec<provider_repos::Destination>, String> {
+    tauri::async_runtime::spawn_blocking(move || provider_repos::projects(&owner))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn publish_repository(path: PathBuf, draft: provider_repos::Publication) -> Result<provider_repos::PublicationResult, String> {
+    tauri::async_runtime::spawn_blocking(move || provider_repos::publish(&path, draft))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn retry_publication_push(path: PathBuf, url: String, branch: String, sha: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || provider_repos::retry_push(&path, &url, &branch, &sha))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn read_provider_repository(path: PathBuf, remote: String) -> Result<provider_repos::RemoteSettings, String> {
+    tauri::async_runtime::spawn_blocking(move || provider_repos::settings(&path, &remote))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn manage_provider_repository(
+    path: PathBuf,
+    remote: String,
+    expected: provider_repos::RemoteSettings,
+    change: provider_repos::RemoteChange,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || provider_repos::manage(&path, &remote, expected, change))
+        .await.map_err(|error| error.to_string())?
+}
+
 /// Clones one repository inside `folder` (or reuses it if already there) and registers it.
 #[tauri::command]
 async fn clone_provider_repository(
@@ -1177,6 +1218,12 @@ pub fn run() {
             reorder_projects,
             clone_repository,
             list_provider_repositories,
+            publication_destinations,
+            publication_projects,
+            publish_repository,
+            retry_publication_push,
+            read_provider_repository,
+            manage_provider_repository,
             clone_provider_repository,
             initialize_repository,
             read_graph,

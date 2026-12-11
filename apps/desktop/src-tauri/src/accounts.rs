@@ -176,9 +176,34 @@ fn interpret(status: u16, body: &str) -> Check {
 
 /// Authenticated GET on a provider API: status code and body. The credential goes through stdin.
 pub(crate) fn get(url: &str, credential: &Credential) -> Result<(u16, String), String> {
+    request(url, credential, None)
+}
+
+pub(crate) fn publication_credential(provider: Provider) -> Option<Credential> {
+    if provider == Provider::GitHub && let Some(credential) = from_gh() {
+        return Some(credential);
+    }
+    resolve(provider)
+}
+
+pub(crate) fn request(url: &str, credential: &Credential, payload: Option<&Value>) -> Result<(u16, String), String> {
+    request_method(if payload.is_some() { "POST" } else { "GET" }, url, credential, payload)
+}
+
+pub(crate) fn request_method(method: &str, url: &str, credential: &Credential, payload: Option<&Value>) -> Result<(u16, String), String> {
     let run = || -> std::io::Result<String> {
-        let mut child = Command::new("curl")
-            .args(["--disable", "--silent", "--max-time", "20", "--max-filesize", "16777216", "--proto", "=https"])
+        let mut command = Command::new("curl");
+        command.args(["--request", method]);
+        let body = if let Some(payload) = payload {
+            let mut file = tempfile::NamedTempFile::new()?;
+            serde_json::to_writer(&mut file, payload)?;
+            command.args(["--header", "Content-Type: application/json", "--data-binary"])
+                .arg(format!("@{}", file.path().display()));
+            Some(file)
+        } else {
+            None
+        };
+        let mut child = command.args(["--disable", "--silent", "--max-time", "20", "--max-filesize", "16777216", "--proto", "=https"])
             .args(["--user-agent", "Forktail", "--write-out", "\n%{http_code}", "--config", "-", url])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -187,7 +212,9 @@ pub(crate) fn get(url: &str, credential: &Credential) -> Result<(u16, String), S
         if let Some(mut stdin) = child.stdin.take() {
             writeln!(stdin, "{}", credential.curl_config())?;
         }
-        Ok(String::from_utf8_lossy(&child.wait_with_output()?.stdout).into_owned())
+        let output = child.wait_with_output()?;
+        drop(body);
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     };
     let output = run().map_err(|error| format!("Impossibile avviare curl: {error}"))?;
     let (body, status) = output.rsplit_once('\n').unwrap_or(("", &output));

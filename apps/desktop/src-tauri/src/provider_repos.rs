@@ -279,3 +279,9 @@ mod tests {
         assert_eq!(workspace_slug(&json!({"slug": "other"})), "other");
     }
 }
+
+mod publication;
+pub use publication::{destinations, projects, publish, retry_push, Destination, Destinations, Publication, PublicationResult};
+
+mod management;
+pub use management::{manage, settings, RemoteChange, RemoteSettings};

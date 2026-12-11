@@ -164,7 +164,7 @@ type FormOptions = {
   text?: string;
   /** Warning shown in evidence, e.g. what would be lost. */
   warning?: string;
-  input?: { label: string; placeholder?: string; value?: string };
+  input?: { label: string; placeholder?: string; value?: string; match?: string };
   checks?: FormCheck[];
   confirm: string;
   danger?: boolean;
@@ -182,7 +182,11 @@ export function askForm(options: FormOptions) {
     const heading = document.createElement('h2');
     heading.textContent = options.title;
     form.append(heading);
-    if (options.text) form.append(Object.assign(document.createElement('p'), { className: 'form-text', textContent: options.text }));
+    if (options.text) {
+      const text = Object.assign(document.createElement('p'), { className: 'form-text', textContent: options.text });
+      text.style.whiteSpace = 'pre-line';
+      form.append(text);
+    }
     if (options.warning) form.append(Object.assign(document.createElement('p'), { className: 'form-warning', textContent: options.warning }));
     let input: HTMLInputElement | undefined;
     if (options.input) {
@@ -224,7 +228,9 @@ export function askForm(options: FormOptions) {
     document.body.append(dialog);
     const update = () => {
       const missing = (options.checks ?? []).some(check => check.required && !boxes.get(check.key)!.checked);
-      confirm.disabled = missing || (!!input && !input.value.trim());
+      const value = input?.value.trim();
+      const expected = options.input?.match;
+      confirm.disabled = missing || (!!input && (!value || (expected !== undefined && value !== expected)));
     };
     form.oninput = update;
     form.onchange = update;

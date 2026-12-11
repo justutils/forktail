@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { mascotPose } from './mascot';
 import { selectAll, selectedPaths } from './import-selection';
 import { planDrop, type Scan } from './drop-model';
 import { acceptDroppedFolders } from './drop-folder';
@@ -1050,6 +1051,9 @@ const refreshPending = () => void refreshPendingWorktrees();
 window.addEventListener('focus', refreshPending);
 document.addEventListener('visibilitychange', refreshPending);
 window.setInterval(refreshPending, 2500);
+
+const appMascot = document.querySelector<HTMLImageElement>('#app-mascot');
+if (appMascot) appMascot.src = `/forktail/${mascotPose()}.png`;
 
 void invoke<Project[]>('list_projects').then(result => {
   projects = result;

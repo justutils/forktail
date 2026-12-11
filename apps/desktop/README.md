@@ -1,4 +1,4 @@
-# Progressive Delivery desktop
+# Forktail desktop
 
 Prima versione Linux del client Git. Richiede Git, Node.js, Rust e le dipendenze Linux di Tauri, fra cui WebKitGTK 4.1. Il selettore grafico usa Zenity quando disponibile. Puoi anche inserire direttamente il percorso.
 

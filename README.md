@@ -1,6 +1,6 @@
 # Progressive delivery
 
-Monorepo for a **desktop Git client**, release workflow alignment, and operational knowledge for progressive deployments. The first client targets Linux. See the [desktop README](apps/desktop/README.md) for local setup.
+Monorepo for **Forktail**, a desktop Git client, release workflow alignment, and operational knowledge for progressive deployments. The first client targets Linux. See the [desktop README](apps/desktop/README.md) for local setup.
 
 ## Product positioning
 

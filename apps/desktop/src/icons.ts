@@ -14,10 +14,11 @@ import {
   Ellipsis, FolderGit2, Sparkles, Terminal, X, GitBranch, ArrowDownToLine, ArrowUpFromLine,
   RefreshCw, Minus, GitCommitHorizontal, Tag, Search, ListFilter, User, Calendar, File, MessageSquare,
   ArrowUp, ArrowDown, Undo2, Redo2, Trash2, RotateCcw, GripVertical, Combine, Pencil, Lock,
-  Settings, Palette, Type, SlidersHorizontal, Cpu, Sun, Moon, Monitor, Check, Folder, ChevronDown, GitPullRequest, Copy, ArrowDownAZ,
+  Settings, Palette, Type, SlidersHorizontal, Cpu, Sun, Moon, Monitor, Check, Folder, ChevronDown, GitPullRequest, Copy, ArrowDownAZ, TriangleAlert,
 } from 'lucide';
 
 const glyphs = {
+  alert: TriangleAlert,
   history: GitFork,
   pullRequest: GitPullRequest,
   work: FileDiff,

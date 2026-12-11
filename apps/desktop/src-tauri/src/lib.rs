@@ -12,6 +12,7 @@ pub mod linked_worktrees;
 pub mod merge;
 pub mod minimal_sync;
 pub mod projects;
+pub mod provider_repos;
 pub mod recovery;
 pub mod refs;
 pub mod remotes;
@@ -80,6 +81,20 @@ fn import_repositories(
 }
 
 #[tauri::command]
+fn relocate_project(
+    state: tauri::State<'_, Registry>,
+    path: PathBuf,
+    folder: PathBuf,
+) -> Result<(Vec<Project>, PathBuf), String> {
+    let (projects, found) = projects::relocate_project(
+        &state.0.lock().map_err(|error| error.to_string())?,
+        &path,
+        &folder,
+    )?;
+    Ok((projects::refresh_providers(projects), found))
+}
+
+#[tauri::command]
 fn move_project(
     state: tauri::State<'_, Registry>,
     path: PathBuf,
@@ -125,6 +140,39 @@ async fn clone_repository(
             return Err(String::from_utf8_lossy(&result.stderr).into_owned());
         }
         import_repositories(app.state(), vec![destination], group)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn registry(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app.state::<Registry>().0.lock().map_err(|error| error.to_string())?.clone())
+}
+
+#[tauri::command]
+async fn list_provider_repositories(app: tauri::AppHandle, provider: String) -> Result<provider_repos::Listing, String> {
+    let store = registry(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths: Vec<PathBuf> = projects::list_projects(&store)?.into_iter().map(|project| project.path).collect();
+        provider_repos::list(&provider, &paths)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Clones one repository inside `folder` (or reuses it if already there) and registers it.
+#[tauri::command]
+async fn clone_provider_repository(
+    app: tauri::AppHandle,
+    url: String,
+    folder: PathBuf,
+    group: String,
+) -> Result<(Vec<Project>, PathBuf), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = provider_repos::clone(&url, &folder)?;
+        let target = target.canonicalize().map_err(|error| error.to_string())?;
+        let projects = import_repositories(app.state(), vec![target.clone()], group)?;
+        Ok((projects, target))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -559,6 +607,13 @@ async fn remove_account(provider: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || accounts::remove(&provider))
         .await
         .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn missing_folders(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
+    tauri::async_runtime::spawn_blocking(move || projects::missing(paths))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -1118,8 +1173,11 @@ pub fn run() {
             scan_repositories,
             import_repositories,
             move_project,
+            relocate_project,
             reorder_projects,
             clone_repository,
+            list_provider_repositories,
+            clone_provider_repository,
             initialize_repository,
             read_graph,
             list_authors,
@@ -1170,6 +1228,7 @@ pub fn run() {
             suggest_commit_message,
             ref_action,
             read_remotes,
+            missing_folders,
             read_accounts,
             read_identity,
             save_identity,

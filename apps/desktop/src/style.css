@@ -110,7 +110,8 @@ details[open]:not(.project-menu, .library-menu, .agent-session-menu, .minimal-me
   height: 46px; padding: 0 .65rem; background: var(--surface); border-bottom: 1px solid var(--border);
 }
 .header-side { display: flex; align-items: center; gap: .45rem; min-width: 0; }
-.header-end { justify-content: flex-end; }
+/* Stays in the right column even when the sync bar is empty and takes no cell. */
+.header-end { justify-content: flex-end; grid-column: 3; }
 .header-title { display: flex; align-items: center; gap: .5rem; min-width: 0; margin-left: .2rem; }
 .header-title strong { font-size: calc(14 * var(--u)); font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .header-icon { width: 30px; min-height: 30px; padding: 0; border-color: transparent; background: transparent; color: var(--text-muted); border-radius: 8px; }
@@ -291,6 +292,19 @@ main { flex: 1; min-width: 0; }
 
 /* ───────────── Repository workspace ───────────── */
 .repository-workspace { display: flex; flex-direction: column; overflow: hidden; background: var(--bg); }
+/* A repository whose folder is gone shows only the explanation. */
+.repository-workspace.missing > :not(#missing-folder) { display: none !important; }
+#missing-folder { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .6rem; padding: 2rem; text-align: center; }
+#missing-folder[hidden] { display: none; }
+#missing-folder h2 { margin: 0; font-size: calc(16 * var(--u)); }
+#missing-folder code { max-width: 100%; overflow-wrap: anywhere; color: var(--text-muted); }
+#missing-folder p { max-width: 34rem; margin: 0; color: var(--text-muted); line-height: 1.5; }
+#missing-folder .missing-mark .ui-icon { width: 34px; height: 34px; }
+#missing-folder .missing-error { color: var(--danger); }
+#missing-folder .missing-error:empty { display: none; }
+#missing-folder .actions { flex-wrap: wrap; justify-content: center; }
+.missing-mark { display: inline-flex; align-items: center; gap: .35rem; color: var(--warning); }
+.project-row.missing .project-name { color: var(--text-faint); }
 .repository-toolbar {
   flex-shrink: 0; display: flex; flex-direction: column; gap: .4rem;
   padding: .5rem 1.1rem; background: var(--surface); border-bottom: 1px solid var(--border);
@@ -1364,6 +1378,26 @@ button.file-name { align-items: center; }
 
 /* Form dialogs (delete branch, create branch) */
 .form-dialog { width: min(460px, 92vw); }
+.prompt-dialog.provider-import { width: min(680px, 94vw); }
+.provider-import .import-body { display: grid; gap: .7rem; margin-top: .6rem; min-width: 0; }
+.import-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.import-tools input[type=search] { flex: 1 1 10rem; min-width: 0; }
+.provider-import label.import-only { display: inline-flex; align-items: center; gap: .45rem; margin: 0; }
+.import-list { height: min(18rem, 38vh); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.import-list > p { padding: .6rem .7rem; margin: 0; }
+.provider-import label.import-row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, auto); align-items: center; gap: .6rem; margin: 0; padding: .35rem .7rem; color: var(--text); font-size: calc(13 * var(--u)); }
+.import-row:hover { background: var(--hover); }
+.provider-import .import-row input { width: 15px; height: 15px; min-height: 0; margin: 0; }
+.import-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.import-detail { max-width: 22rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); }
+.import-detail.done { color: var(--success); }
+.import-detail.error { color: var(--danger); white-space: normal; overflow-wrap: anywhere; }
+.import-settings { display: grid; gap: .5rem; }
+.provider-import label.import-field { display: grid; grid-template-columns: 11rem minmax(0, 1fr); align-items: center; gap: .6rem; margin: 0; }
+.import-field .folder input { flex: 1; min-width: 0; }
+.provider-import .branch-error:empty { display: none; }
+.provider-import .switch input { height: 100%; }
+.import-tools select { width: auto; }
 .remotes-dialog { width: min(540px, 92vw); }
 .remotes-dialog.busy { cursor: progress; }
 .remotes-dialog.busy .remotes-body { pointer-events: none; opacity: .6; }
@@ -1607,6 +1641,9 @@ button.danger-solid:hover:not(:disabled) { filter: brightness(1.1); background: 
 .project-row.drop-before::after { top: -1px; }
 .project-row.drop-after::after { bottom: -1px; }
 :root[data-theme=light] .project-row.drop-before::after, :root[data-theme=light] .project-row.drop-after::after { background: rgb(0 0 0 / .18); }
+/* A group name under the dragged repository. */
+#projects summary.drop-into { background: rgb(255 255 255 / .07); border-radius: var(--radius); }
+:root[data-theme=light] #projects summary.drop-into { background: rgb(0 0 0 / .06); }
 /* Same line for whole groups. */
 #projects > details { position: relative; }
 #projects > details.dragging { opacity: .55; }

@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::projects::{import_projects, reorder_projects, scan_repositories};
+use progressive_delivery_desktop::projects::{import_projects, missing, relocate_project, reorder_projects, scan_repositories};
 use std::{fs, process::Command};
 
 #[test]
@@ -130,5 +130,42 @@ fn projects_can_be_reordered_but_not_changed() {
     assert!(reorder_projects(&store, &[order[0].clone(), order[1].clone(), base.join("x")]).is_err());
     let again = reorder_projects(&store, &order).unwrap();
     assert_eq!(again.len(), 3);
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn folders_that_are_gone_or_no_longer_repositories_are_missing() {
+    let base = std::env::temp_dir().join(format!("pd-missing-{}", std::process::id()));
+    let repo = base.join("repo");
+    let plain = base.join("plain");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    fs::create_dir_all(&plain).unwrap();
+    let gone = base.join("gone");
+    assert_eq!(missing(vec![repo.clone(), plain.clone(), gone.clone()]), [plain, gone]);
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn a_moved_repository_keeps_its_group_and_place() {
+    let base = std::env::temp_dir().join(format!("pd-relocate-{}", std::process::id()));
+    let store = base.join("state/projects.json");
+    let mut paths = Vec::new();
+    for name in ["first", "second"] {
+        let repo = base.join(name);
+        fs::create_dir_all(&repo).unwrap();
+        assert!(Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
+        paths.push(repo.canonicalize().unwrap());
+    }
+    import_projects(&store, paths.clone(), "Lavoro").unwrap();
+    let moved = base.join("renamed");
+    fs::rename(&paths[0], &moved).unwrap();
+
+    // Not a repository, or already listed: nothing changes.
+    assert!(relocate_project(&store, &paths[0], &base).is_err());
+    assert!(relocate_project(&store, &paths[0], &paths[1]).is_err());
+    let (projects, found) = relocate_project(&store, &paths[0], &moved).unwrap();
+    assert_eq!(found, moved.canonicalize().unwrap());
+    assert_eq!((projects[0].path.clone(), projects[0].name.as_str(), projects[0].group.as_str()), (found, "renamed", "Lavoro"));
+    assert_eq!(projects[1].path, paths[1]);
     fs::remove_dir_all(base).unwrap();
 }

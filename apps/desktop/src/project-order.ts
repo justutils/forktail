@@ -29,3 +29,21 @@ export function withGroupOrder<T extends { path: string; group: string }>(all: T
 export function withGroupsOrder<T extends { group: string }>(all: T[], groups: string[]): T[] {
   return [...all].sort((a, b) => groups.indexOf(a.group) - groups.indexOf(b.group));
 }
+
+/**
+ * Full list with `path` moved into `group`, before or after `target` (at the end of the group without one).
+ * Groups keep their order; one left empty disappears.
+ */
+export function moveToGroup<T extends { path: string; group: string }>(all: T[], path: string, group: string, target?: string, after = false): T[] {
+  const moved = all.find(item => item.path === path);
+  if (!moved || target === path) return all;
+  const groups = [...new Set(all.map(item => item.group))];
+  const rest = all.filter(item => item !== moved);
+  let at = rest.findIndex(item => item.path === target);
+  if (at < 0) {
+    const last = rest.map(item => item.group).lastIndexOf(group);
+    at = last < 0 ? rest.length : last + 1;
+  } else if (after) at++;
+  rest.splice(at, 0, { ...moved, group });
+  return withGroupsOrder(rest, groups);
+}

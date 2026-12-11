@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { mascotPose } from './mascot';
 import { selectAll, selectedPaths } from './import-selection';
 import { planDrop, type Scan } from './drop-model';
+import { showProviderImport } from './provider-import';
 import { acceptDroppedFolders } from './drop-folder';
 import { showHistory } from './graph';
 import { agentSessions, selectAgent, showTerminal, type AgentSession } from './terminal';
@@ -14,7 +15,7 @@ import { showRecovery } from './commit-tools';
 import { listWorktrees, showWorktrees } from './linked-worktrees';
 import { folderActions, openFolder } from './folder-actions';
 import { fetchOnOpen } from './fetch-on-open';
-import { moveNear, sortedByName, withGroupOrder, withGroupsOrder } from './project-order';
+import { moveNear, moveToGroup, sortedByName, withGroupOrder, withGroupsOrder } from './project-order';
 import { showMinimal } from './minimal';
 import { showCollaboration, selectCollaborationView } from './collaboration';
 import { showRollout } from './rollout';
@@ -382,6 +383,87 @@ onSettingsChange(current => {
   relayout = window.setTimeout(() => { if (!minimal) renderWorkspace(activeWorktree); }, 250);
 });
 
+/** Registered folders that are currently gone: marked in the list and never opened. */
+let missing = new Set<string>();
+
+async function findMissing() {
+  return new Set(await invoke<string[]>('missing_folders', { paths: projects.map(project => project.path) }));
+}
+
+/** Redraws when a folder disappears or comes back, e.g. deleted from the terminal or a disk plugged in. */
+async function checkFolders() {
+  const found = await findMissing().catch(() => missing);
+  if (found.size === missing.size && [...found].every(path => missing.has(path))) return;
+  missing = found;
+  renderProjects();
+}
+window.addEventListener('focus', () => void checkFolders());
+window.setInterval(() => { if (!document.hidden) void checkFolders(); }, 5000);
+
+function missingMark() {
+  const mark = document.createElement('span');
+  mark.className = 'missing-mark';
+  mark.setAttribute('role', 'img');
+  mark.setAttribute('aria-label', 'Cartella non disponibile');
+  mark.title = 'Cartella non disponibile';
+  mark.append(icon('alert'));
+  return mark;
+}
+
+/** Takes the place of the repository views, or gives it back when `project` is undefined. */
+function showMissing(project: Project | undefined) {
+  const host = byId('missing-folder');
+  host.hidden = !project;
+  host.parentElement!.classList.toggle('missing', !!project);
+  host.replaceChildren();
+  if (!project) return;
+  const title = document.createElement('h2');
+  title.textContent = 'La cartella non è più disponibile';
+  const path = document.createElement('code');
+  path.textContent = project.path;
+  const text = document.createElement('p');
+  text.textContent = 'È stata spostata, rinominata o cancellata, non contiene più un repository Git, oppure il disco non è collegato. Se l’hai spostata, indica dove si trova ora. Se torna al suo posto il repository si riattiva da solo.';
+  const message = document.createElement('p');
+  message.className = 'missing-error';
+  message.setAttribute('role', 'alert');
+  const locate = document.createElement('button');
+  locate.type = 'button';
+  locate.className = 'primary';
+  locate.textContent = 'Individua la cartella…';
+  locate.onclick = async () => {
+    message.textContent = '';
+    try {
+      const folder = await invoke<string | null>('choose_folder');
+      if (!folder) return;
+      const [entries, found] = await invoke<[Project[], string]>('relocate_project', { path: project.path, folder });
+      projects = entries;
+      if (active === project.path) {
+        active = found;
+        localStorage.setItem('active-project', found);
+      }
+      missing = await findMissing();
+      renderProjects();
+    } catch (error) {
+      message.textContent = String(error);
+    }
+  };
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.textContent = 'Controlla di nuovo';
+  retry.onclick = () => void checkFolders();
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.textContent = 'Rimuovi dall’elenco…';
+  remove.onclick = () => {
+    if (!window.confirm('Rimuovere «' + project.name + '» dall’elenco?')) return;
+    void removeProject(project.path).catch(error => { window.alert(String(error)); });
+  };
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  actions.append(locate, retry, remove);
+  host.append(missingMark(), title, path, text, actions, message);
+}
+
 async function removeProject(path: string) {
   projects = await invoke<Project[]>('remove_project', { path });
   if (active === path) {
@@ -403,25 +485,42 @@ async function saveOrder(next: Project[]) {
     byId('app-error').textContent = String(error);
     return;
   }
-  renderProjects();
+  // Only the list changed: the repository views stay as they are.
+  renderSidebar();
+}
+
+/** A repository dropped next to another one, or on a group name (then it goes at the end of that group). */
+async function saveMove(path: string, group: string, target: string | undefined, after: boolean) {
+  const next = moveToGroup(projects, path, group, target, after);
+  const same = next.every((project, index) => project.path === projects[index].path && project.group === projects[index].group);
+  if (same) return;
+  if (projects.find(project => project.path === path)?.group !== group) {
+    try {
+      projects = await invoke<Project[]>('move_project', { path, group });
+    } catch (error) {
+      byId('app-error').textContent = String(error);
+      return;
+    }
+  }
+  await saveOrder(next);
 }
 
 /**
- * Drag `item` by its `handle` up or down among its siblings matching `selector`. Pointer based, so it also
- * works where the webview captures drag and drop for files. A click that ends a drag is swallowed.
+ * Drag `item` by its `handle` onto one of the `targets`: before or after them, or into a group name
+ * (a `summary`). Pointer based, so it also works where the webview captures drag and drop for files.
+ * A click that ends a drag is swallowed.
  */
-function dragToReorder(item: HTMLElement, handle: HTMLElement, selector: string, onDrop: (target: HTMLElement, after: boolean) => void) {
+function dragToReorder(item: HTMLElement, handle: HTMLElement, targets: () => HTMLElement[], onDrop: (target: HTMLElement, after: boolean) => void) {
   handle.addEventListener('pointerdown', down => {
     const control = (down.target as Element).closest('button');
     // Buttons inside the handle (the A→Z one on a group) keep their own click.
     if (down.button !== 0 || (control && control !== handle && handle.contains(control))) return;
-    const siblings = () => [...item.parentElement!.querySelectorAll<HTMLElement>(':scope > ' + selector)];
-    if (siblings().length < 2) return;
+    if (!targets().some(each => each !== item)) return;
     const startY = down.clientY;
     let dragging = false;
     let target: HTMLElement | null = null;
     let after = false;
-    const clear = () => { for (const each of siblings()) each.classList.remove('drop-before', 'drop-after'); };
+    const clear = () => { for (const each of targets()) each.classList.remove('drop-before', 'drop-after', 'drop-into'); };
     const move = (event: PointerEvent) => {
       if (!dragging && Math.abs(event.clientY - startY) < 6) return;
       if (!dragging) { dragging = true; item.classList.add('dragging'); document.body.classList.add('reordering'); }
@@ -429,13 +528,13 @@ function dragToReorder(item: HTMLElement, handle: HTMLElement, selector: string,
       window.getSelection()?.removeAllRanges();
       clear();
       target = null;
-      for (const other of siblings()) {
+      for (const other of targets()) {
         if (other === item) continue;
         const box = other.getBoundingClientRect();
         if (event.clientY >= box.top && event.clientY <= box.bottom) {
           target = other;
           after = event.clientY > box.top + box.height / 2;
-          other.classList.add(after ? 'drop-after' : 'drop-before');
+          other.classList.add(other.tagName === 'SUMMARY' ? 'drop-into' : after ? 'drop-after' : 'drop-before');
           break;
         }
       }
@@ -460,6 +559,11 @@ function dragToReorder(item: HTMLElement, handle: HTMLElement, selector: string,
   });
 }
 
+/** Where a repository can be dropped: next to any other one, or on a group name. */
+function repositoryTargets() {
+  return [...byId('projects').querySelectorAll<HTMLElement>('.project-row, details[data-group] > summary')];
+}
+
 function renderProjects() {
   for (const id of ['full-header', 'full-workspace', 'full-footer']) byId(id).hidden = minimal;
   const minimalHost = byId('minimal-view');
@@ -471,6 +575,7 @@ function renderProjects() {
     showTerminal(byId('terminal'));
     showCollaboration(byId('collaboration'), byId('pull-requests'));
     showMinimal(minimalHost, projects, {
+      missing,
       clone: () => showDialog('clone'),
       import: () => showDialog('scan'),
       full: () => setView(false),
@@ -479,7 +584,12 @@ function renderProjects() {
     return;
   }
   minimalHost.replaceChildren();
+  renderSidebar();
+  showRepository();
+}
 
+/** The repository list, redrawn on its own when only the order or the groups change. */
+function renderSidebar() {
   const nav = byId('projects');
   nav.replaceChildren();
   const grouped = new Map<string, Project[]>();
@@ -518,7 +628,7 @@ function renderProjects() {
     }
     details.append(summary);
     details.dataset.group = name;
-    dragToReorder(details, summary, 'details', (target, after) =>
+    dragToReorder(details, summary, () => [...nav.querySelectorAll<HTMLElement>(':scope > details')], (target, after) =>
       void saveOrder(withGroupsOrder(projects, moveNear([...grouped.keys()], groupName, target.dataset.group!, after))));
     for (const project of entries) {
       const row = document.createElement('div');
@@ -529,12 +639,14 @@ function renderProjects() {
       const name = document.createElement('span');
       name.className = 'project-name';
       name.textContent = project.name;
+      const gone = missing.has(project.path);
+      row.classList.toggle('missing', gone);
       const sync = document.createElement('span');
       sync.className = 'sync-badge';
-      sync.dataset.syncFor = project.path;
+      if (!gone) sync.dataset.syncFor = project.path;
       sync.hidden = true;
-      button.append(providerIcon(project.provider), name);
-      button.title = project.name + '\n' + project.path;
+      button.append(gone ? missingMark() : providerIcon(project.provider), name);
+      button.title = project.name + '\n' + project.path + (gone ? '\nCartella non disponibile' : '');
       button.onclick = () => {
         if (active !== project.path || submodulePath) showWorkspaceView(settings().openView);
         submodulePath = undefined;
@@ -563,7 +675,7 @@ function renderProjects() {
       const remove = document.createElement('button');
       remove.textContent = 'Rimuovi dall’elenco…';
       remove.onclick = async () => {
-        if (!window.confirm('Rimuovere «' + project.name + '» dall’elenco? I file resteranno nella cartella.')) return;
+        if (!window.confirm('Rimuovere «' + project.name + '» dall’elenco?' + (gone ? '' : ' I file resteranno nella cartella.'))) return;
         menu.open = false;
         remove.disabled = true;
         try {
@@ -574,6 +686,7 @@ function renderProjects() {
           remove.disabled = false;
         }
       };
+      reveal.disabled = gone;
       options.append(reveal, move, remove);
       menu.append(trigger, options);
       const badge = document.createElement('button');
@@ -596,7 +709,7 @@ function renderProjects() {
       agentBadges.className = 'agent-badges';
       agentBadges.dataset.agentsFor = project.path;
       sync.onclick = () => button.click();
-      row.append(button, agentBadges, sync, badge, menu);
+      row.append(button, ...(gone ? [] : [agentBadges, sync, badge]), menu);
       const children = document.createElement('details');
       children.className = 'submodule-tree';
       children.dataset.submodulesFor = project.path;
@@ -619,23 +732,29 @@ function renderProjects() {
         repoToggle.setAttribute('aria-label', (children.open ? 'Nascondi' : 'Mostra') + ' i submodule di ' + project.name);
       };
       const rootList = submoduleLists.get(savedTree);
-      if (rootList === undefined) loadNestedSubmodules(savedTree);
+      if (rootList === undefined && !gone) loadNestedSubmodules(savedTree);
       details.append(row, children);
       row.dataset.path = project.path;
-      dragToReorder(row, button, '.project-row', (target, after) => void saveGroupOrder(groupName,
-        moveNear(entries.map(entry => entry.path), project.path, target.dataset.path!, after)));
-      renderSubmoduleTree(children, savedTree, rootList ?? []);
+      dragToReorder(row, button, repositoryTargets, (target, after) =>
+        void saveMove(project.path, target.closest<HTMLElement>('details[data-group]')!.dataset.group!, target.dataset.path, after));
+      if (!gone) renderSubmoduleTree(children, savedTree, rootList ?? []);
     }
     nav.append(details);
   }
   updateAgents();
   void refreshSyncBadges();
+}
+
+/** Opens the active project: worktrees and views, or the explanation if its folder is gone. */
+function showRepository() {
   const project = projects.find(item => item.path === active);
   const revision = ++projectRevision;
   const host = byId('worktrees');
   host.replaceChildren();
   renderWorkspace();
-  if (!project) return;
+  const gone = !!project && missing.has(project.path);
+  showMissing(gone ? project : undefined);
+  if (!project || gone) return;
   const root = project.path;
   if (submodulePath && submoduleParents.get(submodulePath)?.root !== root) submodulePath = undefined;
   const key = 'active-worktree:' + root;
@@ -979,6 +1098,17 @@ async function addDropped(folders: string[]) {
 }
 acceptDroppedFolders(folders => void addDropped(folders));
 
+byId('import-provider').onclick = () => {
+  byId('import-provider').closest('details')!.open = false;
+  showProviderImport<Project>([...new Set(projects.map(project => project.group).filter(Boolean))],
+    () => document.dispatchEvent(new CustomEvent('open-settings', { detail: 'account' })), (entries, first) => {
+      projects = entries;
+      active = first;
+      localStorage.setItem('active-project', first);
+      renderProjects();
+    });
+};
+
 for (const button of document.querySelectorAll<HTMLButtonElement>('[data-mode]')) {
   button.onclick = () => {
     const menu = button.closest('details');
@@ -1055,11 +1185,13 @@ window.setInterval(refreshPending, 2500);
 const appMascot = document.querySelector<HTMLImageElement>('#app-mascot');
 if (appMascot) appMascot.src = `/forktail/${mascotPose()}.png`;
 
-void invoke<Project[]>('list_projects').then(result => {
+void invoke<Project[]>('list_projects').then(async result => {
   projects = result;
+  // Known before the first draw, so Git is never run in a folder that is gone.
+  missing = await findMissing().catch(() => new Set<string>());
   renderProjects();
   for (const project of projects) {
-    if (project.path === active) continue;
+    if (project.path === active || missing.has(project.path)) continue;
     void invoke<{ status: string }>('read_merge_state', { path: project.path })
       .then(state => reflectPending(project.path, state.status !== 'idle'))
       .catch(() => {});

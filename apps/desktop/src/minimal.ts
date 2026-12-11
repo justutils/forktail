@@ -8,6 +8,8 @@ type Summary = { files: File[]; remote: boolean; outgoing: boolean; identity: bo
 type SyncStatus = { ahead: number; behind: number };
 
 type Actions = {
+  /** Repositories whose folder is gone. */
+  missing: ReadonlySet<string>;
   clone: () => void;
   import: () => void;
   full: () => void;
@@ -103,10 +105,19 @@ export function showMinimal(host: HTMLElement, projects: Project[], actions: Act
   host.append(header, list, status);
   if (!projects.length) list.append(element('li', 'Apri il menu per importare o clonare un repository.'));
 
+  const gone = actions.missing;
   for (const project of projects) {
     const row = element('li');
     const name = element('strong', project.name);
     name.title = project.path;
+    if (gone.has(project.path)) {
+      const mark = element('span');
+      mark.className = 'missing-mark';
+      mark.append(icon('alert'), 'Cartella non disponibile');
+      row.append(name, mark);
+      list.append(row);
+      continue;
+    }
     const pullButton = syncButton('pull', 'Pull', () => void runPull());
     const pushButton = syncButton('push', 'Push', () => void showPush());
     const pull = pullButton.node;

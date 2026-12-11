@@ -46,6 +46,11 @@ pub(crate) fn detect_provider(path: &Path) -> &'static str {
     }
 }
 
+/// Folders that are gone or no longer a Git repository. They stay registered: a disk may come back.
+pub fn missing(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    paths.into_iter().filter(|path| !path.join(".git").exists()).collect()
+}
+
 pub fn refresh_providers(mut projects: Vec<Project>) -> Vec<Project> {
     for project in &mut projects {
         if project.path.join(".git").exists() {
@@ -131,6 +136,24 @@ pub fn import_projects(
     }
     persist(store, &projects)?;
     Ok(projects)
+}
+
+/// Points a registered repository to the folder it was moved to, keeping its group and place.
+/// Returns the list and the new path.
+pub fn relocate_project(store: &Path, from: &Path, to: &Path) -> Result<(Vec<Project>, PathBuf), String> {
+    let mut projects = list_projects(store)?;
+    let index = projects
+        .iter()
+        .position(|project| project.path == from)
+        .ok_or("Progetto non trovato")?;
+    let found = project(to, &projects[index].group)?;
+    if projects.iter().enumerate().any(|(other, project)| other != index && project.path == found.path) {
+        return Err("Quella cartella è già nell'elenco.".into());
+    }
+    let path = found.path.clone();
+    projects[index] = found;
+    persist(store, &projects)?;
+    Ok((projects, path))
 }
 
 pub fn move_project(store: &Path, path: &Path, group: &str) -> Result<Vec<Project>, String> {

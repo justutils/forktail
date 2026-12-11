@@ -25,6 +25,7 @@
           <div>
             <button data-mode="scan">Importa repository…</button>
             <button data-mode="clone">Clona da URL…</button>
+            <button id="import-provider">Importa da un provider…</button>
             <button data-mode="init">Nuovo repository…</button>
           </div>
         </details>
@@ -32,6 +33,7 @@
       <nav id="projects" aria-label="Progetti"></nav>
     </aside>
     <main class="repository-workspace">
+      <section id="missing-folder" aria-label="Cartella non disponibile" hidden></section>
       <div class="repository-toolbar">
         <div class="repository-controls">
           <div id="submodule-context" class="actions" hidden></div>

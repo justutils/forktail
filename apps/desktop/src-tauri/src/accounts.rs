@@ -158,11 +158,9 @@ enum Check {
     Unknown,
 }
 
-/// Reads curl's output: the response body followed by a line with the status code.
-fn interpret(output: &str) -> Check {
-    let (body, status) = output.rsplit_once('\n').unwrap_or(("", output));
-    match status.trim() {
-        "200" => {
+fn interpret(status: u16, body: &str) -> Check {
+    match status {
+        200 => {
             let data: Value = serde_json::from_str(body).unwrap_or_default();
             let name = ["login", "username", "display_name"]
                 .iter()
@@ -170,22 +168,18 @@ fn interpret(output: &str) -> Check {
             Check::Accepted(name.map(str::to_owned))
         }
         // Recognised, but not allowed to read the user profile: fine for scoped tokens.
-        "403" => Check::Accepted(None),
-        "401" => Check::Rejected,
+        403 => Check::Accepted(None),
+        401 => Check::Rejected,
         _ => Check::Unknown,
     }
 }
 
-fn check(provider: Provider, credential: &Credential) -> Check {
-    let url = match provider {
-        Provider::GitHub => "https://api.github.com/user",
-        Provider::Bitbucket => "https://api.bitbucket.org/2.0/user",
-        Provider::GitLab => "https://gitlab.com/api/v4/user",
-    };
+/// Authenticated GET on a provider API: status code and body. The credential goes through stdin.
+pub(crate) fn get(url: &str, credential: &Credential) -> Result<(u16, String), String> {
     let run = || -> std::io::Result<String> {
         let mut child = Command::new("curl")
-            .args(["--disable", "--silent", "--max-time", "15", "--proto", "=https"])
-            .args(["--write-out", "\n%{http_code}", "--config", "-", url])
+            .args(["--disable", "--silent", "--max-time", "20", "--max-filesize", "16777216", "--proto", "=https"])
+            .args(["--user-agent", "Forktail", "--write-out", "\n%{http_code}", "--config", "-", url])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -195,7 +189,21 @@ fn check(provider: Provider, credential: &Credential) -> Check {
         }
         Ok(String::from_utf8_lossy(&child.wait_with_output()?.stdout).into_owned())
     };
-    run().map_or(Check::Unknown, |output| interpret(&output))
+    let output = run().map_err(|error| format!("Impossibile avviare curl: {error}"))?;
+    let (body, status) = output.rsplit_once('\n').unwrap_or(("", &output));
+    match status.trim().parse() {
+        Ok(0) | Err(_) => Err("Il provider non è raggiungibile.".into()),
+        Ok(status) => Ok((status, body.to_owned())),
+    }
+}
+
+fn check(provider: Provider, credential: &Credential) -> Check {
+    let url = match provider {
+        Provider::GitHub => "https://api.github.com/user",
+        Provider::Bitbucket => "https://api.bitbucket.org/2.0/user",
+        Provider::GitLab => "https://gitlab.com/api/v4/user",
+    };
+    get(url, credential).map_or(Check::Unknown, |(status, body)| interpret(status, &body))
 }
 
 fn credential(provider: Provider, token: &str, email: &str) -> Result<Credential, String> {
@@ -257,9 +265,9 @@ mod tests {
 
     #[test]
     fn provider_answers_are_interpreted() {
-        assert_eq!(interpret("{\"login\":\"me\"}\n200"), Check::Accepted(Some("me".into())));
-        assert_eq!(interpret("{}\n403"), Check::Accepted(None));
-        assert_eq!(interpret("\n401"), Check::Rejected);
-        assert_eq!(interpret("\n000"), Check::Unknown);
+        assert_eq!(interpret(200, "{\"login\":\"me\"}"), Check::Accepted(Some("me".into())));
+        assert_eq!(interpret(403, "{}"), Check::Accepted(None));
+        assert_eq!(interpret(401, ""), Check::Rejected);
+        assert_eq!(interpret(500, ""), Check::Unknown);
     }
 }

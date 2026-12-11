@@ -631,7 +631,7 @@ body.resizing * { cursor: col-resize !important; }
 /* ───────────── History search & filters ───────────── */
 .history-toolbar { position: relative; display: flex; align-items: center; gap: .5rem; padding: .55rem .9rem .55rem .6rem; border-bottom: 1px solid var(--border); background: var(--surface); }
 .history-search {
-  position: relative; flex: 1; min-width: 0; max-width: 560px; display: flex; align-items: center; gap: .4rem;
+  position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: .4rem;
   min-height: 30px; padding: 2px .3rem 2px .6rem; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); cursor: text;
 }
 .history-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
@@ -673,7 +673,7 @@ body.resizing * { cursor: col-resize !important; }
 .suggestion-separator { height: 1px; margin: .25rem .4rem; background: var(--border-strong); }
 .suggestion-heading { padding: .3rem .55rem .1rem; font-size: calc(11 * var(--u)); font-weight: 600; color: var(--text-faint); }
 
-.filter-popover { top: calc(100% - 2px); left: min(560px, 60%); width: 19rem; padding: .9rem; display: grid; gap: .65rem; }
+.filter-popover { top: calc(100% - 2px); right: .9rem; width: 19rem; max-width: calc(100% - 1.8rem); padding: .9rem; display: grid; gap: .65rem; }
 .filter-popover h3 { font-size: calc(13 * var(--u)); font-weight: 650; }
 .filter-field { display: grid; gap: .3rem; }
 .filter-label { font-size: calc(11.5 * var(--u)); font-weight: 600; color: var(--text-muted); }

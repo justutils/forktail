@@ -4,6 +4,7 @@ import { askForm } from './context-menu';
 type Settings = {
   provider: string; account: string; identity: string; id: string;
   full_name: string; name: string; description: string; visibility: string;
+  update_blocked: string | null; delete_blocked: string | null;
 };
 type Update = { action: 'update'; name: string; description: string; visibility: string };
 type Change = Update | { action: 'delete'; confirmation: string };
@@ -12,7 +13,7 @@ export function canManageProvider(url: string) {
   try {
     const normalized = url.includes('://') ? url : url.replace(/^([^:]+):/, 'ssh://$1/');
     const { hostname } = new URL(normalized);
-    return ['github.com', 'ssh.github.com', 'bitbucket.org', 'ssh.bitbucket.org', 'altssh.bitbucket.org'].includes(hostname);
+    return ['github.com', 'ssh.github.com', 'bitbucket.org', 'ssh.bitbucket.org', 'altssh.bitbucket.org', 'gitlab.com'].includes(hostname);
   } catch {
     return false;
   }
@@ -44,8 +45,9 @@ export function showProviderRepositorySettings(path: string, remote: string, ref
   });
   const actions = node('div');
   actions.className = 'dialog-footer';
+  const permissions = node('div');
   actions.append(remove, save);
-  form.append(field('Nome', name), field('Descrizione', description), field('Visibilità', visibility), actions);
+  form.append(field('Nome', name), field('Descrizione', description), field('Visibilità', visibility), permissions, actions);
   const footer = node('div');
   footer.className = 'dialog-footer';
   footer.append(configure, close);
@@ -75,6 +77,7 @@ export function showProviderRepositorySettings(path: string, remote: string, ref
       visibility.replaceChildren(new Option('Privato', 'private'), new Option('Pubblico', 'public'));
       if (current.visibility === 'internal') visibility.add(new Option('Interno', 'internal'));
       visibility.value = current.visibility;
+      updateControls();
       form.hidden = false;
       status.textContent = '';
     } catch (error) {
@@ -83,8 +86,20 @@ export function showProviderRepositorySettings(path: string, remote: string, ref
     }
   }
 
+  function updateControls() {
+    const updateBlock = settings?.update_blocked;
+    const deleteBlock = settings?.delete_blocked;
+    save.disabled = busy || !!updateBlock;
+    remove.disabled = busy || !!deleteBlock;
+    name.disabled = description.disabled = visibility.disabled = save.disabled;
+    close.disabled = busy;
+    permissions.replaceChildren();
+    if (updateBlock) permissions.append(node('p', 'Modifica: ' + updateBlock));
+    if (deleteBlock) permissions.append(node('p', 'Elimina: ' + deleteBlock));
+  }
+
   async function confirmUpdate() {
-    if (!settings || busy) return;
+    if (!settings || busy || settings.update_blocked) return;
     const draft: Update = { action: 'update', name: name.value.trim(), description: description.value, visibility: visibility.value };
     const differences = [];
     if (draft.name !== settings.name) differences.push('Nome: ' + settings.name + ' → ' + draft.name);
@@ -103,12 +118,14 @@ export function showProviderRepositorySettings(path: string, remote: string, ref
   }
 
   async function confirmDelete() {
-    if (!settings || busy) return;
+    if (!settings || busy || settings.delete_blocked) return;
     const fullName = settings.full_name;
     const confirmation = await askForm({
       title: 'Elimina repository dal provider',
       text: account.textContent,
-      warning: 'Verranno rimossi il repository remoto, le sue pull request e i dati associati. La copia locale resterà sul computer.',
+      warning: settings.provider === 'GitLab.com'
+        ? 'GitLab programmerà l’eliminazione del progetto e dei dati associati. La copia locale resterà sul computer.'
+        : 'Verranno rimossi il repository remoto, le sue pull request e i dati associati. La copia locale resterà sul computer.',
       input: { label: 'Digita ' + fullName, match: fullName },
       confirm: 'Elimina dal provider',
       danger: true,
@@ -124,7 +141,8 @@ export function showProviderRepositorySettings(path: string, remote: string, ref
 
   async function apply(change: Change) {
     if (!settings || busy) return;
-    busy = close.disabled = remove.disabled = save.disabled = true;
+    busy = true;
+    updateControls();
     status.textContent = 'Operazione in corso…';
     try {
       status.textContent = await invoke<string>('manage_provider_repository', { path, remote, expected: settings, change });
@@ -134,7 +152,8 @@ export function showProviderRepositorySettings(path: string, remote: string, ref
     } catch (error) {
       status.textContent = String(error);
     } finally {
-      busy = close.disabled = remove.disabled = save.disabled = false;
+      busy = false;
+      updateControls();
     }
   }
 }

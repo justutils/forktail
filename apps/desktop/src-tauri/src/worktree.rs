@@ -117,7 +117,36 @@ pub fn action(path: &Path, action: &str, value: &str) -> Result<String, String> 
         "push" => &["push", "--recurse-submodules=check"],
         _ => return Err("Operazione Git non valida.".into()),
     };
-    run_git_write(path, args)
+    run_git_write(path, args).map_err(|error| {
+        if action != "push" {
+            return error;
+        }
+        let target = run_git(path, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{push}"]).ok();
+        explain_push_error(error, target.as_deref().map(str::trim))
+    })
+}
+
+/// Keep Git's diagnostic and prepend guidance only for recognizable failures.
+pub(crate) fn explain_push_error(error: String, target: Option<&str>) -> String {
+    let details = error.to_ascii_lowercase();
+    let destination = target.filter(|name| !name.is_empty())
+        .map_or_else(|| "il branch di destinazione".to_owned(), |name| format!("«{name}»"));
+    let hint = if details.contains("changes must be made through a pull request")
+        || details.contains("protected branch hook declined")
+        || details.contains("not allowed to push code to protected branches")
+        || details.contains("do not have permission to push to this branch")
+    {
+        format!("Il push diretto verso {destination} è stato rifiutato dalle regole del branch. Crea un branch dai commit locali, pubblicalo e apri una pull request o merge request verso il branch protetto.")
+    } else if details.contains("(non-fast-forward)") || details.contains("(fetch first)") {
+        format!("{destination} contiene modifiche remote. Esegui un fetch e integra le modifiche con pull, merge o rebase prima di riprovare.")
+    } else if details.contains("has no upstream branch") {
+        "Il branch locale non ha un upstream. Pubblicalo sul remoto desiderato e imposta il branch remoto da seguire.".into()
+    } else if details.contains("authentication failed") || details.contains("permission denied (publickey)") {
+        "Git non è riuscito ad autenticarsi. Controlla la chiave SSH o le credenziali HTTPS usate dal remoto.".into()
+    } else {
+        return error;
+    };
+    format!("{hint}\n\n{error}")
 }
 
 pub fn sync_summary(path: &Path, action: &str) -> Result<String, String> {
@@ -353,4 +382,24 @@ pub fn change_counts(path: &Path) -> Result<ChangeCounts, String> {
         }
     }
     Ok(ChangeCounts { changed, submodules })
+}
+
+#[cfg(test)]
+mod push_feedback_tests {
+    use super::explain_push_error;
+
+    #[test]
+    fn protected_branch_error_suggests_a_pull_request_and_keeps_git_output() {
+        let diagnostic = "remote: Changes must be made through a pull request.";
+        let message = explain_push_error(diagnostic.into(), Some("origin/master"));
+        assert!(message.contains("«origin/master»"));
+        assert!(message.contains("Crea un branch"));
+        assert!(message.ends_with(diagnostic));
+    }
+
+    #[test]
+    fn generic_hook_failure_does_not_claim_branch_protection() {
+        let diagnostic = "remote rejected (pre-receive hook declined)";
+        assert_eq!(explain_push_error(diagnostic.into(), None), diagnostic);
+    }
 }

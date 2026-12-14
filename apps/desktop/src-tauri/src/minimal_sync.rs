@@ -204,7 +204,10 @@ pub fn push(path: &Path, selected: &[String], message: &str) -> Result<String, S
         ],
     )
     .map_err(|error| {
-        format!("Invio non riuscito. I commit locali sono ancora disponibili.\n{error}")
+        let branch = dest.reference.strip_prefix("refs/heads/").unwrap_or(&dest.reference);
+        let target = format!("{}/{}", dest.remote, branch);
+        let reason = crate::worktree::explain_push_error(error, Some(&target));
+        format!("Invio non riuscito. I commit locali sono ancora disponibili.\n{reason}")
     })?;
     Ok("Modifiche inviate.".into())
 }

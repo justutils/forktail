@@ -1,4 +1,5 @@
 use super::{
+    paged,
     publication::{api_method, viewer},
     text,
 };
@@ -23,6 +24,8 @@ pub struct RemoteSettings {
     name: String,
     description: String,
     visibility: String,
+    update_blocked: Option<String>,
+    delete_blocked: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -45,8 +48,7 @@ fn configured(path: &Path, remote: &str) -> Result<(remotes::Remote, Repository)
         .find(|item| item.name == remote)
         .ok_or("Il remote locale non esiste più.")?;
     let repo = Repository::parse(remote, &fields.url)
-        .filter(|repo| repo.provider != Provider::GitLab)
-        .ok_or("La gestione è disponibile per GitHub e Bitbucket Cloud.")?;
+        .ok_or("La gestione è disponibile per GitHub, Bitbucket Cloud e GitLab.com.")?;
     Ok((fields, repo))
 }
 
@@ -55,23 +57,111 @@ fn github(repo: &Repository) -> bool {
 }
 
 fn endpoint(repo: &Repository, slug: &str) -> String {
-    let base = if github(repo) {
-        "https://api.github.com/repos"
-    } else {
-        "https://api.bitbucket.org/2.0/repositories"
+    let base = match repo.provider {
+        Provider::GitHub => "https://api.github.com/repos",
+        Provider::Bitbucket => "https://api.bitbucket.org/2.0/repositories",
+        Provider::GitLab => "https://gitlab.com/api/v4/projects",
     };
     let mut url = Url::parse(base).expect("valid provider API URL");
-    url.path_segments_mut()
-        .expect("hierarchical URL")
-        .extend([repo.owner.as_str(), slug]);
+    let mut segments = url.path_segments_mut().expect("hierarchical URL");
+    if repo.provider == Provider::GitLab {
+        segments.push(slug);
+    } else {
+        segments.extend([repo.owner.as_str(), slug]);
+    }
+    drop(segments);
     url.into()
+}
+
+fn full_name(repo: &Repository, data: &Value) -> String {
+    text(
+        data,
+        if repo.provider == Provider::GitLab {
+            "/path_with_namespace"
+        } else {
+            "/full_name"
+        },
+    )
+}
+
+fn admin_blockers(
+    repo: &Repository,
+    credential: &accounts::Credential,
+    data: &Value,
+    id: &str,
+) -> (Option<String>, Option<String>) {
+    const ADMIN: &str = "Serve l’accesso amministrativo al repository.";
+    match repo.provider {
+        Provider::GitHub => {
+            let denied = data.pointer("/permissions/admin").and_then(Value::as_bool) == Some(false);
+            // Organizations can grant some settings permissions through custom roles.
+            let personal = data.pointer("/owner/type").and_then(Value::as_str) == Some("User");
+            (
+                (denied && personal).then(|| ADMIN.into()),
+                denied.then(|| ADMIN.into()),
+            )
+        }
+        Provider::Bitbucket => {
+            let mut url = Url::parse("https://api.bitbucket.org/2.0/user/workspaces/")
+                .expect("valid Bitbucket API URL");
+            url.path_segments_mut()
+                .expect("hierarchical URL")
+                .pop_if_empty()
+                .extend([repo.owner.as_str(), "permissions", "repositories"]);
+            url.query_pairs_mut()
+                .append_pair("q", &format!(r#"repository.uuid="{id}""#));
+            let level = paged(url.into(), credential).ok().and_then(|rows| {
+                rows.iter()
+                    .find(|row| row.pointer("/repository/uuid").and_then(Value::as_str) == Some(id))
+                    .map(|row| text(row, "/permission"))
+            });
+            let blocker =
+                matches!(level.as_deref(), Some("read" | "write")).then(|| ADMIN.to_owned());
+            (blocker.clone(), blocker)
+        }
+        Provider::GitLab => {
+            let payload = json!({
+                "query": "query($path: ID!) { project(fullPath: $path) { userPermissions { adminProject removeProject } } }",
+                "variables": { "path": format!("{}/{}", repo.owner, repo.name) },
+            });
+            let result = api_method(
+                "POST",
+                "https://gitlab.com/api/graphql",
+                credential,
+                Some(&payload),
+            );
+            let Ok(result) = result else {
+                return (None, None);
+            };
+            (
+                (result
+                    .pointer("/data/project/userPermissions/adminProject")
+                    .and_then(Value::as_bool)
+                    == Some(false))
+                .then(|| {
+                    "L’account GitLab non può modificare le impostazioni del progetto.".into()
+                }),
+                (result
+                    .pointer("/data/project/userPermissions/removeProject")
+                    .and_then(Value::as_bool)
+                    == Some(false))
+                .then(|| "L’account GitLab non può eliminare il progetto.".into()),
+            )
+        }
+    }
 }
 
 fn read(repo: &Repository, credential: &accounts::Credential) -> Result<RemoteSettings, String> {
     let (account, identity) = viewer(repo.provider, credential)?;
-    let data = api_method("GET", &endpoint(repo, &repo.name), credential, None)?;
-    let full_name = text(&data, "/full_name");
-    let id = if github(repo) {
+    let configured_path = format!("{}/{}", repo.owner, repo.name);
+    let lookup = if repo.provider == Provider::GitLab {
+        &configured_path
+    } else {
+        &repo.name
+    };
+    let data = api_method("GET", &endpoint(repo, lookup), credential, None)?;
+    let full_name = full_name(repo, &data);
+    let id = if repo.provider != Provider::Bitbucket {
         data["id"]
             .as_u64()
             .map(|id| id.to_string())
@@ -79,7 +169,7 @@ fn read(repo: &Repository, credential: &accounts::Credential) -> Result<RemoteSe
     } else {
         text(&data, "/uuid")
     };
-    let visibility = if github(repo) {
+    let visibility = if repo.provider != Provider::Bitbucket {
         text(&data, "/visibility")
     } else if data["is_private"] == true {
         "private".into()
@@ -96,11 +186,12 @@ fn read(repo: &Repository, credential: &accounts::Credential) -> Result<RemoteSe
             "Il provider ha restituito un repository diverso dal remoto configurato.".into(),
         );
     }
+    let (update_blocked, delete_blocked) = admin_blockers(repo, credential, &data, &id);
     Ok(RemoteSettings {
-        provider: if github(repo) {
-            "GitHub"
-        } else {
-            "Bitbucket Cloud"
+        provider: match repo.provider {
+            Provider::GitHub => "GitHub",
+            Provider::Bitbucket => "Bitbucket Cloud",
+            Provider::GitLab => "GitLab.com",
         }
         .into(),
         account,
@@ -110,6 +201,8 @@ fn read(repo: &Repository, credential: &accounts::Credential) -> Result<RemoteSe
         name,
         description: text(&data, "/description"),
         visibility,
+        update_blocked,
+        delete_blocked,
     })
 }
 
@@ -130,6 +223,18 @@ pub fn manage(
     let credential = accounts::publication_credential(repo.provider)
         .ok_or("Collega il provider in Impostazioni → Account.")?;
     let current = read(&repo, &credential)?;
+    let blocker = match &change {
+        RemoteChange::Update { .. } => &current.update_blocked,
+        RemoteChange::Delete { .. } => &current.delete_blocked,
+    };
+    if let Some(reason) = blocker {
+        return Err(reason.clone());
+    }
+    let expected = RemoteSettings {
+        update_blocked: current.update_blocked.clone(),
+        delete_blocked: current.delete_blocked.clone(),
+        ..expected
+    };
     if current != expected {
         return Err(
             "Il repository o l’account è cambiato. Riapri le impostazioni del remoto.".into(),
@@ -150,6 +255,9 @@ pub fn manage(
                 return Err("Digita il nome completo del repository per confermare.".into());
             }
             api_method("DELETE", &url, &credential, None)?;
+            if repo.provider == Provider::GitLab {
+                return Ok("Eliminazione programmata su GitLab.com. Puoi scollegare il remote dal menu Gestisci remote.".into());
+            }
             Ok("Repository eliminato dal provider. Puoi scollegare il remote dal menu Gestisci remote.".into())
         }
         RemoteChange::Update {
@@ -166,11 +274,18 @@ pub fn manage(
             if name == current.name {
                 return Ok("Impostazioni del repository salvate.".into());
             }
-            let slug = text(&updated, if github(&repo) { "/name" } else { "/slug" });
+            let slug = text(
+                &updated,
+                match repo.provider {
+                    Provider::GitHub => "/name",
+                    Provider::Bitbucket => "/slug",
+                    Provider::GitLab => "/path",
+                },
+            );
             if slug == repo.name {
                 return Ok("Impostazioni del repository salvate.".into());
             }
-            let actual = text(&updated, "/full_name");
+            let actual = full_name(&repo, &updated);
             let renamed = !slug.is_empty()
                 && actual.eq_ignore_ascii_case(&format!("{}/{}", repo.owner, slug));
             if !renamed {
@@ -209,6 +324,9 @@ fn update_payload(
             return Err("Usa lettere, numeri, punti, trattini o underscore nel nome.".into());
         }
         payload["name"] = json!(name);
+        if repo.provider == Provider::GitLab {
+            payload["path"] = json!(name);
+        }
     }
     if description != current.description {
         if description.chars().count() > 350 {
@@ -220,7 +338,7 @@ fn update_payload(
         if !matches!(visibility, "public" | "private") {
             return Err("Visibilità non valida.".into());
         }
-        if github(repo) {
+        if repo.provider != Provider::Bitbucket {
             payload["visibility"] = json!(visibility);
         } else {
             payload["is_private"] = json!(visibility == "private");
@@ -290,6 +408,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gitlab_uses_encoded_namespace_for_lookup_and_numeric_id_for_mutations() {
+        let repo = Repository::parse("origin", "git@gitlab.com:team/platform/old.git").unwrap();
+        assert_eq!(
+            endpoint(&repo, "team/platform/old"),
+            "https://gitlab.com/api/v4/projects/team%2Fplatform%2Fold"
+        );
+        assert_eq!(
+            endpoint(&repo, "42"),
+            "https://gitlab.com/api/v4/projects/42"
+        );
+        assert_eq!(
+            renamed_url("git@gitlab.com:team/platform/old.git", &repo, "new").as_deref(),
+            Some("git@gitlab.com:team/platform/new.git")
+        );
+    }
+
+    #[test]
     fn rename_preserves_transport_and_does_not_redirect_a_different_push_target() {
         let repo = Repository::parse("origin", "git@github.com:team/old.git").unwrap();
         assert_eq!(
@@ -316,6 +451,8 @@ mod tests {
             name: "old".into(),
             description: String::new(),
             visibility: "internal".into(),
+            update_blocked: None,
+            delete_blocked: None,
         };
         let payload =
             update_payload(&repo, &current, "old", "new description", "internal").unwrap();

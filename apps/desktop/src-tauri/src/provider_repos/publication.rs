@@ -82,7 +82,7 @@ pub(super) fn api_method(
     payload: Option<&Value>,
 ) -> Result<Value, String> {
     let (status, body) = accounts::request_method(method, url, credential, payload)?;
-    if status == 204 {
+    if status == 204 || (method == "DELETE" && status == 202) {
         return Ok(Value::Null);
     }
     let data: Value = serde_json::from_str(&body).unwrap_or_default();
@@ -377,7 +377,8 @@ pub fn retry_push(path: &Path, url: &str, branch: &str, sha: &str) -> Result<(),
             "origin",
             &format!("{reference}:{reference}"),
         ],
-    )?;
+    )
+    .map_err(|error| crate::worktree::explain_push_error(error, Some(&format!("origin/{branch}"))))?;
     Ok(())
 }
 

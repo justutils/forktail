@@ -1656,3 +1656,8 @@ button.danger-solid:hover:not(:disabled) { filter: brightness(1.1); background: 
 /* The sidebar is dragged to reorder, so its text is never selected (WebKit needs the prefix). */
 #sidebar { -webkit-user-select: none; user-select: none; }
 body.reordering, body.reordering * { cursor: grabbing !important; -webkit-user-select: none !important; user-select: none !important; }
+
+.release-group summary { cursor: pointer; overflow-wrap: anywhere; }
+.release-group .remote-row { margin-top: .35rem; }
+.release-group .remote-text { overflow-wrap: anywhere; }
+.release-notes { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; }

@@ -6,6 +6,9 @@ import { makeResizable } from './resize';
 import { pullDetail } from './pull-detail';
 import { showCreatePull } from './create-pull';
 import { setTabBadge } from './tab-badges';
+import { askForm } from './context-menu';
+import { showStartPipeline } from './start-pipeline';
+import { showReleases } from './releases';
 import {
   duration, formatDuration, isActive, parseLog, stages, statusKind, statusLabels,
   type CiItem, type StatusKind,
@@ -134,7 +137,27 @@ export function showCollaboration(
     });
   });
   create.hidden = true;
-  sidebar.append(header, remote, create, filter, message, list);
+  const start = button('Avvia pipeline…', () => {
+    const remoteName = remote.value;
+    const provider = remotes.find(entry => entry.remote === remoteName)?.provider;
+    if (!provider) return;
+    showStartPipeline(repo, remoteName, provider, () => {
+      if (disposed || remoteName !== remote.value || mode !== 'runs') return;
+      commit = undefined;
+      void load(false, true).then(() => {
+        if (!disposed && remoteName === remote.value && mode === 'runs') {
+          message.textContent = 'Richiesta di avvio inviata al provider.';
+        }
+      });
+    });
+  });
+  start.hidden = true;
+  const releases = button('Release…', () => {
+    const provider = remotes.find(entry => entry.remote === remote.value)?.provider;
+    if (provider) showReleases(repo, remote.value, provider === 'bitbucket');
+  });
+  releases.hidden = true;
+  sidebar.append(header, remote, create, start, releases, filter, message, list);
   const detail = node('section', '', 'ci-detail');
   detail.append(node('p', 'Seleziona una pipeline per vederne stage e job.', 'empty-state'));
   section.append(sidebar, detail);
@@ -339,6 +362,7 @@ export function showCollaboration(
   async function load(quiet = false, force = false, created?: string) {
     const request = ++revision;
     if (mode !== 'pulls') create.hidden = true;
+    if (mode !== 'runs') start.hidden = releases.hidden = true;
     filter.replaceChildren();
     if (commit) {
       const chip = node('span', 'Commit ' + commit.slice(0, 8), 'filter-chip');
@@ -356,6 +380,8 @@ export function showCollaboration(
       remote.hidden = remote.options.length < 2;
       const provider = remotes.find(entry => entry.remote === remote.value)?.provider;
       create.hidden = mode !== 'pulls' || (provider !== 'git_hub' && provider !== 'bitbucket');
+      start.hidden = releases.hidden = mode !== 'runs' || !provider;
+      releases.textContent = provider === 'bitbucket' ? 'Download…' : 'Release…';
       if (!remote.value) {
         message.textContent = 'Aggiungi un remoto GitHub, Bitbucket Cloud o GitLab.com per vedere pipeline e pull request.';
         list.replaceChildren();
@@ -504,32 +530,78 @@ export function showCollaboration(
     const artifacts = node('div', '', 'ci-artifacts');
     const status = node('p', 'Caricamento…', 'ci-message');
     status.setAttribute('role', 'status');
-    detail.replaceChildren(head, facts, stageTitle, stageRow, node('h3', 'Job', 'ci-section-title'), status, jobsBox, artifacts);
+    const actionStatus = node('p', '', 'ci-message');
+    actionStatus.setAttribute('role', 'status');
+    let controlling = false;
+    let pending: { status: string; until: number } | undefined;
+    detail.replaceChildren(head, actionStatus, facts, stageTitle, stageRow, node('h3', 'Job', 'ci-section-title'), status, jobsBox, artifacts);
 
-    function control(label: string, action: string, danger = false) {
+    function control(label: string, action: string, description: string, blocked?: string) {
+      const danger = action === 'cancel';
       const control = button(label, () => void (async () => {
-        if (control.disabled || !window.confirm(label + ' · ' + run.name + '?')) return;
-        control.disabled = true;
+        if (controlling || pending || blocked) return;
+        const confirmation = await askForm({
+          title: label.replace(/…$/, ''),
+          text: (provider ? providerNames[provider] + ' · ' : '') + run.name,
+          warning: description,
+          confirm: danger ? 'Ferma pipeline' : 'Riesegui',
+          danger,
+        });
+        if (!confirmation || controlling || request !== detailRevision) return;
+        const previous = rows.find(row => row.id === run.id)?.status ?? run.status;
+        controlling = true;
+        for (const action of actions.querySelectorAll('button')) action.disabled = true;
+        actionStatus.textContent = 'Richiesta in corso…';
         try {
           await invoke('collaboration_control', { ...args, action });
-          if (request === detailRevision) await load(true);
+          pending = { status: previous, until: Date.now() + 30_000 };
         } catch (reason) {
-          if (request === detailRevision) status.textContent = String(reason);
+          actionStatus.textContent = String(reason);
+          return;
         } finally {
-          control.disabled = false;
+          controlling = false;
+          for (const action of actions.querySelectorAll('button')) action.disabled = !!pending || action.dataset.blocked === 'true';
         }
+        if (request !== detailRevision) return;
+        actionStatus.textContent = 'Richiesta inviata al provider. Lo stato si aggiorna quando il provider la elabora.';
+        await load(true, true);
+        if (request === detailRevision) await refresh(true);
       })(), danger ? 'danger' : '');
-      return control;
+      control.dataset.blocked = String(!!blocked);
+      control.disabled = controlling || !!pending || !!blocked;
+      if (blocked) control.title = blocked;
+      actions.append(control);
+      if (blocked) actionReasons.push(blocked);
     }
+
+    const actionReasons: string[] = [];
+    const availability = node('p', '', 'ci-message');
+    actionStatus.before(availability);
 
     function renderHeader(current: Item, jobs: Item[]) {
       const kind = statusKind(current.status);
+      const active = isActive(kind);
+      const retryable = ['success', 'failed', 'canceled', 'skipped'].includes(kind);
       meta.replaceChildren();
       if (current.number) meta.append(node('span', '#' + current.number));
       meta.append(node('span', demo ? 'Demo' : provider ? providerNames[provider] : ''), statusPill(kind));
       actions.replaceChildren();
-      if (!demo && isActive(kind)) actions.append(control('Ferma…', 'cancel', true));
-      else if (!demo && (provider === 'git_hub' || provider === 'git_lab') && kind !== 'unknown') actions.append(control('Riprova…', 'retry'));
+      actionReasons.length = 0;
+      if (!demo && provider) {
+        if (active || kind === 'manual') {
+          control('Ferma…', 'cancel', 'I job già eseguiti possono aver modificato l’ambiente. Fermare la pipeline non esegue un rollback.');
+        } else if (provider === 'git_hub' && retryable) {
+          if (kind === 'failed') {
+            control('Riprova job falliti…', 'retry_failed', 'GitHub rieseguirà i job falliti e i job che dipendono da essi.');
+          }
+          control('Riesegui workflow…', 'retry', 'GitHub rieseguirà l’intero workflow per lo stesso commit.');
+        } else if (provider === 'git_lab' && retryable) {
+          const canRetry = kind === 'failed' || kind === 'canceled';
+          control('Riprova job…', 'retry', 'GitLab rieseguirà i job falliti o annullati di questa pipeline.',
+            canRetry ? undefined : 'Riprova è disponibile per pipeline fallite o annullate.');
+        }
+      }
+      availability.textContent = actionReasons.join(' ');
       const link = openLink(current.web_url);
       if (link) actions.append(link);
       const fact = (glyph: Parameters<typeof icon>[0] | null, label: string, value: string, mono = false) => {
@@ -644,6 +716,13 @@ export function showCollaboration(
       if (request !== detailRevision) return;
       status.textContent = '';
       const jobs = jobResult.status === 'fulfilled' ? jobResult.value : [];
+      if (pending && current.status !== pending.status) {
+        pending = undefined;
+        actionStatus.textContent = 'Stato aggiornato dal provider.';
+      } else if (pending && Date.now() >= pending.until) {
+        pending = undefined;
+        actionStatus.textContent = 'Il provider ha ricevuto la richiesta. Lo stato della pipeline non è ancora cambiato.';
+      }
       if (jobResult.status === 'rejected') status.textContent = 'Job: ' + String(jobResult.reason);
       renderHeader(current, jobs);
       renderStages(jobs);
@@ -655,7 +734,10 @@ export function showCollaboration(
       if (artifactResult.status === 'fulfilled' && artifactResult.value) renderArtifacts(artifactResult.value);
       else if (artifactResult.status === 'rejected') artifacts.replaceChildren(node('p', 'Artefatti: ' + String(artifactResult.reason), 'ci-message'));
       const active = isActive(statusKind(current.status)) || jobs.some(job => isActive(statusKind(job.status)));
-      refreshDetail = active ? () => refresh(true) : undefined;
+      refreshDetail = pending ? async () => {
+        await load(true);
+        if (request === detailRevision) await refresh(true);
+      } : active ? () => refresh(true) : undefined;
     }
 
     function renderArtifacts(items: Item[]) {

@@ -1167,6 +1167,38 @@ async fn collaboration_control(
     .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+async fn collaboration_pipeline_branches(path: PathBuf, remote: String) -> Result<collaboration::PipelineBranches, String> {
+    tauri::async_runtime::spawn_blocking(move || collaboration::pipeline_branches(&path, &remote))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn collaboration_start_pipeline(path: PathBuf, remote: String, request: collaboration::PipelineStart) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || collaboration::start_pipeline(&path, &remote, request))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn collaboration_releases(path: PathBuf, remote: String, page: u32) -> Result<collaboration::releases::ReleasePage, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        collaboration::releases::releases(&collaboration::repository(&path, &remote)?, page)
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn collaboration_download_release(app: tauri::AppHandle, path: PathBuf, remote: String, key: String, name: String) -> Result<PathBuf, String> {
+    let directory = app.path().download_dir().map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        collaboration::releases::download(&collaboration::repository(&path, &remote)?, &directory, &key, &name)
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn open_release_asset(link: String) -> Result<(), String> {
+    collaboration::releases::open_asset_link(&link)
+}
+
 /// Opens a repository or worktree folder in the file manager. Only git working folders are accepted.
 #[tauri::command]
 fn open_repository_folder(path: PathBuf) -> Result<(), String> {
@@ -1246,6 +1278,11 @@ pub fn run() {
             collaboration_artifacts,
             collaboration_logs,
             collaboration_control,
+            collaboration_pipeline_branches,
+            collaboration_start_pipeline,
+            collaboration_releases,
+            collaboration_download_release,
+            open_release_asset,
             open_collaboration_link,
             open_repository_folder,
             read_commit_tags,

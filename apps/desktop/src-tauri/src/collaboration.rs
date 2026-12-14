@@ -9,6 +9,7 @@ use std::{
 use url::Url;
 
 mod pull_overview;
+pub mod releases;
 pub use pull_overview::{pull_overview, PullOverview};
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Serialize)]
@@ -125,7 +126,7 @@ impl Repository {
             "--disable",
             "--silent",
             "--show-error",
-            if payload.is_some() {
+            if method != "GET" || payload.is_some() {
                 "--fail-with-body"
             } else {
                 "--fail"
@@ -202,7 +203,7 @@ impl Repository {
         let output = child.wait_with_output().map_err(|e| e.to_string())?;
         drop(body);
         if !output.status.success() {
-            if payload.is_some()
+            if (method != "GET" || payload.is_some())
                 && let Ok(data) = serde_json::from_slice::<Value>(&output.stdout)
             {
                 let message = provider_error_message(&data);
@@ -1695,17 +1696,108 @@ pub fn artifacts(repo: &Repository, run: &str) -> Result<Vec<Item>, String> {
     )
 }
 
+#[derive(serde::Deserialize)]
+pub struct PipelineStart {
+    target: String,
+    branch: String,
+    workflow: String,
+    parameters: serde_json::Map<String, Value>,
+}
+
+#[derive(Serialize)]
+pub struct PipelineBranches {
+    target: String,
+    branches: Vec<String>,
+}
+
+fn pipeline_target(repo: &Repository) -> String {
+    let host = match repo.provider {
+        Provider::GitHub => "github.com",
+        Provider::Bitbucket => "bitbucket.org",
+        Provider::GitLab => "gitlab.com",
+    };
+    format!("{host}/{}/{}", repo.owner, repo.name)
+}
+
+pub fn pipeline_branches(path: &Path, remote: &str) -> Result<PipelineBranches, String> {
+    let repo = repository(path, remote)?;
+    let references = run_git(path, &["ls-remote", "--heads", "--", remote])?;
+    let branches = references.lines().filter_map(|line| {
+        line.split_once('\t')?.1.strip_prefix("refs/heads/").map(str::to_owned)
+    }).collect();
+    Ok(PipelineBranches { target: pipeline_target(&repo), branches })
+}
+
+pub fn start_pipeline(path: &Path, remote: &str, request: PipelineStart) -> Result<(), String> {
+    let repo = repository(path, remote)?;
+    if pipeline_target(&repo) != request.target {
+        return Err("Il remoto è cambiato. Controlla la destinazione prima di avviare.".into());
+    }
+    run_git(path, &["check-ref-format", &format!("refs/heads/{}", request.branch)])
+        .map_err(|_| "Branch non valido.")?;
+    if request.parameters.len() > 25
+        || request.parameters.iter().any(|(key, value)| {
+            key.is_empty() || key.len() > 100 || value.to_string().len() > 8192
+                || !(value.is_string() || value.is_boolean() || value.is_number())
+        })
+    {
+        return Err("I parametri devono avere un nome e un valore di testo, numerico o booleano.".into());
+    }
+    let workflow = request.workflow.trim();
+    let (route, payload) = match repo.provider {
+        Provider::GitHub => {
+            if workflow.is_empty() || workflow.len() > 200 || matches!(workflow, "." | "..")
+                || !workflow.bytes().all(|ch| ch.is_ascii_alphanumeric() || b"._-".contains(&ch))
+            {
+                return Err("Indica il nome del file YAML o l’ID del workflow GitHub.".into());
+            }
+            (
+                vec!["actions", "workflows", workflow, "dispatches"],
+                serde_json::json!({"ref": request.branch, "inputs": request.parameters}),
+            )
+        }
+        Provider::Bitbucket => {
+            let mut target = serde_json::json!({
+                "type": "pipeline_ref_target", "ref_type": "branch", "ref_name": request.branch,
+            });
+            if !workflow.is_empty() {
+                target["selector"] = serde_json::json!({"type": "custom", "pattern": workflow});
+            }
+            let variables: Vec<_> = request.parameters.iter().map(|(key, value)| {
+                let value = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+                serde_json::json!({"key": key, "value": value})
+            }).collect();
+            (vec!["pipelines", ""], serde_json::json!({"target": target, "variables": variables}))
+        }
+        Provider::GitLab => (
+            vec!["pipeline"],
+            serde_json::json!({"ref": request.branch, "inputs": request.parameters}),
+        ),
+    };
+    let url = repo.api(&route, &[]);
+    repo.request_url("POST", &url, false, "application/json", Some(&payload)).map(|_| ())
+}
+
 pub fn control_run(repo: &Repository, run: &str, action: &str) -> Result<(), String> {
     validate_id(repo.provider, run)?;
     let suffix = match (repo.provider, action) {
         (Provider::GitHub, "cancel") => vec!["actions", "runs", run, "cancel"],
         (Provider::GitHub, "retry") => vec!["actions", "runs", run, "rerun"],
+        (Provider::GitHub, "retry_failed") => vec!["actions", "runs", run, "rerun-failed-jobs"],
         (Provider::Bitbucket, "cancel") => vec!["pipelines", run, "stopPipeline"],
         (Provider::GitLab, "cancel") => vec!["pipelines", run, "cancel"],
         (Provider::GitLab, "retry") => vec!["pipelines", run, "retry"],
         _ => return Err("Operazione non disponibile per questo provider.".into()),
     };
-    repo.request("POST", &suffix, &[], false).map(|_| ())
+    repo.request("POST", &suffix, &[], false).map(|_| ()).map_err(|error| {
+        if error.contains("403") || error.eq_ignore_ascii_case("forbidden")
+            || error.eq_ignore_ascii_case("resource not accessible by integration")
+        {
+            format!("Il provider ha rifiutato l’azione. Controlla che l’account e il token possano gestire le pipeline. {error}")
+        } else {
+            error
+        }
+    })
 }
 
 #[cfg(test)]

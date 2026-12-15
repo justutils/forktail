@@ -10,12 +10,13 @@ import { askForm } from './context-menu';
 import { showStartPipeline } from './start-pipeline';
 import { showReleases } from './releases';
 import { providerRead } from './provider-read';
+import { pullTerms, type PullProvider } from './pull-model';
 import {
   duration, formatDuration, isActive, parseLog, stages, statusKind, statusLabels,
   type CiItem, type StatusKind,
 } from './ci-model';
 
-type Remote = { remote: string; provider: 'git_hub' | 'bitbucket' | 'git_lab'; owner: string; name: string };
+type Remote = { remote: string; provider: PullProvider; owner: string; name: string };
 type Item = CiItem;
 
 const providerNames = { git_hub: 'GitHub', bitbucket: 'Bitbucket Cloud', git_lab: 'GitLab.com' } as const;
@@ -85,8 +86,12 @@ let stopPolling = () => {};
 const pullRefreshMs = 60_000;
 const pullCache = new Map<string, { expires: number; pending: boolean; rows: Promise<Item[]> }>();
 
+function pullCacheKey(path: string, remote: string) {
+  return JSON.stringify([path, remote]);
+}
+
 function openPullRows(path: string, remote: string, force: boolean) {
-  const key = JSON.stringify([path, remote]);
+  const key = pullCacheKey(path, remote);
   const cached = pullCache.get(key);
   if (cached && (cached.pending || (!force && cached.expires > Date.now()))) return cached.rows;
   const entry = { expires: 0, pending: true, rows: invoke<Item[]>('collaboration_pulls', { path, remote }) };
@@ -98,7 +103,7 @@ function openPullRows(path: string, remote: string, force: boolean) {
       const old = [...pullCache].find(([name, value]) => name !== key && !value.pending);
       if (old) pullCache.delete(old[0]);
     }
-  }, () => pullCache.delete(key));
+  }, () => { if (pullCache.get(key) === entry) pullCache.delete(key); });
   return entry.rows;
 }
 
@@ -119,6 +124,12 @@ export function showCollaboration(
   stopPolling();
   host.replaceChildren();
   pullHost.replaceChildren();
+  const tabLabel = document.querySelector<HTMLElement>('#workspace-views [data-view="pulls"] .tab-label');
+  const setPullLabel = (label: string) => {
+    if (tabLabel) tabLabel.textContent = label;
+    pullHost.setAttribute('aria-label', label);
+  };
+  setPullLabel(pullTerms().label);
   setTabBadge('pulls', null);
   setTabBadge('delivery', null);
   if (!path) return;
@@ -139,7 +150,10 @@ export function showCollaboration(
   const list = node('div', '', 'ci-list');
   const create = button('Crea pull request', () => {
     const remoteName = remote.value;
-    showCreatePull(repo, remoteName, id => {
+    const provider = selectedProvider();
+    if (!provider) return;
+    showCreatePull(repo, remoteName, provider, id => {
+      pullCache.delete(pullCacheKey(repo, remoteName));
       if (disposed || remoteName !== remote.value || mode !== 'pulls') return;
       void load(false, true, id);
     });
@@ -170,7 +184,8 @@ export function showCollaboration(
   startStatus.setAttribute('role', 'status');
   sidebar.append(header, remote, create, start, releases, filter, startStatus, message, list);
   const detail = node('section', '', 'ci-detail');
-  detail.append(node('p', 'Seleziona una pipeline per vederne stage e job.', 'empty-state'));
+  const placeholder = node('p', 'Seleziona una pipeline per vederne stage e job.', 'empty-state');
+  detail.append(placeholder);
   section.append(sidebar, detail);
   host.append(section);
   makeResizable(sidebar, { edge: 'right', key: 'ci-runs', min: 240, max: () => section.clientWidth - 360 });
@@ -197,12 +212,26 @@ export function showCollaboration(
   let pullBadgeLoad: Promise<void> | undefined;
   let pipelineBadgeLoad: Promise<void> | undefined;
   let createdPull: string | undefined;
+  let createdUntil = 0;
   let polling: number | undefined;
   const pipelineStarts = new Map<string, { branch: string; sentAt: number; until: number; known: Set<string>; visible?: true }>();
   let lastPipeline: StatusKind | 'running' | undefined;
   let pipelineChecked = 0;
 
   remote.onchange = () => changeRemote();
+
+  function selectedProvider() {
+    return remotes.find(entry => entry.remote === remote.value)?.provider;
+  }
+
+  function updatePullLabels() {
+    const terms = pullTerms(selectedProvider());
+    setPullLabel(terms.label);
+    heading.textContent = mode === 'pulls' ? terms.label : 'Pipeline';
+    if (mode === 'pulls') placeholder.textContent = `Seleziona una ${terms.name}.`;
+    remote.setAttribute('aria-label', 'Remoto per CI e ' + terms.name);
+    create.textContent = 'Crea ' + terms.name;
+  }
 
   function changeRemote(loadList = true) {
     localStorage.setItem(key, remote.value);
@@ -234,7 +263,9 @@ export function showCollaboration(
     start.hidden = releases.hidden = true;
     message.textContent = '';
     list.replaceChildren();
-    detail.replaceChildren(node('p', mode === 'pulls' ? 'Seleziona una pull request.' : 'Seleziona una pipeline.', 'empty-state'));
+    updatePullLabels();
+    if (mode === 'runs') placeholder.textContent = 'Seleziona una pipeline.';
+    detail.replaceChildren(placeholder);
     renderFilter();
     showStartStatus();
   }
@@ -250,7 +281,6 @@ export function showCollaboration(
     mode = next;
     commit = undefined;
     resetView();
-    heading.textContent = mode === 'pulls' ? 'Pull request' : 'Pipeline';
     (mode === 'pulls' ? pullHost : host).append(section);
   }
 
@@ -277,7 +307,11 @@ export function showCollaboration(
     if (document.hidden) return;
     void refreshPullBadge();
     void refreshPipelineBadge();
-    if (!section.offsetParent || !loaded || mode !== 'runs' || polling === revision) return;
+    if (!section.offsetParent || !loaded || polling === revision) return;
+    if (mode === 'pulls') {
+      if (createdPull && Date.now() < createdUntil) void load(true, true);
+      return;
+    }
     const currentRevision = revision;
     const started = pipelineStarts.get(remote.value);
     const waitingForStart = started && !started.visible && Date.now() < started.until;
@@ -300,6 +334,7 @@ export function showCollaboration(
     const change = (event as CustomEvent<{ path: string; remote?: string; created?: string }>).detail;
     if (disposed || change?.path !== repo) return;
     if (change.created) {
+      if (change.remote) pullCache.delete(pullCacheKey(repo, change.remote));
       void loadRemotes().then(() => {
         if (disposed || (change.remote && !remotes.some(entry => entry.remote === change.remote))) return;
         moveView('pulls');
@@ -351,7 +386,7 @@ export function showCollaboration(
 
   function loadRemotes() {
     return remoteLoad ??= Promise.all([
-      invoke<Remote[]>('collaboration_remotes', { path: repo }),
+      providerRead<Remote[]>('collaboration_remotes', { path: repo }),
       invoke<string | null>('demo_ci_commit', { path: repo }),
     ]).then(([foundRemotes, fixture]) => {
       if (disposed) return;
@@ -361,6 +396,7 @@ export function showCollaboration(
       if (demoCommit) remote.add(new Option('Pipeline dimostrativa locale', demoRemote));
       const saved = localStorage.getItem(key);
       if (saved && Array.from(remote.options).some(option => option.value === saved)) remote.value = saved;
+      updatePullLabels();
       loaded = true;
     }).catch(error => {
       remoteLoad = undefined;
@@ -403,7 +439,8 @@ export function showCollaboration(
 
   function showPullBadge(pulls: Item[]) {
     const label = pulls.length >= 30 ? '30+' : String(pulls.length);
-    setTabBadge('pulls', pulls.length ? { kind: 'count', text: label, title: pulls.length === 1 ? '1 pull request aperta' : label + ' pull request aperte' } : null);
+    const request = pullTerms(selectedProvider()).name;
+    setTabBadge('pulls', pulls.length ? { kind: 'count', text: label, title: `${label} ${request} ${pulls.length === 1 ? 'aperta' : 'aperte'}` } : null);
   }
 
   /** Outcome of the latest pipeline on the current branch, shown on the Pipeline tab. */
@@ -491,7 +528,10 @@ export function showCollaboration(
   }
 
   function load(quiet = false, force = false, created?: string): Promise<void> {
-    if (created) createdPull = created;
+    if (created) {
+      createdPull = created;
+      createdUntil = Date.now() + 30_000;
+    }
     if (listLoad) {
       if (created) {
         const request = revision;
@@ -544,12 +584,13 @@ export function showCollaboration(
       await loadRemotes();
       if (disposed || request !== revision) return;
       remote.hidden = remote.options.length < 2;
-      const provider = remotes.find(entry => entry.remote === remote.value)?.provider;
-      create.hidden = mode !== 'pulls' || (provider !== 'git_hub' && provider !== 'bitbucket');
+      const provider = selectedProvider();
+      const terms = pullTerms(provider);
+      create.hidden = mode !== 'pulls' || !provider;
       start.hidden = releases.hidden = mode !== 'runs' || !provider;
       releases.textContent = provider === 'bitbucket' ? 'Download…' : 'Release…';
       if (!remote.value) {
-        message.textContent = 'Aggiungi un remoto GitHub, Bitbucket Cloud o GitLab.com per vedere pipeline e pull request.';
+        message.textContent = 'Aggiungi un remoto GitHub, Bitbucket Cloud o GitLab.com per vedere pipeline, pull request e merge request.';
         list.replaceChildren();
         return;
       }
@@ -559,16 +600,17 @@ export function showCollaboration(
       const newRun = mode === 'runs' && !commit ? observeStartedRun(remote.value, next) : undefined;
       showStartStatus();
       rows = next;
-      message.textContent = rows.length ? '' : mode === 'runs' ? 'Nessuna esecuzione trovata.' : 'Nessuna pull request aperta.';
+      message.textContent = rows.length ? '' : mode === 'runs' ? 'Nessuna esecuzione trovata.' : `Nessuna ${terms.name} aperta.`;
       renderList();
       if (mode === 'runs' && rows.length && !rows.some(row => row.id === selected) && (!quiet || newRun)) void showRun(newRun ?? rows[0]);
       if (createdPull) {
+        const created = `${terms.label} ${terms.marker}${createdPull} creata.`;
         const pull = rows.find(row => row.id === createdPull);
         if (pull) {
           showPull(pull);
-          message.textContent = 'Pull request #' + createdPull + ' creata.';
+          message.textContent = created;
           createdPull = undefined;
-        } else message.textContent = 'Pull request #' + createdPull + ' creata. In attesa che compaia nell’elenco.';
+        } else message.textContent = created + ' In attesa che compaia nell’elenco.';
       } else if (mode === 'pulls' && !selected && rememberedPull) {
         const pull = rows.find(row => row.id === rememberedPull);
         if (pull) showPull(pull);
@@ -579,12 +621,13 @@ export function showCollaboration(
           selected = undefined;
           detailRevision++;
           refreshSelectedPull = undefined;
-          detail.replaceChildren(node('p', 'La pull request non è più nell’elenco delle PR aperte.', 'empty-state'));
+          detail.replaceChildren(node('p', `La ${terms.name} non è più nell’elenco delle ${terms.short} aperte.`, 'empty-state'));
         }
       }
     } catch (reason) {
+      const terms = pullTerms(selectedProvider());
       if (!disposed && request === revision) message.textContent = createdPull
-        ? 'Pull request #' + createdPull + ' creata. Aggiornamento elenco non riuscito: ' + String(reason)
+        ? `${terms.label} ${terms.marker}${createdPull} creata. Aggiornamento elenco non riuscito. ${String(reason)}`
         : String(reason);
     }
   }
@@ -593,6 +636,7 @@ export function showCollaboration(
     const signature = JSON.stringify(rows);
     if (signature === listSignature) return;
     listSignature = signature;
+    const marker = mode === 'pulls' ? pullTerms(selectedProvider()).marker : '#';
     list.replaceChildren(...rows.map(row => {
       const kind = statusKind(row.status);
       const card = node('button', '', 'ci-run');
@@ -600,7 +644,7 @@ export function showCollaboration(
       card.setAttribute('aria-pressed', String(row.id === selected));
       const number = mode === 'pulls' ? row.id : row.number;
       const title = node('span', '', 'ci-run-title');
-      if (number) title.append(node('span', '#' + number, 'ci-run-number'));
+      if (number) title.append(node('span', marker + number, 'ci-run-number'));
       title.append(row.name);
       title.title = row.name;
       // Fixed columns, so branch, hash, author and date line up from one row to the next.
@@ -641,12 +685,15 @@ export function showCollaboration(
     rememberedPull = pull.id;
     refreshDetail = undefined;
     const request = ++detailRevision;
+    const remoteName = remote.value;
+    const provider = remoteName === demoRemote ? 'demo' : selectedProvider();
+    const terms = pullTerms(provider);
     const renderHeader = (pull: Item) => {
       const head = node('div', '', 'ci-detail-header');
       const title = node('div');
       title.append(node('h2', pull.name));
       const meta = node('div', '', 'ci-detail-meta');
-      meta.append(node('span', '#' + pull.id), node('span', pull.status));
+      meta.append(node('span', terms.marker + pull.id), node('span', pull.status));
       if (pull.branch) {
         const ref = node('span');
         ref.append(icon('branch'), pull.branch + (pull.target_branch ? ' → ' + pull.target_branch : ''));
@@ -669,20 +716,22 @@ export function showCollaboration(
     };
     let head = renderHeader(pull);
     detail.replaceChildren(head);
-    const provider = remote.value === demoRemote ? 'demo' : remotes.find(entry => entry.remote === remote.value)?.provider;
     let panel: ReturnType<typeof pullDetail> | undefined;
-    if (provider && provider !== 'git_lab') {
-      const remoteName = remote.value;
+    if (provider) {
       panel = pullDetail({
         path: repo, remote: remoteName, pull: pull.id, sha: pull.commit, provider, target: pull.target_branch,
       }, message => {
+        pullCache.delete(pullCacheKey(repo, remoteName));
         if (disposed || request !== detailRevision) return;
         selected = undefined;
         rememberedPull = undefined;
         refreshSelectedPull = undefined;
         detailRevision++;
         detail.replaceChildren(node('p', message, 'empty-state'));
-        void load(false, true);
+        const view = revision;
+        void Promise.resolve(listLoad).then(() => {
+          if (!disposed && revision === view) void load(false, true);
+        });
       });
       detail.append(panel.host);
     }

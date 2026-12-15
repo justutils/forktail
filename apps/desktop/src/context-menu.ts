@@ -76,7 +76,7 @@ export function showContextMenu(x: number, y: number, items: MenuItem[]) {
 }
 
 /** Small modal asking for one line of text. Resolves to null when cancelled. */
-export function askText(title: string, label: string, options: { placeholder?: string; confirm?: string; value?: string } = {}) {
+export function askText(title: string, label: string, options: { placeholder?: string; confirm?: string; value?: string; optional?: boolean } = {}) {
   return new Promise<string | null>(resolve => {
     const dialog = document.createElement('dialog');
     dialog.className = 'prompt-dialog';
@@ -86,7 +86,7 @@ export function askText(title: string, label: string, options: { placeholder?: s
     const field = document.createElement('label');
     field.textContent = label;
     const input = document.createElement('input');
-    input.required = true;
+    input.required = !options.optional;
     input.placeholder = options.placeholder ?? '';
     input.value = options.value ?? '';
     field.append(input);
@@ -108,8 +108,8 @@ export function askText(title: string, label: string, options: { placeholder?: s
     cancel.onclick = () => dialog.close();
     form.onsubmit = event => {
       event.preventDefault();
-      result = input.value.trim() || null;
-      if (result) dialog.close();
+      const value = input.value.trim();
+      if (value || options.optional) { result = value; dialog.close(); }
     };
     dialog.addEventListener('close', () => { dialog.remove(); resolve(result); }, { once: true });
     dialog.showModal();

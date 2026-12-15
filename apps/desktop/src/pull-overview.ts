@@ -1,11 +1,10 @@
 import { icon } from './icons';
 import { providerRead } from './provider-read';
 
-import type { Overview, MergePreview } from './pull-model';
-import { requirements } from './pull-model';
-import { askText, showContextMenu } from './context-menu';
+import { pullTerms, requirements, type Overview, type MergePreview, type PullAction, type PullContext, type PullPermissions, type Requirement } from './pull-model';
+import { askForm, askText, showContextMenu } from './context-menu';
 const stateNames = { open: 'Aperta', draft: 'Bozza', merged: 'Unita', closed: 'Chiusa' } as const;
-const reviewerStates = { APPROVED: 'ha approvato', CHANGES_REQUESTED: 'ha chiesto modifiche', PENDING: 'in attesa' } as const;
+const reviewerStates = { APPROVED: 'ha approvato', CHANGES_REQUESTED: 'ha chiesto modifiche', REVIEWED: 'ha effettuato la revisione', PENDING: 'in attesa' } as const;
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = '') {
   const element = document.createElement(tag);
@@ -13,8 +12,6 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', classNam
   if (className) element.className = className;
   return element;
 }
-
-type Context = { path: string; remote: string; pull: string; sha: string; provider: 'git_hub' | 'bitbucket' | 'demo'; target?: string };
 
 function relative(date: string) {
   const time = Date.parse(date);
@@ -24,20 +21,26 @@ function relative(date: string) {
 
 /** Header, description, merge status and people/labels of a pull request, like the top of GitHub's page. */
 export type ReviewActions = {
+  setState: (permissions?: PullPermissions | null, blocked?: string) => void;
+  restriction: (action: PullAction) => string | undefined;
   approve: () => Promise<void>;
+  requestChangesDraft: () => string | undefined;
   requestChanges: (reason: string) => Promise<void>;
   merge: () => void;
   mergeRequested: () => boolean;
   onOutcome: (listener: (message: string, failed: boolean) => void) => () => void;
 };
 
-export function pullOverview(context: Context, actions?: () => ReviewActions) {
+export function pullOverview(context: PullContext, review: ReviewActions) {
   const host = node('section', '', 'pull-overview');
   host.hidden = context.provider === 'demo';
+  const gitlab = context.provider === 'git_lab';
+  const terms = pullTerms(context.provider);
   const args = { path: context.path, remote: context.remote, pull: context.pull };
   let revision = 0;
   let stopOutcomeListener: (() => void) | undefined;
-  if (!host.hidden) host.append(node('p', 'Caricamento della pull request…', 'ci-message'));
+  const loading = () => node('p', `Caricamento della ${terms.name}…`, 'ci-message');
+  if (!host.hidden) host.append(loading());
 
   async function load() {
     if (context.provider === 'demo') return;
@@ -46,14 +49,24 @@ export function pullOverview(context: Context, actions?: () => ReviewActions) {
       const [overview, preview] = await Promise.all([
         providerRead<Overview>('collaboration_pull_overview', args),
         providerRead<MergePreview>('collaboration_merge_preview', { ...args, sha: context.sha, target: context.target || null })
-          .catch(error => ({ blockers: [], warning: 'Requisiti di merge non verificabili: ' + String(error), checks: [] }) as MergePreview),
+          .catch(error => {
+            const message = 'Requisiti di merge non verificabili. ' + String(error);
+            return { blockers: gitlab ? [message] : [], warning: gitlab ? null : message, checks: [] } satisfies MergePreview;
+          }),
       ]);
       if (request !== revision || !host.isConnected) return;
       stopOutcomeListener?.();
-      host.replaceChildren(header(overview), description(overview), ...(overview.state === 'open' || overview.state === 'draft' ? [mergeCard(overview, preview)] : []), people(overview));
+      const active = overview.state === 'open' || overview.state === 'draft';
+      const { blocked, items } = requirements(overview, preview, context.provider);
+      const blockingReason = items.find(item => item.kind === 'bad')?.title;
+      review.setState(overview.permissions, active ? blockingReason : `La ${terms.name} è ${stateNames[overview.state].toLowerCase()}.`);
+      const restriction = review.restriction('merge');
+      const card = active ? [mergeCard(overview.permissions, preview, blocked || !!restriction, items, restriction ?? blockingReason)] : [];
+      host.replaceChildren(header(overview), description(overview), ...card, people(overview));
     } catch (error) {
       if (request === revision && host.isConnected) {
         stopOutcomeListener?.();
+        review.setState();
         host.replaceChildren(node('p', String(error), 'ci-message'));
       }
     }
@@ -94,10 +107,9 @@ export function pullOverview(context: Context, actions?: () => ReviewActions) {
     return box;
   }
 
-  function mergeCard(overview: Overview, preview: MergePreview) {
-    const { blocked, items } = requirements(overview, preview);
+  function mergeCard(permissions: PullPermissions | null | undefined, preview: MergePreview, blocked: boolean, items: Requirement[], reason?: string) {
     const card = node('div', '', 'pull-merge');
-    const pending = !blocked && items.some(item => item.kind === 'warn');
+    const pending = !blocked && (gitlab ? !!preview.warning : items.some(item => item.kind === 'warn'));
     card.dataset.state = blocked ? 'blocked' : pending ? 'pending' : 'ready';
     const title = blocked ? 'Merge bloccato' : pending ? 'Verifica in corso' : 'Pronta al merge';
     card.append(node('strong', title, 'pull-merge-title'));
@@ -113,16 +125,22 @@ export function pullOverview(context: Context, actions?: () => ReviewActions) {
       row.append(mark, copy);
       card.append(row);
     }
-    if (!items.length) card.append(node('p', 'Nessun requisito da verificare.', 'pull-meta'));
-    card.append(cardActions(blocked, items.find(item => item.kind === 'bad')?.title));
+    const approveReason = review.restriction('approve');
+    const changeReason = review.restriction('request_changes');
+    const mergeReason = reason && !items.some(item => item.title === reason) ? reason : undefined;
+    const reasons = [...new Set([approveReason, changeReason, mergeReason].filter(Boolean))];
+    if (reasons.length) {
+      const help = node('p', reasons.join(' '), 'pull-meta pull-action-restrictions');
+      help.id = 'pull-overview-restrictions';
+      card.append(help);
+    } else if (!items.length) card.append(node('p', 'Nessun requisito da verificare.', 'pull-meta'));
+    card.append(cardActions(permissions, blocked, reason, approveReason, changeReason, mergeReason));
     return card;
   }
 
   /** Approve, request changes and merge without leaving the page's top. */
-  function cardActions(blocked: boolean, reason?: string) {
+  function cardActions(permissions: PullPermissions | null | undefined, blocked: boolean, reason?: string, approveReason?: string, changeReason?: string, mergeReason?: string) {
     const bar = node('div', '', 'pull-merge-actions');
-    const review = actions?.();
-    if (!review) return bar;
     const message = node('span', '', 'pull-merge-message');
     message.setAttribute('role', 'status');
     const approve = node('button', 'Approva');
@@ -130,13 +148,23 @@ export function pullOverview(context: Context, actions?: () => ReviewActions) {
     const more = node('button', '', 'icon-button');
     more.type = 'button';
     more.append(icon('more'));
-    more.setAttribute('aria-label', 'Altre azioni di revisione');
+    more.setAttribute('aria-label', gitlab ? 'Richiedi modifiche' : 'Altre azioni di revisione');
     more.title = 'Altre azioni di revisione';
     const merge = node('button', 'Merge…', 'primary');
     merge.type = 'button';
-    merge.disabled = blocked || review.mergeRequested();
-    merge.title = blocked ? 'Merge non disponibile: ' + (reason ?? 'requisiti non soddisfatti') : 'Unisci la pull request';
-    const sync = (busy: boolean) => { approve.disabled = busy; more.disabled = busy; if (!blocked) merge.disabled = busy || review.mergeRequested(); };
+    merge.title = blocked ? 'Merge non disponibile. ' + (reason ?? 'Requisiti non soddisfatti') : 'Unisci la ' + terms.name;
+    for (const [button, restriction] of [[approve, approveReason], [more, changeReason], [merge, mergeReason]] as const) {
+      if (restriction) {
+        button.title = restriction;
+        button.setAttribute('aria-describedby', 'pull-overview-restrictions');
+      }
+    }
+    const sync = (busy: boolean) => {
+      approve.disabled = busy || !!approveReason;
+      more.disabled = busy || !!changeReason;
+      merge.disabled = busy || blocked || review.mergeRequested();
+    };
+    sync(false);
     const run = async (work: Promise<void>) => { sync(true); message.className = 'pull-merge-message'; message.textContent = ''; try { await work; } finally { sync(false); } };
     approve.onclick = () => void run(review.approve());
     more.onclick = () => {
@@ -144,8 +172,18 @@ export function pullOverview(context: Context, actions?: () => ReviewActions) {
       showContextMenu(box.left, box.bottom + 4, [{
         label: 'Richiedi modifiche…', icon: 'edit',
         action: () => void (async () => {
-          const reason = await askText('Richiedi modifiche', 'Motivo', { placeholder: 'Spiega cosa va cambiato', confirm: 'Richiedi modifiche' });
-          if (reason?.trim()) await run(review.requestChanges(reason.trim()));
+          const { sha, target } = context;
+          const reason = gitlab && permissions?.can_comment === false
+            ? (await askForm({ title: 'Richiedi modifiche', text: `Richiedere modifiche alla ${terms.short} ${terms.marker}${context.pull}?`, confirm: 'Richiedi modifiche' }))?.value ?? null
+            : await askText('Richiedi modifiche', gitlab ? 'Motivo (facoltativo)' : 'Motivo', {
+              placeholder: 'Spiega cosa va cambiato', confirm: 'Richiedi modifiche', optional: gitlab, value: review.requestChangesDraft(),
+            });
+          if (reason === null) return;
+          if (gitlab && (sha !== context.sha || target !== context.target)) {
+            document.dispatchEvent(new CustomEvent('app-error', { detail: 'La merge request è cambiata. Riapri la richiesta di modifiche.' }));
+            return;
+          }
+          await run(review.requestChanges(reason));
         })(),
       }]);
     };
@@ -187,5 +225,15 @@ export function pullOverview(context: Context, actions?: () => ReviewActions) {
   }
 
   void load();
-  return { host, refresh: () => void load() };
+  return {
+    host,
+    refresh(reset = false) {
+      if (gitlab && reset) {
+        stopOutcomeListener?.();
+        review.setState();
+        host.replaceChildren(loading());
+      }
+      void load();
+    },
+  };
 }

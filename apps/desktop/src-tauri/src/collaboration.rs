@@ -8,11 +8,14 @@ use std::{
 };
 use url::Url;
 
+mod gitlab_read;
+mod gitlab_actions;
 mod pull_overview;
 pub mod releases;
 pub use pull_overview::{pull_overview, PullOverview};
+mod gitlab_create;
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Serialize)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
     GitHub,
@@ -121,12 +124,25 @@ impl Repository {
         accept: &str,
         payload: Option<&Value>,
     ) -> Result<String, String> {
+        self.request_url_with_headers(method, url, redirects, accept, payload, None)
+    }
+
+    fn request_url_with_headers(
+        &self,
+        method: &str,
+        url: &Url,
+        redirects: bool,
+        accept: &str,
+        payload: Option<&Value>,
+        headers: Option<&Path>,
+    ) -> Result<String, String> {
         let mut command = Command::new("curl");
+        let error_body = method != "GET" || payload.is_some() || self.provider == Provider::GitLab;
         command.args([
             "--disable",
             "--silent",
             "--show-error",
-            if method != "GET" || payload.is_some() {
+            if error_body {
                 "--fail-with-body"
             } else {
                 "--fail"
@@ -142,6 +158,9 @@ impl Repository {
             "--header",
             &format!("Accept: {accept}"),
         ]);
+        if let Some(headers) = headers {
+            command.arg("--dump-header").arg(headers);
+        }
         let body = if let Some(payload) = payload {
             let mut file = tempfile::NamedTempFile::new().map_err(|error| error.to_string())?;
             serde_json::to_writer(&mut file, payload).map_err(|error| error.to_string())?;
@@ -203,7 +222,7 @@ impl Repository {
         let output = child.wait_with_output().map_err(|e| e.to_string())?;
         drop(body);
         if !output.status.success() {
-            if (method != "GET" || payload.is_some())
+            if error_body
                 && let Ok(data) = serde_json::from_slice::<Value>(&output.stdout)
             {
                 let message = provider_error_message(&data);
@@ -254,9 +273,21 @@ fn provider_error_message(data: &Value) -> String {
                 .filter(|message| !message.trim().is_empty())
         })
     });
-    detail.map(str::to_owned).unwrap_or_else(|| {
-        status(data, &["/error/message", "/message"])
-    })
+    if let Some(detail) = detail {
+        return detail.to_owned();
+    }
+    let message = status(data, &["/error/message", "/message"]);
+    if !message.is_empty() {
+        return message;
+    }
+    data["message"].as_object().and_then(|fields| {
+        fields.iter().find_map(|(name, reasons)| {
+            let reason = reasons.as_str().or_else(|| {
+                reasons.as_array()?.iter().find_map(Value::as_str)
+            })?;
+            Some(format!("{name}: {reason}"))
+        })
+    }).unwrap_or_default()
 }
 
 pub fn remotes(path: &Path) -> Result<Vec<Repository>, String> {
@@ -271,9 +302,9 @@ pub fn remotes(path: &Path) -> Result<Vec<Repository>, String> {
 }
 
 pub fn repository(path: &Path, name: &str) -> Result<Repository, String> {
-    remotes(path)?
-        .into_iter()
-        .find(|remote| remote.remote == name)
+    run_git(path, &["remote", "get-url", "--", name])
+        .ok()
+        .and_then(|url| Repository::parse(name, &url))
         .ok_or("Remoto GitHub, Bitbucket Cloud o GitLab.com non disponibile.".into())
 }
 
@@ -439,10 +470,12 @@ pub fn pull_requests(repo: &Repository) -> Result<Vec<Item>, String> {
             |row| Item {
                 id: number(row, "/iid"),
                 name: string(row, "/title"),
-                status: string(row, "/state"),
+                status: if row["draft"] == true { "draft".into() } else { string(row, "/state") },
                 commit: string(row, "/sha"),
                 branch: string(row, "/source_branch"),
                 target_branch: string(row, "/target_branch"),
+                author: status(row, &["/author/name", "/author/username"]),
+                created_at: string(row, "/created_at"),
                 web_url: web(row, "/web_url"),
                 ..Default::default()
             },
@@ -529,6 +562,8 @@ pub struct PullEntry {
     additions: Option<u64>,
     deletions: Option<u64>,
     patch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    web_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -643,7 +678,7 @@ pub fn pull_details(
                 warning: None,
             })
         }
-        Provider::GitLab => Err("Apri la merge request su GitLab per il dettaglio.".into()),
+        Provider::GitLab => gitlab_read::pull_details(repo, id, section, page, commit),
     }
 }
 
@@ -796,6 +831,15 @@ fn pull_source(repo: &Repository, id: &str) -> Result<Repository, String> {
 
 pub fn pull_diff(repo: &Repository, id: &str, commit: Option<&str>) -> Result<String, String> {
     pull_id(id)?;
+    if repo.provider == Provider::GitLab && commit.is_none() {
+        return repo.request_with_accept(
+            "GET",
+            &["merge_requests", id, "raw_diffs"],
+            &[],
+            false,
+            "text/plain",
+        );
+    }
     if repo.provider != Provider::Bitbucket {
         return Err("Il provider restituisce il diff insieme all’elenco dei file.".into());
     }
@@ -820,6 +864,8 @@ pub fn pull_diff(repo: &Repository, id: &str, commit: Option<&str>) -> Result<St
 
 #[derive(Serialize)]
 pub struct PullDraft {
+    provider: Provider,
+    blocked: Option<String>,
     source: String,
     sha: String,
     published: bool,
@@ -833,9 +879,6 @@ pub struct PullDraft {
 /// without it the current branch is used.
 pub fn prepare_pull(path: &Path, remote: &str, source: Option<&str>) -> Result<PullDraft, String> {
     let repo = repository(path, remote)?;
-    if repo.provider == Provider::GitLab {
-        return Err("La creazione è disponibile per GitHub e Bitbucket Cloud.".into());
-    }
     pull_draft(path, remote, &repo, source)
 }
 
@@ -859,12 +902,10 @@ fn pull_draft(
             .trim()
             .to_owned(),
     };
-    let local = run_git(
-        path,
-        &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{source}")],
-    )
-    .ok()
-    .map(|sha| sha.trim().to_owned());
+    if repo.provider == Provider::GitLab {
+        return gitlab_create::draft(path, repo, source);
+    }
+    let local = local_pull_tip(path, &source);
     let refs = run_git(
         path,
         &[
@@ -893,6 +934,19 @@ fn pull_draft(
             }
         }
     }
+    assemble_pull_draft(path, repo, source, local, remote_sha, branches, default)
+}
+
+fn local_pull_tip(path: &Path, branch: &str) -> Option<String> {
+    run_git(path, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")])
+        .ok()
+        .map(|sha| sha.trim().to_owned())
+}
+
+fn assemble_pull_draft(
+    path: &Path, repo: &Repository, source: String, local: Option<String>,
+    remote_sha: Option<String>, branches: Vec<String>, default: &str,
+) -> Result<PullDraft, String> {
     let destination = if branches.iter().any(|branch| branch == default) {
         default.to_owned()
     } else {
@@ -909,6 +963,8 @@ fn pull_draft(
         .map(|title| title.trim().to_owned())
         .unwrap_or_else(|_| source.clone());
     Ok(PullDraft {
+        provider: repo.provider,
+        blocked: None,
         source,
         sha,
         published,
@@ -921,6 +977,7 @@ fn pull_draft(
 
 #[derive(serde::Deserialize)]
 pub struct CreatePull {
+    provider: Provider,
     source: String,
     sha: String,
     repository: String,
@@ -934,25 +991,27 @@ pub fn create_pull(path: &Path, remote: &str, draft: CreatePull) -> Result<Strin
     if title.is_empty() || title.chars().count() > 250 || draft.description.len() > 65_536 {
         return Err("Controlla titolo e descrizione della pull request.".into());
     }
-    let current = prepare_pull(path, remote, Some(&draft.source))?;
-    if current.source != draft.source
-        || current.sha != draft.sha
-        || current.repository != draft.repository
-    {
-        return Err("Il branch sorgente è cambiato. Riapri il modulo per aggiornarlo.".into());
+    let repo = repository(path, remote)?;
+    if repo.provider != draft.provider || draft.repository != format!("{}/{}", repo.owner, repo.name) {
+        return Err("Il repository remoto è cambiato. Riapri il modulo.".into());
     }
-    if !current.published {
-        return Err(
-            "Invia il branch corrente al remoto selezionato prima di creare la pull request."
-                .into(),
-        );
-    }
-    if !current.branches.contains(&draft.destination) {
-        return Err("Scegli un branch di destinazione presente sul remoto.".into());
+    if repo.provider == Provider::GitLab {
+        gitlab_create::verify(path, &repo, &draft)?;
+    } else {
+        let current = pull_draft(path, remote, &repo, Some(&draft.source))?;
+        if current.source != draft.source || current.sha != draft.sha {
+            return Err("Il branch sorgente è cambiato. Riapri il modulo per aggiornarlo.".into());
+        }
+        if !current.published {
+            return Err("Invia il branch corrente al remoto selezionato prima di creare la pull request.".into());
+        }
+        if !current.branches.contains(&draft.destination) {
+            return Err("Scegli un branch di destinazione presente sul remoto.".into());
+        }
     }
 
-    let repo = repository(path, remote)?;
-    if current.repository != format!("{}/{}", repo.owner, repo.name) {
+    let observed = repository(path, remote)?;
+    if observed.provider != repo.provider || observed.owner != repo.owner || observed.name != repo.name {
         return Err("Il repository remoto è cambiato. Riapri il modulo.".into());
     }
     let (endpoint, payload, id_key) = match repo.provider {
@@ -972,7 +1031,11 @@ pub fn create_pull(path: &Path, remote: &str, draft: CreatePull) -> Result<Strin
             }),
             "/id",
         ),
-        Provider::GitLab => return Err("Provider della pull request non disponibile.".into()),
+        Provider::GitLab => (
+            "merge_requests",
+            gitlab_create::payload(&draft, title),
+            "/iid",
+        ),
     };
     let url = repo.api(&[endpoint], &[]);
     let response = repo.request_url("POST", &url, false, "application/json", Some(&payload))?;
@@ -1034,7 +1097,7 @@ pub fn pull_discussion(
             };
             (data, false)
         }
-        Provider::GitLab => return Err("Discussione non disponibile per questo provider.".into()),
+        Provider::GitLab => return gitlab_actions::discussion(repo, id, page),
     };
     let entries = if github {
         data.as_array()
@@ -1122,7 +1185,7 @@ pub fn pull_merge_preview(
     let endpoint = match repo.provider {
         Provider::GitHub => "pulls",
         Provider::Bitbucket => "pullrequests",
-        Provider::GitLab => return Err("Merge non disponibile per questo provider.".into()),
+        Provider::GitLab => return gitlab_actions::merge_preview(&repo, id, sha, target),
     };
     let current = repo.json(&[endpoint, id], &[])?;
     if !review_head_matches(repo.provider, &current, sha, target) {
@@ -1353,6 +1416,8 @@ fn bitbucket_merge_checks(
 pub struct ReviewOutcome {
     message: String,
     merged: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comment_pending: Option<bool>,
 }
 
 #[derive(serde::Deserialize)]
@@ -1384,7 +1449,7 @@ pub fn review_pull(
     let endpoint = match repo.provider {
         Provider::GitHub => "pulls",
         Provider::Bitbucket => "pullrequests",
-        Provider::GitLab => return Err("Review non disponibile per questo provider.".into()),
+        Provider::GitLab => return gitlab_actions::review(repo, id, &review, body),
     };
     let mut delete_branch = None;
     if action != "comment" {
@@ -1524,7 +1589,11 @@ pub fn review_pull(
             message.push_str(" Eliminazione del branch richiesta a Bitbucket.");
         }
     }
-    Ok(ReviewOutcome { message, merged })
+    Ok(ReviewOutcome {
+        message,
+        merged,
+        comment_pending: None,
+    })
 }
 
 fn delete_merged_branch(path: &Path, remote: &str, branch: &str, expected: &str) -> bool {
@@ -1561,15 +1630,15 @@ fn review_head_matches(
     sha: &str,
     target: Option<&str>,
 ) -> bool {
-    let (head_field, target_field) = match provider {
-        Provider::GitHub => ("/head/sha", "/base/ref"),
-        Provider::Bitbucket => ("/source/commit/hash", "/destination/branch/name"),
-        Provider::GitLab => return false,
+    let (head_field, target_field, open_state) = match provider {
+        Provider::GitHub => ("/head/sha", "/base/ref", "open"),
+        Provider::Bitbucket => ("/source/commit/hash", "/destination/branch/name", "open"),
+        Provider::GitLab => ("/sha", "/target_branch", "opened"),
     };
     !sha.is_empty()
         && string(current, head_field) == sha
         && target.is_none_or(|target| string(current, target_field) == target)
-        && string(current, "/state").eq_ignore_ascii_case("open")
+        && string(current, "/state").eq_ignore_ascii_case(open_state)
 }
 
 fn validate_id(provider: Provider, id: &str) -> Result<(), String> {
@@ -1751,8 +1820,10 @@ pub fn pipeline_branches(path: &Path, remote: &str) -> Result<PipelineBranches, 
             let Some(next) = data["next"].as_str() else { break };
             url = repo.collection_cursor(&endpoint, next)?;
         }
+    } else if repo.provider == Provider::GitLab {
+        branches.extend(gitlab_create::branches(&repo)?.into_iter().map(|branch| branch.name));
     } else {
-        let endpoint: &[&str] = if repo.provider == Provider::GitHub { &["branches"] } else { &["repository", "branches"] };
+        let endpoint = &["branches"];
         for page in 1..=100 {
             let data = repo.json(endpoint, &[("per_page", "100"), ("page", &page.to_string())])?;
             let rows = data.as_array().ok_or("Elenco dei branch non valido.")?;
@@ -1861,6 +1932,8 @@ mod tests {
         }
         let body = serde_json::json!({"error": {"message": "Permission denied"}});
         assert_eq!(provider_error_message(&body), "Permission denied");
+        let body = serde_json::json!({"message": {"source_branch": ["does not exist"]}});
+        assert_eq!(provider_error_message(&body), "source_branch: does not exist");
     }
 
     use super::*;

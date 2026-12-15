@@ -1,8 +1,10 @@
+import { invoke } from '@tauri-apps/api/core';
 import { statusKind, statusLabels } from './ci-model';
 import { renderPatch } from './diff';
 import { pullReview } from './pull-review';
 import { pullOverview } from './pull-overview';
 import { providerRead } from './provider-read';
+import { pullTerms, type PullContext } from './pull-model';
 
 type Section = 'commits' | 'files' | 'checks';
 type Entry = {
@@ -14,17 +16,9 @@ type Entry = {
   additions: number | null;
   deletions: number | null;
   patch: string | null;
+  web_url?: string | null;
 };
 type Page = { rows: Entry[]; more: boolean; next: string | null; warning?: string | null };
-type PullContext = {
-  path: string;
-  remote: string;
-  pull: string;
-  sha: string;
-  provider: 'git_hub' | 'bitbucket' | 'demo';
-  target?: string;
-};
-
 const tabs: Record<Section, string> = { commits: 'Commit', files: 'File modificati', checks: 'Check' };
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = '') {
@@ -53,6 +47,7 @@ function demo(section: Section, sha: string): Page {
 }
 
 export function pullDetail(context: PullContext, onMerged: (message: string) => void) {
+  const terms = pullTerms(context.provider);
   const host = node('section', '', 'pull-detail');
   const nav = node('div', '', 'ci-modes pull-tabs');
   const list = node('div', '', 'pull-entries');
@@ -72,17 +67,18 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
   let revision = 0;
   let patchRevision = 0;
   let loading = false;
+  let pageWarning: string | null = null;
   let rawDiff: Promise<string> | undefined;
   const args = { path: context.path, remote: context.remote, pull: context.pull };
 
   for (const [key, label] of Object.entries(tabs) as [Section, string][]) {
-    const button = control(label, () => select(key));
+    const button = control(key === 'checks' && context.provider === 'git_lab' ? 'Pipeline' : label, () => select(key));
     buttons.set(key, button);
     nav.append(button);
   }
   const review = pullReview(context, onMerged, () => overview.refresh());
   review.host.hidden = true;
-  const overview = pullOverview(context, () => review);
+  const overview = pullOverview(context, review);
   host.append(overview.host, nav, scope, status, list, more, patch, review.host);
   const discussion = control('Discussione', () => {
     revision++;
@@ -104,7 +100,7 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
       const changed = newHead || context.target !== target;
       context.sha = sha;
       context.target = target;
-      if (changed || force) overview.refresh();
+      if (changed || force) overview.refresh(changed);
       if (review.host.hidden) {
         if (newHead || (force && section === 'checks' && !loading)) select(section, commit);
       } else if (force) review.refresh();
@@ -119,9 +115,10 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
     commit = sha;
     rawDiff = undefined;
     scope.hidden = !sha;
-    if (sha) scope.replaceChildren(node('code', sha.slice(0, 12)), control('Tutti i file della PR', () => select('files')));
+    if (sha) scope.replaceChildren(node('code', sha.slice(0, 12)), control('Tutti i file della ' + terms.short, () => select('files')));
     page = 1;
     continuation = null;
+    pageWarning = null;
     revision++;
     patchRevision++;
     loading = false;
@@ -146,9 +143,10 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
         : providerRead<Page>('collaboration_pull_details', { ...args, sha: context.sha, section: selected, page, continuation, commit }));
       if (request !== revision || !host.isConnected) return;
       list.append(...result.rows.map(row => render(row, selected)));
-      status.textContent = result.warning ?? (list.childElementCount ? '' : 'Nessun risultato in questa sezione.');
+      if (context.provider === 'git_lab' && result.warning) pageWarning = result.warning;
+      status.textContent = (result.warning ?? pageWarning) ?? (list.childElementCount ? '' : 'Nessun risultato in questa sezione.');
       more.hidden = !result.more || page >= 100;
-      if (page >= 100 && result.more) status.textContent = 'Altri risultati disponibili sul provider.';
+      if (page >= 100 && result.more) status.textContent = [status.textContent, 'Altri risultati disponibili sul provider.'].filter(Boolean).join(' ');
       page++;
       continuation = result.next;
     } catch (error) {
@@ -168,7 +166,9 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
       ? row.previous_path + ' → ' + row.name : row.name;
     const element = kind === 'files' ? control(label, () => void showPatch(row))
       : kind === 'commits' ? control(label, () => select('files', row.id))
-      : node('div', label);
+      : row.web_url && context.provider === 'git_lab' ? control(label, () => {
+        void invoke('open_collaboration_link', { link: row.web_url }).catch(error => { status.textContent = String(error); });
+      }) : node('div', label);
     element.className = 'pull-entry';
     if (kind === 'files') {
       element.append(node('span', row.status, 'pull-meta'));
@@ -209,7 +209,7 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
       }
       const lines = content.split('\n');
       renderPatch(patch, lines.slice(0, 8000).join('\n'));
-      if (lines.length > 8000) patch.append(node('span', '\nDiff parziale. Apri la PR sul provider per vedere il resto.'));
+      if (lines.length > 8000) patch.append(node('span', `\nDiff parziale. Apri la ${terms.short} sul provider per vedere il resto.`));
       patch.scrollIntoView({ block: 'nearest' });
     } catch (error) {
       if (request === patchRevision && host.isConnected) patch.textContent = String(error);

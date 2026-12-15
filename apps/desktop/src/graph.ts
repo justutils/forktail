@@ -6,6 +6,8 @@ import { tagPanel } from './tags';
 import { squashPanel } from './commit-tools';
 import { showCommitRuns } from './collaboration';
 import { showCreatePull } from './create-pull';
+import { providerRead } from './provider-read';
+import { pullTerms, type PullProvider } from './pull-model';
 import { refChips, renderPatch } from './diff';
 import { makeResizable } from './resize';
 import { openHistoryEditor } from './history-editor';
@@ -15,6 +17,7 @@ import { backendFilter, forgetCatalog, hasFilter, historyToolbar } from './histo
 
 type Line = { sha: string; parents: string[]; refs: string; subject: string; author: string; date: number };
 type Page = { lines: Line[]; branch: string; head: string | null; dirty: boolean; snapshot: string; next: number | null; total: number | null; incoming: string[]; outgoing: string[] };
+type PullRemote = { remote: string; provider: PullProvider };
 
 const dateFormat = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -63,6 +66,11 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
   detail.hidden = true;
   layout.append(graph, detail);
   const lifetime = new AbortController();
+  let pullRemotes: PullRemote[] = [];
+  const readPullRemotes = () => providerRead<PullRemote[]>('collaboration_remotes', { path: repo });
+  const updatePullRemotes = () => void readPullRemotes().then(found => { pullRemotes = found; }).catch(() => {});
+  updatePullRemotes();
+  document.addEventListener('remotes-changed', updatePullRemotes, { signal: lifetime.signal });
   makeResizable(detail, { edge: 'left', key: 'detail', min: 280, max: () => layout.clientWidth - 360, signal: lifetime.signal });
   container.append(toolbar.element, summary, layout);
 
@@ -241,22 +249,31 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     showContextMenu(event.clientX, event.clientY, items);
   }
 
-  /** Menu for a branch or tag label: actions depend on the kind of reference. */
+  function choosePullRemote(remotes: PullRemote[], preferred?: string) {
+    return remotes.find(entry => entry.remote === preferred) ?? remotes.find(entry => entry.remote === 'origin') ?? remotes[0];
+  }
+
   /**
    * Opens the pull request form for `source` (the current branch when omitted), on the
    * given remote or else the repository's remote with a supported provider.
    */
   async function openPullRequest(source?: string, preferred?: string) {
     try {
-      const remotes = await invoke<{ remote: string }[]>('collaboration_remotes', { path: repo });
-      const remote = remotes.find(entry => entry.remote === preferred) ?? remotes.find(entry => entry.remote === 'origin') ?? remotes[0];
+      const remote = choosePullRemote(await readPullRemotes(), preferred);
+      if (current !== generation) return;
       if (!remote) throw new Error('Nessun remoto con GitHub, GitLab o Bitbucket: non posso aprire una pull request.');
-      showCreatePull(repo, remote.remote, created => {
+      showCreatePull(repo, remote.remote, remote.provider, created => {
         document.dispatchEvent(new CustomEvent('pull-requests-changed', { detail: { path: repo, remote: remote.remote, created } }));
       }, source);
     } catch (error) { document.dispatchEvent(new CustomEvent('app-error', { detail: String(error) })); }
   }
 
+  function createPullItem(source: string, remote?: string): MenuItem {
+    const request = pullTerms(choosePullRemote(pullRemotes, remote)?.provider);
+    return { label: `Apri ${request.name} da ${source}…`, icon: 'pullRequest', action: () => void openPullRequest(source, remote) };
+  }
+
+  /** Menu for a branch or tag label: actions depend on the kind of reference. */
   function refMenu(event: MouseEvent, chip: HTMLElement, line: Line) {
     event.preventDefault();
     event.stopPropagation();
@@ -270,7 +287,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
         { label: `Push di ${name}…`, icon: 'push', action: () => void confirmSync(repo, 'push', done).catch(fail) },
         { label: `Pull in ${name}…`, icon: 'pull', action: () => void confirmSync(repo, 'pull', done).catch(fail) },
         { separator: true },
-        { label: `Apri pull request da ${name}…`, icon: 'pullRequest', action: () => void openPullRequest(name) },
+        createPullItem(name),
         { separator: true },
         { label: 'Crea branch da qui…', icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
         { label: 'Rinomina branch…', icon: 'edit', action: () => void rename(name) },
@@ -287,7 +304,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
         { separator: true },
         { label: `Merge di ${name} in ${targetBranch}…`, icon: 'combine', action: () => compare('refs/heads/' + name) },
         { label: `Ribasa ${targetBranch} su ${name}…`, icon: 'up', action: () => compare('refs/heads/' + name) },
-        { label: `Apri pull request da ${name}…`, icon: 'pullRequest', action: () => void openPullRequest(name) },
+        createPullItem(name),
         { separator: true },
         { label: 'Crea branch da qui…', icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
         { label: 'Rinomina branch…', icon: 'edit', action: () => void rename(name) },
@@ -302,7 +319,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
         { separator: true },
         { label: `Merge di ${name} in ${targetBranch}…`, icon: 'combine', action: () => compare('refs/remotes/' + name) },
         { label: `Ribasa ${targetBranch} su ${name}…`, icon: 'up', action: () => compare('refs/remotes/' + name) },
-        { label: `Apri pull request da ${local}…`, icon: 'pullRequest', action: () => void openPullRequest(local, name.slice(0, name.indexOf('/'))) },
+        createPullItem(local, name.slice(0, name.indexOf('/'))),
         { separator: true },
         { label: 'Crea branch da qui…', icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
         { label: 'Elimina branch remoto…', icon: 'remove', danger: true, action: () => void deleteRemoteBranch(name, line.sha) },

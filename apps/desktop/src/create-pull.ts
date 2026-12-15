@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { pullTerms, type PullProvider } from './pull-model';
 
 type Draft = {
   source: string;
@@ -8,13 +9,14 @@ type Draft = {
   branches: string[];
   title: string;
   repository: string;
+  provider: PullProvider;
+  blocked?: string | null;
 };
 
 /** `source` is the branch to open the pull request from; omit it for the current branch. */
-export function showCreatePull(path: string, remote: string, onCreated: (id: string) => void, source?: string) {
+export function showCreatePull(path: string, remote: string, provider: PullProvider, onCreated: (id: string) => void, source?: string) {
   const dialog = document.createElement('dialog');
   const heading = document.createElement('h2');
-  heading.textContent = 'Crea pull request';
   heading.id = 'create-pull-title';
   dialog.setAttribute('aria-labelledby', heading.id);
   const form = document.createElement('form');
@@ -37,7 +39,7 @@ export function showCreatePull(path: string, remote: string, onCreated: (id: str
   cancel.onclick = () => dialog.close();
   const submit = document.createElement('button');
   submit.type = 'submit';
-  submit.textContent = 'Crea pull request';
+  heading.textContent = submit.textContent = 'Crea ' + pullTerms(provider).name;
   submit.className = 'primary';
   const fields = document.createElement('fieldset');
   fields.className = 'create-pull-fields';
@@ -50,7 +52,7 @@ export function showCreatePull(path: string, remote: string, onCreated: (id: str
   let draft: Draft | undefined;
   let busy = false;
   function updateSubmit() {
-    submit.disabled = busy || !draft?.published || !destination.value || !title.value.trim();
+    submit.disabled = busy || !draft?.published || !!draft.blocked || !destination.value || !title.value.trim();
   }
   updateSubmit();
   title.oninput = updateSubmit;
@@ -69,7 +71,7 @@ export function showCreatePull(path: string, remote: string, onCreated: (id: str
     try {
       const id = await invoke<string>('collaboration_create_pull', {
         path, remote, draft: {
-          source: draft.source, sha: draft.sha, repository: draft.repository,
+          source: draft.source, sha: draft.sha, repository: draft.repository, provider: draft.provider,
           destination: destination.value, title: title.value, description: description.value,
         },
       });
@@ -90,14 +92,15 @@ export function showCreatePull(path: string, remote: string, onCreated: (id: str
   void invoke<Draft>('collaboration_prepare_pull', { path, remote, source }).then(result => {
     if (!dialog.open) return;
     draft = result;
+    heading.textContent = submit.textContent = 'Crea ' + pullTerms(result.provider).name;
     context.textContent = result.repository + ' · Da ' + result.source + ' (' + result.sha.slice(0, 8) + ')';
     destination.replaceChildren(...result.branches.map(branch => new Option(branch)));
     destination.value = result.destination;
     title.value = result.title.slice(0, title.maxLength);
     fields.disabled = false;
-    status.textContent = result.published
+    status.textContent = result.blocked ?? (result.published
       ? result.branches.length ? '' : 'Nessun altro branch disponibile sul remoto.'
-      : 'Invia il branch al remoto selezionato, poi riapri questo modulo.';
+      : 'Invia il branch al remoto selezionato, poi riapri questo modulo.');
     updateSubmit();
   }).catch(error => {
     if (dialog.open) status.textContent = String(error);

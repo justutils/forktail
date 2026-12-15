@@ -14,7 +14,7 @@ import { confirmSync } from './sync-bar';
 import { backendFilter, forgetCatalog, hasFilter, historyToolbar } from './history-filter';
 
 type Line = { sha: string; parents: string[]; refs: string; subject: string; author: string; date: number };
-type Page = { lines: Line[]; branch: string; head: string | null; dirty: boolean; next: number | null; total: number | null; incoming: string[]; outgoing: string[] };
+type Page = { lines: Line[]; branch: string; head: string | null; dirty: boolean; snapshot: string; next: number | null; total: number | null; incoming: string[]; outgoing: string[] };
 
 const dateFormat = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -26,9 +26,12 @@ function cell(className: string, text: string) {
 }
 type Selection = { sha: string; file?: string; parent?: number };
 let generation = 0;
+let stopHistoryUpdates = () => {};
 
 export function showHistory(container: HTMLElement, path: string | undefined, setBranch: (branch: string) => void, onCommitOperation: (conflict: boolean) => void) {
   const current = ++generation;
+  stopHistoryUpdates();
+  stopHistoryUpdates = () => {};
   container.replaceChildren();
   if (!path) return;
   const repo = path;
@@ -59,7 +62,8 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
   detail.className = 'commit-detail';
   detail.hidden = true;
   layout.append(graph, detail);
-  makeResizable(detail, { edge: 'left', key: 'detail', min: 280, max: () => layout.clientWidth - 360 });
+  const lifetime = new AbortController();
+  makeResizable(detail, { edge: 'left', key: 'detail', min: 280, max: () => layout.clientWidth - 360, signal: lifetime.signal });
   container.append(toolbar.element, summary, layout);
 
   function choose(selection: Selection | null) {
@@ -155,7 +159,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
 
   /** Delete dialog: says what would be lost and offers the remote branch too. */
   async function deleteBranch(name: string) {
-    let info: { current: boolean; unique_commits: number; remote: string | null };
+    let info: { current: boolean; unique_commits: number; remote: { name: string; sha: string } | null };
     try {
       info = await invoke('read_branch_info', { path: repo, name });
     } catch (error) { fail(error); return; }
@@ -167,25 +171,33 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
       warning: lost ? (lost === 1 ? '1 commit di questo branch non è in nessun altro branch o tag.' : `${lost} commit di questo branch non sono in nessun altro branch o tag.`) : undefined,
       checks: [
         ...(lost ? [{ key: 'force', label: 'Elimina comunque', detail: 'I commit non uniti restano recuperabili solo da Recupero della cronologia.', required: true }] : []),
-        ...(info.remote ? [{ key: 'remote', label: `Elimina anche dal remoto (${info.remote})`, detail: 'Il branch sparisce dal server per tutti.' }] : []),
+        ...(info.remote ? [{ key: 'remote', label: `Elimina anche dal remoto (${info.remote.name})`, detail: `Il branch sparisce dal server per tutti se punta ancora a ${info.remote.sha.slice(0, 12)}.` }] : []),
       ],
       confirm: 'Elimina branch',
       danger: true,
     });
     if (!answer) return;
-    const flags = [answer.checks.force ? 'force' : '', answer.checks.remote ? 'remote' : ''].filter(Boolean).join(',');
-    await refAction(`git branch ${answer.checks.force ? '-D' : '-d'} ${name}` + (answer.checks.remote ? ` · git push --delete ${info.remote}` : ''), 'delete_branch', name, flags);
+    const force = Boolean(answer.checks.force);
+    const remote = answer.checks.remote ? info.remote : null;
+    try {
+      const result = await logGit<{ status: string; output: string }>(repo,
+        `git branch ${force ? '-D' : '-d'} ${name}` + (remote ? ` · Elimina ${remote.name} dal remoto` : ''),
+        'delete_branch', { path: repo, name, force, remote });
+      if (current !== generation) return;
+      done();
+      if (result.status === 'partial') document.dispatchEvent(new CustomEvent('app-error', { detail: result.output }));
+    } catch (error) { fail(error); }
   }
 
-  async function deleteRemoteBranch(remoteBranch: string) {
+  async function deleteRemoteBranch(remoteBranch: string, sha: string) {
     const answer = await askForm({
       title: `Elimina il branch remoto «${remoteBranch}»`,
-      text: 'Il branch sparisce dal server per tutti. Il suo punto attuale resta in Recupero della cronologia su questo computer.',
+      text: `Il branch sparisce dal server per tutti se punta ancora a ${sha.slice(0, 12)}. Il commit resta in Recupero della cronologia su questo computer.`,
       checks: [{ key: 'sure', label: 'Ho capito: eliminalo dal server', required: true }],
       confirm: 'Elimina dal remoto',
       danger: true,
     });
-    if (answer) await refAction('git push --delete ' + remoteBranch, 'delete_remote_branch', remoteBranch);
+    if (answer) await refAction('Elimina dal remoto ' + remoteBranch, 'delete_remote_branch', remoteBranch, sha);
   }
 
   function commitMenu(event: MouseEvent, line: Line, head: string | null) {
@@ -240,7 +252,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
       const remote = remotes.find(entry => entry.remote === preferred) ?? remotes.find(entry => entry.remote === 'origin') ?? remotes[0];
       if (!remote) throw new Error('Nessun remoto con GitHub, GitLab o Bitbucket: non posso aprire una pull request.');
       showCreatePull(repo, remote.remote, created => {
-        document.dispatchEvent(new CustomEvent('pull-requests-changed', { detail: { path: repo, created } }));
+        document.dispatchEvent(new CustomEvent('pull-requests-changed', { detail: { path: repo, remote: remote.remote, created } }));
       }, source);
     } catch (error) { document.dispatchEvent(new CustomEvent('app-error', { detail: String(error) })); }
   }
@@ -293,7 +305,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
         { label: `Apri pull request da ${local}…`, icon: 'pullRequest', action: () => void openPullRequest(local, name.slice(0, name.indexOf('/'))) },
         { separator: true },
         { label: 'Crea branch da qui…', icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
-        { label: 'Elimina branch remoto…', icon: 'remove', danger: true, action: () => void deleteRemoteBranch(name) },
+        { label: 'Elimina branch remoto…', icon: 'remove', danger: true, action: () => void deleteRemoteBranch(name, line.sha) },
         { separator: true },
         copyName,
       ];
@@ -494,11 +506,18 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     toolbar.refresh.classList.add('spinning');
     const token = loadToken;
     try {
-      const pages = [await read(0)];
+      const firstPage = await read(0);
+      if (current !== generation || token !== loadToken) return;
+      const previous = drawn[0];
+      // The snapshot includes all refs, the upstream and the filter, not just
+      // the commits visible on this page.
+      if (previous?.snapshot === firstPage.snapshot && JSON.stringify(previous) === JSON.stringify(firstPage)) return;
+      const pages = [firstPage];
       for (let next = pages[0].next; next !== null && pages.length < drawn.length; next = pages[pages.length - 1].next) pages.push(await read(next));
       // Dropped when the filter changed or more commits were loaded meanwhile.
       const shorter = pages.length < drawn.length && pages[pages.length - 1].next !== null;
       if (current !== generation || token !== loadToken || shorter) return;
+      if (pages.some(page => page.snapshot !== firstPage.snapshot)) { again = true; return; }
       if (JSON.stringify(pages) === JSON.stringify(drawn)) return;
       const first = !drawn.length;
       const scroll = graph.scrollTop;
@@ -539,15 +558,28 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
   // Tags or commits made in the integrated terminal or by an agent are picked up when the app regains focus.
   const onFocus = () => {
     if (current !== generation || !container.isConnected) { window.removeEventListener('focus', onFocus); return; }
-    if (!toolbar.refresh.disabled) void refreshHistory();
+    if (!toolbar.refresh.disabled) {
+      if (container.offsetParent) void refreshHistory(); else stale = true;
+    }
   };
   window.addEventListener('focus', onFocus);
+  stopHistoryUpdates = () => {
+    lifetime.abort();
+    window.clearTimeout(pending);
+    visibility.disconnect();
+    window.removeEventListener('focus', onFocus);
+    document.removeEventListener('git-operation', onOperation);
+  };
 
   async function load(offset: number) {
     const token = loadToken;
     try {
       const page = await read(offset);
       if (current !== generation || token !== loadToken) return;
+      if (offset && drawn[0]?.snapshot !== page.snapshot) {
+        await refreshHistory();
+        return;
+      }
       draw(page);
       if (!offset && selected) void selectCommit(selected);
     } catch (error) {

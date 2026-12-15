@@ -37,24 +37,28 @@ fn branch_tag_and_reset_actions_keep_work_recoverable() {
     refs::rename_branch(&path, "topic", "renamed").unwrap();
     assert!(refs::rename_branch(&path, "renamed", "main").is_err());
     assert!(refs::rename_branch(&path, "renamed", "bad..name").is_err());
-    refs::delete_branch(&path, "renamed", false, false).unwrap();
+    refs::delete_branch(&path, "renamed", false, None).unwrap();
     git(&path, &["switch", "-q", "-c", "unmerged"]);
     let lost = commit(&path, "b.txt", "unmerged work");
-    assert!(refs::delete_branch(&path, "unmerged", true, false).unwrap_err().contains("corrente"));
+    assert!(refs::delete_branch(&path, "unmerged", true, None).unwrap_err().contains("corrente"));
     git(&path, &["switch", "-q", "main"]);
     let info = refs::branch_info(&path, "unmerged").unwrap();
-    assert_eq!((info.unique_commits, info.current, info.remote), (1, false, None));
-    assert!(refs::delete_branch(&path, "unmerged", false, false).is_err(), "unmerged branches need force");
-    assert!(refs::delete_branch(&path, "unmerged", false, true).is_err(), "no remote to delete");
-    refs::delete_branch(&path, "unmerged", true, false).unwrap();
+    assert_eq!((info.unique_commits, info.current), (1, false));
+    assert!(info.remote.is_none());
+    assert!(refs::delete_branch(&path, "unmerged", false, None).is_err(), "unmerged branches need force");
+    let missing = refs::RemoteBranch { name: "origin/unmerged".into(), sha: lost.clone() };
+    assert!(refs::delete_branch(&path, "unmerged", false, Some(&missing)).is_err(), "no remote to delete");
+    refs::delete_branch(&path, "unmerged", true, None).unwrap();
     assert!(recovery::list(&path).unwrap().iter().any(|entry| entry.sha == lost), "the tip stays in Recovery");
 
     // Local and remote deletion together.
     git(&path, &["push", "-q", "origin", "main:shared"]);
     git(&path, &["fetch", "-q", "origin"]);
     git(&path, &["branch", "shared", "origin/shared"]);
-    assert_eq!(refs::branch_info(&path, "shared").unwrap().remote.as_deref(), Some("origin/shared"));
-    refs::delete_branch(&path, "shared", false, true).unwrap();
+    let confirmed = refs::branch_info(&path, "shared").unwrap().remote.unwrap();
+    assert_eq!((&*confirmed.name, &*confirmed.sha), ("origin/shared", &*second));
+    let result = refs::delete_branch(&path, "shared", false, Some(&confirmed)).unwrap();
+    assert_eq!(result.status, "completed");
     git(&path, &["fetch", "-q", "--prune", "origin"]);
     assert!(Command::new("git").current_dir(&remote).args(["rev-parse", "--verify", "-q", "refs/heads/shared"]).status().unwrap().code() != Some(0));
 
@@ -81,4 +85,46 @@ fn branch_tag_and_reset_actions_keep_work_recoverable() {
     refs::checkout_detached(&path, &first).unwrap();
     assert!(Command::new("git").current_dir(&path).args(["symbolic-ref", "-q", "HEAD"]).status().unwrap().code() != Some(0));
     fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn remote_deletion_honors_confirmed_tip_and_reports_partial_result() {
+    let fixture = tempfile::tempdir().unwrap();
+    let repo = fixture.path().join("work");
+    let remote = fixture.path().join("remote.git");
+    fs::create_dir(&repo).unwrap();
+    fs::create_dir(&remote).unwrap();
+    git(&remote, &["init", "-q", "--bare"]);
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Test"]);
+    git(&repo, &["config", "user.email", "test@example.invalid"]);
+    git(&repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    let initial = commit(&repo, "notes.txt", "Initial");
+    git(&repo, &["push", "-q", "origin", "main:shared"]);
+    git(&repo, &["branch", "shared", "origin/shared"]);
+    let confirmed = refs::branch_info(&repo, "shared").unwrap().remote.unwrap();
+    assert_eq!(confirmed.sha, initial);
+
+    let peer = fixture.path().join("peer");
+    git(fixture.path(), &["clone", "-q", "--branch", "shared", remote.to_str().unwrap(), "peer"]);
+    git(&peer, &["config", "user.name", "Peer"]);
+    git(&peer, &["config", "user.email", "peer@example.invalid"]);
+    let advanced = commit(&peer, "notes.txt", "Advanced");
+    git(&peer, &["push", "-q", "origin", "shared"]);
+    assert_eq!(git(&repo, &["rev-parse", "refs/remotes/origin/shared"]), initial);
+    assert!(refs::delete_remote_branch(&repo, &confirmed.name, &confirmed.sha).unwrap_err().contains("stale info"));
+    assert_eq!(git(&remote, &["rev-parse", "refs/heads/shared"]), advanced);
+
+    let result = refs::delete_branch(&repo, "shared", false, Some(&confirmed)).unwrap();
+    assert_eq!(result.status, "partial");
+    assert!(result.output.contains("Il branch locale «shared» è stato eliminato"));
+    assert!(result.output.contains("origin/shared"));
+    assert!(refs::branch_info(&repo, "shared").is_err());
+    assert_eq!(git(&remote, &["rev-parse", "refs/heads/shared"]), advanced);
+
+    git(&repo, &["fetch", "-q", "origin"]);
+    assert!(refs::delete_remote_branch(&repo, &confirmed.name, &confirmed.sha).unwrap_err().contains("riapri la conferma"));
+    refs::delete_remote_branch(&repo, &confirmed.name, &advanced).unwrap();
+    assert!(git(&remote, &["for-each-ref", "refs/heads/shared"]).is_empty());
+    assert!(recovery::list(&repo).unwrap().iter().any(|entry| entry.sha == advanced));
 }

@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { providerRead } from './provider-read';
 
 type Comment = { author: string; body: string; date: string; state: string };
 type Discussion = { comments: Comment[]; more: boolean; next: string | null };
@@ -36,7 +37,7 @@ const states: Record<string, string> = {
   COMMENTED: 'Ha completato la review', DISMISSED: 'Review revocata',
 };
 
-export function pullReview(context: Context, onMerged: (message: string) => void) {
+export function pullReview(context: Context, onMerged: (message: string) => void, onChanged: () => void) {
   const host = node('section');
   host.className = 'pull-review';
   const list = node('div');
@@ -98,7 +99,7 @@ export function pullReview(context: Context, onMerged: (message: string) => void
     return card;
   }
 
-  async function load() {
+  async function load(reset = false) {
     if (loading) return;
     loading = true;
     update();
@@ -106,7 +107,12 @@ export function pullReview(context: Context, onMerged: (message: string) => void
     status.textContent = 'Caricamento…';
     try {
       const result = demo ? { comments: [{ author: 'Demo', body: 'Verificato il nuovo timeout.', date: '', state: 'APPROVED' }], more: false, next: null }
-        : await invoke<Discussion>('collaboration_pull_discussion', { ...args, page, continuation });
+        : await providerRead<Discussion>('collaboration_pull_discussion', { ...args, page: reset ? 1 : page, continuation: reset ? null : continuation });
+      if (!host.isConnected) return;
+      if (reset) {
+        list.replaceChildren();
+        page = 1;
+      }
       list.append(...result.comments.map(render));
       status.textContent = list.childElementCount ? '' : 'Nessun commento.';
       more.hidden = !result.more || page >= 100;
@@ -126,7 +132,7 @@ export function pullReview(context: Context, onMerged: (message: string) => void
   }
 
   async function send(action: Action, strategy = '', deleteSource = false) {
-    if (busy || loading) return;
+    if (busy || loading || !host.isConnected) return;
     busy = true;
     update();
     status.textContent = 'Invio al provider…';
@@ -135,16 +141,14 @@ export function pullReview(context: Context, onMerged: (message: string) => void
       const outcome = await invoke<Outcome>('collaboration_review_pull', {
         ...args, review: { sha: context.sha, action, body, strategy, target: context.target || null, delete_source: deleteSource },
       });
-      document.dispatchEvent(new CustomEvent('pull-review-changed', { detail: { path: context.path, pull: context.pull } }));
+      if (!host.isConnected) return;
       if (body && action !== 'merge') input.value = '';
       if (action === 'merge') mergeRequested = true;
       if (outcome.merged) onMerged(outcome.message);
       else if (action !== 'merge') {
-        page = 1;
-        continuation = null;
-        list.replaceChildren();
-        await load();
+        await load(true);
       }
+      if (host.isConnected) onChanged();
       status.textContent = outcome.message;
       for (const listener of outcomes) listener(outcome.message, false);
     } catch (error) {
@@ -157,6 +161,8 @@ export function pullReview(context: Context, onMerged: (message: string) => void
   }
 
   function confirmMerge() {
+    const confirmedHead = { sha: context.sha, target: context.target || null };
+    const current = () => host.isConnected && confirmedHead.sha === context.sha && confirmedHead.target === (context.target || null);
     const dialog = node('dialog');
     const heading = node('h2', 'Conferma merge della PR #' + context.pull);
     const target = node('p', context.target ? 'Destinazione: ' + context.target : 'Destinazione della pull request');
@@ -178,6 +184,11 @@ export function pullReview(context: Context, onMerged: (message: string) => void
     const controls = node('div');
     controls.className = 'dialog-footer';
     const submit = button('Conferma merge', () => {
+      if (!current()) {
+        submit.disabled = true;
+        preflight.textContent = 'La pull request è cambiata. Riapri la conferma per verificare i requisiti.';
+        return;
+      }
       const value = strategy.value;
       dialog.close();
       void send('merge', value, deleteSource.checked);
@@ -188,10 +199,10 @@ export function pullReview(context: Context, onMerged: (message: string) => void
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     document.body.append(dialog);
     dialog.showModal();
-    void invoke<MergePreview>('collaboration_merge_preview', {
-      ...args, sha: context.sha, target: context.target || null,
+    void providerRead<MergePreview>('collaboration_merge_preview', {
+      ...args, ...confirmedHead,
     }).then(preview => {
-      if (!dialog.open) return;
+      if (!dialog.open || !current()) return;
       if (preview.target) target.textContent = 'Destinazione: ' + preview.target;
       const blocked = preview.blockers.length > 0 || preview.checks.some(check => check.blocking);
       preflight.replaceChildren(node('strong', blocked ? 'Merge bloccato' : 'Requisiti di merge'));
@@ -222,11 +233,15 @@ export function pullReview(context: Context, onMerged: (message: string) => void
   return {
     host,
     activate: () => { if (!loaded) void load(); },
+    refresh: () => { if (!busy) void load(true); },
     /** Actions for buttons placed elsewhere on the page. */
     approve: () => send('approve'),
     requestChanges: (reason: string) => { input.value = reason; return send('request_changes'); },
     merge: confirmMerge,
     mergeRequested: () => mergeRequested,
-    onOutcome: (listener: (message: string, failed: boolean) => void) => { outcomes.add(listener); },
+    onOutcome: (listener: (message: string, failed: boolean) => void) => {
+      outcomes.add(listener);
+      return () => { outcomes.delete(listener); };
+    },
   };
 }

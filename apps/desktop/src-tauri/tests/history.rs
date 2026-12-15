@@ -157,3 +157,24 @@ fn history_marks_commits_to_pull_and_to_push() {
     assert_eq!(page.outgoing, [local_only]);
     fs::remove_dir_all(base).unwrap();
 }
+
+#[test]
+fn graph_snapshot_detects_ref_changes_but_keeps_live_worktree_status() {
+    let path = tempfile::tempdir().unwrap();
+    let path = path.path();
+    git(path, &["init", "-q", "-b", "main"]);
+    commit(path, "example.txt", "Ada", "Add example");
+    let filter = GraphFilter { message: Some("example".into()), ..Default::default() };
+    let first = graph(path, 0, &filter).unwrap();
+    assert!(!first.dirty);
+
+    fs::write(path.join("example.txt"), "local change").unwrap();
+    let changed = graph(path, 0, &filter).unwrap();
+    assert_eq!(changed.snapshot, first.snapshot);
+    assert!(changed.dirty);
+
+    git(path, &["branch", "new-reference"]);
+    let relabelled = graph(path, 0, &filter).unwrap();
+    assert_ne!(relabelled.snapshot, first.snapshot);
+    assert!(relabelled.lines[0].refs.contains("new-reference"));
+}

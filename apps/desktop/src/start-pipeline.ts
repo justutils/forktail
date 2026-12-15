@@ -4,7 +4,7 @@ import { askForm } from './context-menu';
 type Provider = 'git_hub' | 'bitbucket' | 'git_lab';
 type Branches = { target: string; branches: string[] };
 
-export function showStartPipeline(path: string, remote: string, provider: Provider, onStarted: () => void) {
+export function showStartPipeline(path: string, remote: string, provider: Provider, onStarted: (branch: string, sentAt: number) => void) {
   const dialog = document.createElement('dialog');
   dialog.className = 'prompt-dialog form-dialog';
   const heading = document.createElement('h2');
@@ -83,10 +83,11 @@ export function showStartPipeline(path: string, remote: string, provider: Provid
       || busy || !dialog.open) return;
     busy = fields.disabled = submit.disabled = close.disabled = true;
     status.textContent = 'Richiesta di avvio in corso…';
+    const sentAt = Math.floor(Date.now() / 1000) * 1000;
     try {
       await invoke('collaboration_start_pipeline', { path, remote, request });
       dialog.close();
-      onStarted();
+      onStarted(request.branch, sentAt);
     } catch (error) {
       status.textContent = String(error);
     } finally {

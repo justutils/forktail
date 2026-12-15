@@ -5,6 +5,7 @@ type Options = {
   min: number;
   /** Maximum width, computed when dragging starts so it follows the window size. */
   max: () => number;
+  signal?: AbortSignal;
 };
 
 const step = 16;
@@ -38,8 +39,10 @@ export function makeResizable(panel: HTMLElement, options: Options) {
   const stored = Number(localStorage.getItem(storageKey));
   if (stored) apply(clamp(stored));
 
+  const { signal } = options;
+  let cancelDrag: (() => void) | undefined;
   handle.addEventListener('pointerdown', event => {
-    if (event.button !== 0) return;
+    if (cancelDrag || event.button !== 0) return;
     event.preventDefault();
     const start = event.clientX;
     const initial = panel.getBoundingClientRect().width;
@@ -49,24 +52,37 @@ export function makeResizable(panel: HTMLElement, options: Options) {
       const delta = next.clientX - start;
       apply(clamp(options.edge === 'right' ? initial + delta : initial - delta));
     };
-    const stop = () => {
+    const cleanup = () => {
       handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', stop);
+      handle.removeEventListener('pointercancel', stop);
+      handle.removeEventListener('lostpointercapture', stop);
+      cancelDrag = undefined;
       document.body.classList.remove('resizing');
-      save(Math.round(panel.getBoundingClientRect().width));
+    };
+    const stop = () => {
+      cleanup();
+      if (panel.isConnected) save(Math.round(panel.getBoundingClientRect().width));
+    };
+    cancelDrag = () => {
+      cleanup();
+      if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
     };
     handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', stop, { once: true });
-    handle.addEventListener('pointercancel', stop, { once: true });
-  });
+    handle.addEventListener('pointerup', stop);
+    handle.addEventListener('pointercancel', stop);
+    handle.addEventListener('lostpointercapture', stop);
+  }, { signal });
+  signal?.addEventListener('abort', () => cancelDrag?.(), { once: true });
   handle.addEventListener('dblclick', () => {
     localStorage.removeItem(storageKey);
     apply(null);
-  });
+  }, { signal });
   handle.addEventListener('keydown', event => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
     const grow = (event.key === 'ArrowRight') === (options.edge === 'right');
     save(clamp(panel.getBoundingClientRect().width + (grow ? step : -step)));
-  });
+  }, { signal });
   return handle;
 }

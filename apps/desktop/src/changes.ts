@@ -12,6 +12,7 @@ import { pullCommand } from './git-options';
 
 
 type Changes = { unstaged: string[]; staged: string[]; untracked: string[]; conflicted: string[]; codes: Record<string, string> };
+type WorktreeDiff = { patch: string; hunks: number; snapshot: number[] };
 type Entry = { path: string; staged: boolean; unstaged: boolean; code: string };
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '') {
@@ -29,6 +30,7 @@ function actionButton(label: string, callback: () => void, glyph?: Icon) {
 }
 
 const drafts = new Map<string, string>();
+let stopWatching = () => {};
 
 /** Letter, colour kind and description for a `git status` code. */
 function describe(code: string): [string, string, string] {
@@ -41,9 +43,14 @@ function describe(code: string): [string, string, string] {
 }
 
 export function showChanges(host: HTMLElement, path: string | undefined, refresh: () => void) {
+  stopWatching();
+  stopWatching = () => {};
   host.replaceChildren();
   if (!path) return;
   const repo = path;
+  const lifecycle = new AbortController();
+  const { signal } = lifecycle;
+  const refreshIfActive = () => { if (!signal.aborted) refresh(); };
   const panel = node('details');
   panel.className = 'changes-panel';
   const key = 'working-copy:' + repo;
@@ -56,7 +63,7 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
   diff.className = 'changes-diff';
   diff.hidden = true;
   body.append(files, diff);
-  makeResizable(diff, { edge: 'left', key: 'detail', min: 280, max: () => body.clientWidth - 260 });
+  makeResizable(diff, { edge: 'left', key: 'detail', min: 280, max: () => body.clientWidth - 260, signal });
   const message = node('p');
   message.setAttribute('role', 'status');
   const summary = node('summary', 'Modifiche locali');
@@ -67,7 +74,7 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     void run(load);
   });
   summary.append(reload);
-  panel.append(summary, body, stashPanel(repo, refresh, load), message);
+  panel.append(summary, body, stashPanel(repo, refreshIfActive, load, signal), message);
   host.append(panel);
   let busy = false;
   let request = 0;
@@ -75,11 +82,11 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
   let drawn = '';
 
   async function run(work: () => Promise<void>) {
-    if (busy) return;
+    if (signal.aborted || busy) return;
     busy = true;
     message.textContent = '';
     try { await work(); }
-    catch (error) { message.textContent = String(error); }
+    catch (error) { if (!signal.aborted) message.textContent = String(error); }
     finally { busy = false; }
   }
 
@@ -112,14 +119,14 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
   /** Reads the list again and keeps the open diff open. Nothing else is rebuilt, so nothing flashes. */
   async function reloadChanges() {
     await load();
-    if (!shown) return;
+    if (signal.aborted || !shown) return;
     const row = files.querySelector<HTMLElement>('.file-row[data-file="' + CSS.escape(shown) + '"]');
     if (row) await readDiff(shown, row.dataset.staged === 'true'); else closeDiff();
   }
 
   function git(action: string, value = '', push = false) {
     return run(async () => {
-      const finish = async () => { await reloadChanges(); refresh(); };
+      const finish = async () => { await reloadChanges(); refreshIfActive(); };
       await logGit(repo, gitCommand(action, value), 'git_action', { path: repo, action, value });
       if (action.startsWith('commit')) drafts.delete(repo);
       if (push) {
@@ -136,14 +143,14 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
 
   async function readDiff(file: string, staged: boolean) {
     const selected = ++request;
-    const patch = await invoke<string>('read_worktree_diff', { path: repo, file, staged });
-    if (request !== selected) return;
+    const { patch, hunks: count, snapshot } = await invoke<WorktreeDiff>('read_worktree_diff', { path: repo, file, staged });
+    if (signal.aborted || request !== selected) return;
     shown = file;
     for (const row of files.querySelectorAll<HTMLElement>('.file-row')) {
       row.classList.toggle('selected', row.dataset.file === file && row.dataset.staged === String(staged));
     }
     // Same diff as on screen: keep it, with its scroll position.
-    const signature = JSON.stringify([file, staged, patch]);
+    const signature = JSON.stringify([file, staged, snapshot]);
     if (signature === drawnDiff) return;
     drawnDiff = signature;
     const header = node('div');
@@ -158,18 +165,18 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     hunks.className = 'actions hunk-actions';
     diff.hidden = false;
     diff.replaceChildren(header, hunks, pre);
-    if (staged) return;
-    const count = [...patch.matchAll(/^@@ /gm)].length;
     for (let hunk = 0; hunk < count; hunk++) {
       hunks.append(actionButton('Aggiungi blocco ' + (hunk + 1), () => void run(async () => {
-        await logGit(repo, 'git apply --cached · ' + file + ' · blocco ' + (hunk + 1), 'stage_hunk', { path: repo, file, expected: patch, hunk });
+        await logGit(repo, 'git apply --cached · ' + file + ' · blocco ' + (hunk + 1), 'stage_hunk', { path: repo, file, expected: snapshot, hunk });
         await reloadChanges();
       })));
     }
   }
 
   async function load() {
+    if (signal.aborted) return;
     const status = await invoke<Changes>('read_changes', { path: repo });
+    if (signal.aborted) return;
     const signature = JSON.stringify([status, localStorage.getItem('changes-tree'), settings().git.untracked, settings().git.afterCommit]);
     if (signature === drawn) return;
     drawn = signature;
@@ -348,14 +355,16 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
       level: 'fast',
       className: 'commit-suggest',
       run: async assistant => {
+        if (signal.aborted) return;
         if (commit.value.trim() && !window.confirm('Sostituire il messaggio scritto con quello suggerito?')) return;
         message.textContent = `${assistant.name} (${suggest.profile()?.label ?? ''}) sta leggendo le modifiche…`;
         try {
           const text = await suggestCommitMessage(repo, assistant);
+          if (signal.aborted) return;
           if (text) { commit.value = text; drafts.set(repo, text); update(); }
           message.textContent = '';
         } catch (error) {
-          message.textContent = String(error instanceof Error ? error.message : error);
+          if (!signal.aborted) message.textContent = String(error instanceof Error ? error.message : error);
         }
       },
     });
@@ -392,6 +401,7 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
   }
 
   panel.ontoggle = () => {
+    if (signal.aborted) return;
     localStorage.setItem(key, panel.open ? 'open' : 'closed');
     if (panel.open) void run(load);
   };
@@ -401,18 +411,19 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
   // look again after Git operations, when the window regains focus, and every few seconds while visible.
   const typing = () => host.contains(document.activeElement) && document.activeElement instanceof HTMLTextAreaElement;
   const reloadIfIdle = () => {
-    if (!host.isConnected) { stop(); return; }
+    if (!panel.isConnected) { stop(); return; }
     if (panel.open && !busy && !typing()) void run(reloadChanges);
   };
   // Polling skips a hidden list; an operation updates it anyway, so it is current when shown.
-  const quietRefresh = () => { if (!document.hidden && (!host.isConnected || host.offsetParent)) reloadIfIdle(); };
+  const quietRefresh = () => { if (!document.hidden && (!panel.isConnected || host.offsetParent)) reloadIfIdle(); };
   const onOperation = (event: Event) => { if ((event as CustomEvent<string>).detail === repo) reloadIfIdle(); };
   const timer = window.setInterval(quietRefresh, 4000);
   function stop() {
+    lifecycle.abort();
+    panel.ontoggle = null;
     window.clearInterval(timer);
-    window.removeEventListener('focus', quietRefresh);
-    document.removeEventListener('git-operation', onOperation);
   }
-  window.addEventListener('focus', quietRefresh);
-  document.addEventListener('git-operation', onOperation);
+  stopWatching = stop;
+  window.addEventListener('focus', quietRefresh, { signal });
+  document.addEventListener('git-operation', onOperation, { signal });
 }

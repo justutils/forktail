@@ -4,7 +4,7 @@ import { logGit } from './output';
 
 type Entry = { sha: string; reference: string; message: string };
 
-export function stashPanel(path: string, refresh: () => void, refreshChanges: () => Promise<void>) {
+export function stashPanel(path: string, refresh: () => void, refreshChanges: () => Promise<void>, signal: AbortSignal) {
   const key = 'stash-open:' + path;
   const panel = document.createElement('details');
   panel.className = 'stash-panel';
@@ -50,25 +50,26 @@ export function stashPanel(path: string, refresh: () => void, refreshChanges: ()
   }
 
   async function run(task: () => Promise<void>) {
-    if (busy) return;
+    if (signal.aborted || busy) return;
     busy = true;
     message.textContent = '';
     update();
     try {
       await task();
     } catch (error) {
-      message.textContent = String(error);
+      if (!signal.aborted) message.textContent = String(error);
     } finally {
       busy = false;
-      update();
+      if (!signal.aborted) update();
     }
   }
 
   async function load() {
+    if (signal.aborted) return;
     const current = ++revision;
     const previous = picker.value;
     const entries = await invoke<Entry[]>('list_stashes', { path });
-    if (current !== revision) return;
+    if (signal.aborted || current !== revision) return;
     picker.replaceChildren(new Option(entries.length ? 'Seleziona uno stash per vedere il diff' : 'Nessuno stash salvato', ''));
     for (const entry of entries) picker.append(new Option(entry.reference + ' · ' + entry.message, entry.sha));
     picker.value = entries.some(entry => entry.sha === previous) ? previous : '';
@@ -76,6 +77,7 @@ export function stashPanel(path: string, refresh: () => void, refreshChanges: ()
   }
 
   async function preview() {
+    if (signal.aborted) return;
     const current = ++revision;
     const sha = picker.value;
     patch.hidden = !sha;
@@ -83,9 +85,9 @@ export function stashPanel(path: string, refresh: () => void, refreshChanges: ()
     if (!sha) return;
     try {
       const diff = await invoke<string>('preview_stash', { path, sha });
-      if (current === revision) patch.textContent = diff || 'Diff vuoto.';
+      if (!signal.aborted && current === revision) patch.textContent = diff || 'Diff vuoto.';
     } catch (error) {
-      if (current === revision) patch.textContent = String(error);
+      if (!signal.aborted && current === revision) patch.textContent = String(error);
     }
   }
 
@@ -99,6 +101,7 @@ export function stashPanel(path: string, refresh: () => void, refreshChanges: ()
     void run(async () => {
       await logGit(path, 'git stash push' + (include.checked ? ' --include-untracked' : ''),
         'save_stash', { path, message: name.value, includeUntracked: include.checked });
+      if (signal.aborted) return;
       name.value = '';
       await load();
       refresh();
@@ -118,6 +121,7 @@ export function stashPanel(path: string, refresh: () => void, refreshChanges: ()
     refresh();
   });
   panel.ontoggle = () => {
+    if (signal.aborted) return;
     localStorage.setItem(key, String(panel.open));
     if (panel.open) void run(load);
   };

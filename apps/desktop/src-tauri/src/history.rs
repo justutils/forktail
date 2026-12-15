@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
-use std::{path::Path, process::Command};
+use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Mutex};
+use std::{path::{Path, PathBuf}, process::Command};
 
 #[derive(Serialize, Clone)]
 pub struct GraphLine {
@@ -18,6 +20,7 @@ pub struct GraphPage {
     pub branch: String,
     pub head: Option<String>,
     pub dirty: bool,
+    pub snapshot: String,
     pub next: Option<usize>,
     /// Number of matching commits when a filter is active.
     pub total: Option<usize>,
@@ -148,10 +151,99 @@ fn parse_lines(output: &str) -> Vec<GraphLine> {
         .collect()
 }
 
-/// Splits the page's commits that differ between HEAD and its upstream into
-/// (incoming, outgoing). Both are empty without an upstream.
-fn unsynced(path: &Path, lines: &[GraphLine]) -> (Vec<String>, Vec<String>) {
-    let list = run_git(path, &["rev-list", "--left-right", "HEAD...@{upstream}"]).unwrap_or_default();
+// Keep only the most recent query. Small unfiltered blocks avoid retaining long histories.
+const BLOCK_SIZE: usize = 500;
+const CACHE_BYTES: usize = 24 * 1024 * 1024;
+
+#[derive(PartialEq, Eq, Hash)]
+struct GraphSnapshot {
+    path: PathBuf,
+    refs: String,
+    shallow: Option<Vec<u8>>,
+    head: Option<String>,
+    upstream: Option<String>,
+    branch: String,
+    revs: Vec<String>,
+    limits: Vec<String>,
+    paths: Vec<String>,
+}
+
+impl GraphSnapshot {
+    fn token(&self) -> String {
+        let mut hash = DefaultHasher::new();
+        self.hash(&mut hash);
+        format!("{:016x}", hash.finish())
+    }
+}
+
+struct CachedGraph {
+    snapshot: GraphSnapshot,
+    start: usize,
+    lines: Arc<Vec<GraphLine>>,
+}
+
+static GRAPH_CACHE: Mutex<Option<CachedGraph>> = Mutex::new(None);
+
+fn read_refs(path: &Path) -> Result<String, String> {
+    run_git(
+        path,
+        &[
+            "for-each-ref",
+            "--format=%(objectname) %(refname) %(symref)",
+        ],
+    )
+}
+
+fn cached_lines(snapshot: &GraphSnapshot, start: usize) -> Option<Arc<Vec<GraphLine>>> {
+    let cache = GRAPH_CACHE.lock().ok()?;
+    let entry = cache.as_ref()?;
+    (&entry.snapshot == snapshot && entry.start == start).then(|| entry.lines.clone())
+}
+
+fn remember_lines(snapshot: GraphSnapshot, start: usize, lines: Arc<Vec<GraphLine>>) {
+    let estimated_bytes = lines
+        .iter()
+        .map(|line| {
+            std::mem::size_of::<GraphLine>()
+                + line.sha.len()
+                + line.subject.len()
+                + line.refs.len()
+                + line.author.len()
+                + line
+                    .parents
+                    .iter()
+                    .map(|parent| std::mem::size_of::<String>() + parent.len())
+                    .sum::<usize>()
+        })
+        .sum::<usize>();
+    if estimated_bytes <= CACHE_BYTES
+        && let Ok(mut cache) = GRAPH_CACHE.lock()
+    {
+        *cache = Some(CachedGraph {
+            snapshot,
+            start,
+            lines,
+        });
+    }
+}
+
+/// Splits only the shown commits into incoming/outgoing, keeping working-tree state fresh.
+fn unsynced(
+    path: &Path,
+    snapshot: &GraphSnapshot,
+    lines: &[GraphLine],
+) -> (Vec<String>, Vec<String>) {
+    let (Some(head), Some(upstream)) = (&snapshot.head, &snapshot.upstream) else {
+        return (Vec::new(), Vec::new());
+    };
+    if head == upstream || lines.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let list = run_git(
+        path,
+        &["rev-list", "--left-right", &format!("{head}...{upstream}")],
+    )
+    .unwrap_or_default();
     let shown: HashSet<&str> = lines.iter().map(|line| line.sha.as_str()).collect();
     let side = |mark: char| -> Vec<String> {
         list.lines()
@@ -163,21 +255,61 @@ fn unsynced(path: &Path, lines: &[GraphLine]) -> (Vec<String>, Vec<String>) {
     (side('>'), side('<'))
 }
 
-pub fn graph(path: &Path, offset: usize, filter: &GraphFilter) -> Result<GraphPage, String> {
-    let branch = run_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+fn graph_branch(path: &Path) -> String {
+    run_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
         .map(|name| name.trim().to_owned())
-        .unwrap_or_else(|_| "HEAD scollegato".into());
-    let dirty = !run_git(path, &["status", "--porcelain", "-z"])?.is_empty();
-    let head = run_git(path, &["rev-parse", "--verify", "--quiet", "HEAD"])
+        .unwrap_or_else(|_| "HEAD scollegato".into())
+}
+
+fn graph_tip(path: &Path, reference: &str) -> Option<String> {
+    run_git(path, &["rev-parse", "--verify", "--quiet", reference])
         .ok()
-        .map(|sha| sha.trim().to_owned());
+        .map(|sha| sha.trim().to_owned())
+}
+
+fn shallow_boundary(path: &Path) -> Option<Vec<u8>> {
+    run_git(
+        path,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "shallow",
+        ],
+    )
+    .ok()
+    .and_then(|filename| std::fs::read(filename.trim_end_matches(['\r', '\n'])).ok())
+}
+
+pub fn graph(path: &Path, offset: usize, filter: &GraphFilter) -> Result<GraphPage, String> {
+    for _ in 0..2 {
+        if let Some(page) = graph_once(path, offset, filter)? {
+            return Ok(page);
+        }
+    }
+    Err("I riferimenti Git sono cambiati durante la lettura. Aggiorna la cronologia.".into())
+}
+
+fn graph_once(
+    path: &Path,
+    offset: usize,
+    filter: &GraphFilter,
+) -> Result<Option<GraphPage>, String> {
+    let refs = read_refs(path)?;
+    let branch = graph_branch(path);
+    let dirty = !run_git(
+        path,
+        &["--no-optional-locks", "status", "--porcelain", "-z"],
+    )?
+    .is_empty();
+    let head = graph_tip(path, "HEAD");
 
     let mut revs: Vec<String> = Vec::new();
     if let Some(reference) = present(&filter.reference) {
         if reference.starts_with('-') {
             return Err("Riferimento non valido.".into());
         }
-        run_git(
+        let sha = run_git(
             path,
             &[
                 "rev-parse",
@@ -188,7 +320,7 @@ pub fn graph(path: &Path, offset: usize, filter: &GraphFilter) -> Result<GraphPa
             ],
         )
         .map_err(|_| format!("Riferimento «{reference}» non trovato."))?;
-        revs.push(reference.to_owned());
+        revs.push(sha.trim().into());
     } else {
         revs.extend(
             [
@@ -198,8 +330,8 @@ pub fn graph(path: &Path, offset: usize, filter: &GraphFilter) -> Result<GraphPa
             ]
             .map(String::from),
         );
-        if head.is_some() {
-            revs.push("HEAD".into());
+        if let Some(head) = &head {
+            revs.push(head.clone());
         }
     }
 
@@ -228,47 +360,88 @@ pub fn graph(path: &Path, offset: usize, filter: &GraphFilter) -> Result<GraphPa
             .map(str::to_owned)
             .collect();
         if paths.is_empty() {
-            return Ok(GraphPage {
+            return Ok(Some(GraphPage {
                 lines: Vec::new(),
                 branch,
                 head,
                 dirty,
+                snapshot: String::new(),
                 next: None,
                 total: Some(0),
                 incoming: Vec::new(),
                 outgoing: Vec::new(),
-            });
+            }));
         }
     }
 
-    if limits.is_empty() && paths.is_empty() {
-        let skip = format!("--skip={offset}");
-        let max = format!("--max-count={}", PAGE_SIZE + 1);
-        let mut args: Vec<&str> = vec![
-            "log",
-            "--date-order",
-            "--no-color",
-            GRAPH_FORMAT,
-            &skip,
-            &max,
-        ];
-        args.extend(revs.iter().map(String::as_str));
-        let mut lines = parse_lines(&run_git(path, &args)?);
-        let next = (lines.len() > PAGE_SIZE).then(|| offset + PAGE_SIZE);
-        lines.truncate(PAGE_SIZE);
-        let (incoming, outgoing) = unsynced(path, &lines);
-        return Ok(GraphPage {
-            incoming,
-            outgoing,
-            lines,
-            branch,
-            head,
-            dirty,
-            next,
-            total: None,
-        });
+    let snapshot = GraphSnapshot {
+        path: path.to_owned(),
+        refs,
+        shallow: shallow_boundary(path),
+        head: head.clone(),
+        upstream: graph_tip(path, "@{upstream}"),
+        branch: branch.clone(),
+        revs,
+        limits,
+        paths,
+    };
+    let token = snapshot.token();
+    let filtered = !snapshot.limits.is_empty() || !snapshot.paths.is_empty();
+    let start = if filtered {
+        0
+    } else {
+        (offset / BLOCK_SIZE) * BLOCK_SIZE
+    };
+    let cached = cached_lines(&snapshot, start);
+    let cache_hit = cached.is_some();
+    let lines = match cached {
+        Some(lines) => lines,
+        None if filtered => Arc::new(filtered_graph(path, &snapshot)?),
+        None => {
+            let skip = format!("--skip={start}");
+            let max = format!("--max-count={}", BLOCK_SIZE + 1);
+            let mut args = vec![
+                "log",
+                "--date-order",
+                "--no-color",
+                GRAPH_FORMAT,
+                &skip,
+                &max,
+            ];
+            args.extend(snapshot.revs.iter().map(String::as_str));
+            Arc::new(parse_lines(&run_git(path, &args)?))
+        }
+    };
+    let skip = offset - start;
+    let page: Vec<_> = lines.iter().skip(skip).take(PAGE_SIZE).cloned().collect();
+    let next = (lines.len().saturating_sub(skip) > PAGE_SIZE).then(|| offset + PAGE_SIZE);
+    let (incoming, outgoing) = unsynced(path, &snapshot, &page);
+    // A fetch or checkout can run between the ref snapshot and git log.
+    // Retry rather than attaching the old snapshot token to a different graph.
+    if !cache_hit {
+        if read_refs(path)? != snapshot.refs
+            || graph_tip(path, "HEAD") != snapshot.head
+            || graph_branch(path) != snapshot.branch
+            || shallow_boundary(path) != snapshot.shallow
+        {
+            return Ok(None);
+        }
+        remember_lines(snapshot, start, lines.clone());
     }
+    Ok(Some(GraphPage {
+        lines: page,
+        branch,
+        head,
+        dirty,
+        snapshot: token,
+        next,
+        total: filtered.then_some(lines.len()),
+        incoming,
+        outgoing,
+    }))
+}
 
+fn filtered_graph(path: &Path, snapshot: &GraphSnapshot) -> Result<Vec<GraphLine>, String> {
     // Filtered history: list every match, then reconnect each match to its
     // nearest visible ancestors so the graph keeps its shape.
     let mut args: Vec<&str> = vec![
@@ -280,24 +453,19 @@ pub fn graph(path: &Path, offset: usize, filter: &GraphFilter) -> Result<GraphPa
         "--all-match",
         GRAPH_FORMAT,
     ];
-    args.extend(limits.iter().map(String::as_str));
-    args.extend(revs.iter().map(String::as_str));
-    if !paths.is_empty() {
+    args.extend(snapshot.limits.iter().map(String::as_str));
+    args.extend(snapshot.revs.iter().map(String::as_str));
+    if !snapshot.paths.is_empty() {
         args.push("--");
-        args.extend(paths.iter().map(String::as_str));
+        args.extend(snapshot.paths.iter().map(String::as_str));
     }
     let matches = parse_lines(&run_git(path, &args)?);
-    let total = matches.len();
-    let page: Vec<GraphLine> = matches
-        .iter()
-        .skip(offset)
-        .take(PAGE_SIZE)
-        .cloned()
-        .collect();
-    let next = (offset + PAGE_SIZE < total).then(|| offset + PAGE_SIZE);
+    if matches.is_empty() {
+        return Ok(matches);
+    }
 
     let mut args: Vec<&str> = vec!["rev-list", "--date-order", "--parents"];
-    args.extend(revs.iter().map(String::as_str));
+    args.extend(snapshot.revs.iter().map(String::as_str));
     let full = run_git(path, &args)?;
     let rows: Vec<Vec<&str>> = full
         .lines()
@@ -329,7 +497,7 @@ pub fn graph(path: &Path, offset: usize, filter: &GraphFilter) -> Result<GraphPa
         }
         nearest[i] = found;
     }
-    let lines: Vec<GraphLine> = page
+    Ok(matches
         .into_iter()
         .map(|mut line| {
             let mut parents: Vec<String> = Vec::new();
@@ -348,18 +516,7 @@ pub fn graph(path: &Path, offset: usize, filter: &GraphFilter) -> Result<GraphPa
             line.parents = parents;
             line
         })
-        .collect();
-    let (incoming, outgoing) = unsynced(path, &lines);
-    Ok(GraphPage {
-        incoming,
-        outgoing,
-        lines,
-        branch,
-        head,
-        dirty,
-        next,
-        total: Some(total),
-    })
+        .collect())
 }
 
 pub fn authors(path: &Path) -> Result<Vec<String>, String> {

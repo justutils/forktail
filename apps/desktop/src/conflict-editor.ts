@@ -1,8 +1,8 @@
 import { icon } from './icons';
-import { buildText, chosenLines, parseConflicts, type Choice, type Conflict, type Segment } from './conflict-model';
+import { buildText, chosenLines, hasConflictMarkers, parseConflicts, restoreEditorText, type Choice, type Conflict } from './conflict-model';
 import { sideBySide, type Piece } from './text-diff';
 
-type Versions = { current: string | null; incoming: string | null; result: string | null };
+export type Versions = { current: string | null; incoming: string | null; result: string | null; marker_size: number };
 type Options = {
   file: string;
   versions: Versions;
@@ -60,10 +60,15 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
     return { hasChanges: () => false };
   }
 
-  let segments: Segment[] = parseConflicts(versions.result ?? '');
+  const initial = versions.result ?? '';
+  const markerSize = versions.marker_size;
+  let segments = parseConflicts(initial, markerSize);
   let choices: (Choice | null)[] = segments.filter(segment => segment.kind === 'conflict').map(() => null);
   let editing = -1;
   let raw = false;
+  let rawSource = initial;
+  let rawInitial = '';
+  let saving = false;
   const expanded = new Set<number>();
 
   const bar = element('div', 'resolver-bar');
@@ -91,22 +96,24 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
   footer.append(status, save);
   view.append(bar, list, editor, footer);
 
+  const guidedText = () => buildText(segments, choices, versions);
+  const resultText = () => raw ? restoreEditorText(rawSource, editor.value) : guidedText();
+
   function setRaw(value: boolean) {
     if (value === raw) return;
     if (value) {
-      editor.value = buildText(segments, choices);
+      rawSource = guidedText();
+      editor.value = rawSource;
+      rawInitial = editor.value;
     } else {
       // Back to guided mode: what still has markers becomes a conflict again.
-      segments = parseConflicts(editor.value);
+      segments = parseConflicts(resultText(), markerSize);
       choices = segments.filter(segment => segment.kind === 'conflict').map(() => null);
       editing = -1;
+      expanded.clear();
     }
     raw = value;
     render();
-  }
-
-  function remaining() {
-    return raw ? parseConflicts(editor.value).filter(segment => segment.kind === 'conflict').length : choices.filter(choice => !choice).length;
   }
 
   function jump(direction: 1 | -1) {
@@ -120,14 +127,19 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
 
   function updateStatus() {
     const total = choices.length;
-    const left = remaining();
-    progress.textContent = raw ? (left ? `${left} conflitti con marcatori` : 'Nessun marcatore') : `${total - left} di ${total} risolti`;
-    progress.dataset.done = String(!left);
+    const left = raw ? 0 : choices.filter(choice => !choice).length;
+    const markers = raw ? hasConflictMarkers(editor.value, markerSize) : !left && hasConflictMarkers(guidedText(), markerSize);
+    const done = !left && !markers;
+    progress.textContent = raw || markers
+      ? (markers ? 'Marcatori presenti' : 'Nessun marcatore')
+      : `${total - left} di ${total} risolti`;
+    progress.dataset.done = String(done);
     status.textContent = left
       ? (left === 1 ? 'Resta 1 conflitto da risolvere.' : `Restano ${left} conflitti da risolvere.`)
-      : 'Tutto risolto: segna il file come risolto per continuare.';
-    status.dataset.done = String(!left);
-    save.disabled = left > 0;
+      : markers ? 'Rimuovi i marcatori di conflitto rimasti in «File intero».'
+      : 'Segna il file come risolto per continuare.';
+    status.dataset.done = String(done);
+    save.disabled = saving || !done;
     previous.disabled = next.disabled = raw || !left;
     guided.setAttribute('aria-checked', String(!raw));
     whole.setAttribute('aria-checked', String(raw));
@@ -199,7 +211,11 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
     });
     const left = element('div', 'conflict-code');
     const right = element('div', 'conflict-code');
-    for (const row of sideBySide(conflict.current, conflict.incoming, conflict.currentStart, conflict.incomingStart)) {
+    const rows = sideBySide(conflict.current, conflict.incoming, conflict.currentStart, conflict.incomingStart);
+    if (rows.some(row => row.uncompared)) {
+      card.append(element('p', 'conflict-empty', 'Blocco troppo grande per evidenziare tutte le differenze.'));
+    }
+    for (const row of rows) {
       left.append(row.left ? codeLine(row.left.line, row.left.text, row.left.changed ? 'changed' : 'same', row.left.pieces) : codeLine(null, null, 'filler'));
       right.append(row.right ? codeLine(row.right.line, row.right.text, row.right.changed ? 'changed' : 'same', row.right.pieces) : codeLine(null, null, 'filler'));
     }
@@ -235,13 +251,22 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
   function reviewBlock() {
     const card = element('section', 'conflict-card review-card');
     card.dataset.open = 'false';
-    const result = (raw ? editor.value : buildText(segments, choices)).split('\n');
+    const text = guidedText();
+    if (hasConflictMarkers(text, markerSize)) {
+      card.append(element('div', 'conflict-card-head', 'Marcatori di conflitto incompleti'),
+        element('p', 'conflict-empty', 'Apri «File intero» per controllare e rimuovere i marcatori rimasti.'));
+      return card;
+    }
+    const result = text.split('\n');
     const current = (versions.current ?? '').split('\n');
     const rows = sideBySide(current, result);
     const changed = rows.filter(row => row.left?.changed || row.right?.changed).length;
+    const incomplete = rows.some(row => row.uncompared);
+    const summary = incomplete ? 'Confronto parziale per le dimensioni del file'
+      : changed ? `${changed} righe diverse da ${labels[0].toLowerCase()}` : 'Identico a ' + labels[0].toLowerCase();
     const head = element('div', 'conflict-card-head');
     head.append(element('strong', '', 'Nessun marcatore di conflitto'),
-      element('span', 'conflict-state', changed ? `${changed} righe diverse da ${labels[0].toLowerCase()}` : 'Identico a ' + labels[0].toLowerCase()));
+      element('span', 'conflict-state', summary));
     head.lastElementChild!.setAttribute('data-done', 'true');
     card.append(head, element('p', 'conflict-empty', 'Rivedi il risultato rispetto alla versione attuale, poi segna il file come risolto. Per modificarlo usa «File intero».'));
     const sides = element('div', 'conflict-sides');
@@ -254,7 +279,8 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
     const codeLeft = element('div', 'conflict-code');
     const codeRight = element('div', 'conflict-code');
     // Show changed rows with three lines of context; fold the rest.
-    const keep = rows.map((_, index) => rows.slice(Math.max(0, index - 3), index + 4).some(near => near.left?.changed || near.right?.changed));
+    const keep = rows.map((_, index) => rows.slice(Math.max(0, index - 3), index + 4)
+      .some(near => near.uncompared || near.left?.changed || near.right?.changed));
     let folded = 0;
     const flushFold = () => {
       if (!folded) return;
@@ -272,7 +298,7 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
     left.append(headLeft, codeLeft);
     right.append(headRight, codeRight);
     sides.append(left, right);
-    if (changed) card.append(sides);
+    if (changed || incomplete) card.append(sides);
     return card;
   }
 
@@ -304,9 +330,13 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
   editor.oninput = updateStatus;
 
   async function finish() {
+    if (save.disabled) return;
+    const result = resultText();
+    if (hasConflictMarkers(result, markerSize)) return;
+    saving = true;
     save.disabled = true;
-    try { await options.resolve(raw ? editor.value : buildText(segments, choices)); }
-    finally { updateStatus(); }
+    try { await options.resolve(result); }
+    finally { saving = false; updateStatus(); }
   }
 
   function renderDeleted() {
@@ -326,9 +356,8 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
 
   render();
   queueMicrotask(() => list.querySelector<HTMLElement>('.conflict-card[data-open=true]')?.scrollIntoView({ block: 'start' }));
-  const initial = versions.result ?? '';
   return {
     /** The user made choices or edits that a reload would discard. */
-    hasChanges: () => choices.some(Boolean) || editing >= 0 || (raw && editor.value !== initial),
+    hasChanges: () => choices.some(Boolean) || editing >= 0 || (raw ? rawSource !== initial || editor.value !== rawInitial : guidedText() !== initial),
   };
 }

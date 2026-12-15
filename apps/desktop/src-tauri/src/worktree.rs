@@ -1,12 +1,14 @@
-use crate::history::{run_git, run_git_write};
+use crate::history::{combined_output, git_output, run_git, run_git_write};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     io::Write,
     path::Path,
     process::{Command, Stdio},
 };
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 pub struct Changes {
     pub unstaged: Vec<String>,
     pub staged: Vec<String>,
@@ -14,66 +16,95 @@ pub struct Changes {
     /// Files with unresolved conflicts; they are left out of the other lists.
     pub conflicted: Vec<String>,
     /// Two-letter `git status` code for every changed path (index, worktree).
-    pub codes: std::collections::BTreeMap<String, String>,
+    pub codes: BTreeMap<String, String>,
 }
 
 pub fn changes(path: &Path) -> Result<Changes, String> {
-    fn names(path: &Path, args: &[&str]) -> Result<Vec<String>, String> {
-        let mut seen = std::collections::HashSet::new();
-        Ok(run_git(path, args)?
-            .split_terminator('\0')
-            .filter(|name| seen.insert(name.to_string()))
-            .map(str::to_owned)
-            .collect())
+    // Keep rename sources and destinations as separate paths so each index entry
+    // can be staged or unstaged independently.
+    let status = run_git(path, &[
+        "--no-optional-locks", "status", "--porcelain=v1", "-z", "--no-renames",
+        "--untracked-files=all",
+    ])?;
+    let mut changes = Changes::default();
+    for entry in status.split_terminator('\0') {
+        let (Some(code), Some(file)) = (entry.get(..2), entry.get(3..)) else { continue };
+        match code {
+            "??" => changes.untracked.push(file.to_owned()),
+            "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU" => changes.conflicted.push(file.to_owned()),
+            _ => {
+                let [index, worktree] = [code.as_bytes()[0], code.as_bytes()[1]];
+                if index != b' ' {
+                    changes.staged.push(file.to_owned());
+                }
+                if worktree != b' ' {
+                    changes.unstaged.push(file.to_owned());
+                }
+            }
+        }
+        changes.codes.insert(file.to_owned(), code.to_owned());
     }
-    let conflicted = names(path, &["diff", "--name-only", "--diff-filter=U", "-z"])?;
-    let clean = |list: Vec<String>| list.into_iter().filter(|name| !conflicted.contains(name)).collect::<Vec<_>>();
-    Ok(Changes {
-        unstaged: clean(names(path, &["diff", "--name-only", "-z"])?),
-        staged: clean(names(path, &["diff", "--cached", "--name-only", "-z"])?),
-        untracked: names(path, &["ls-files", "--others", "--exclude-standard", "-z"])?,
-        conflicted,
-        codes: run_git(path, &["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"])?
-            .split_terminator('\0')
-            .filter_map(|entry| Some((entry.get(3..)?.to_owned(), entry.get(..2)?.to_owned())))
-            .collect(),
-    })
+    Ok(changes)
 }
 
-pub fn diff(path: &Path, file: &str, staged: bool) -> Result<String, String> {
-    let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--no-textconv"];
+#[derive(Serialize)]
+pub struct WorktreeDiff {
+    pub patch: String,
+    pub hunks: usize,
+    pub snapshot: [u8; 32],
+}
+
+fn diff_bytes(path: &Path, file: &str, staged: bool) -> Result<Vec<u8>, String> {
+    let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--no-textconv",
+        "--no-renames", "--src-prefix=a/", "--dst-prefix=b/",
+    ];
     if staged {
         args.push("--cached");
     }
     args.extend(["--", file]);
-    run_git(path, &args)
+    let output = git_output(path, &args)?;
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        Err(combined_output(&output))
+    }
 }
 
-pub fn stage_hunk(path: &Path, file: &str, expected: &str, hunk: usize) -> Result<(), String> {
-    let live = diff(path, file, false)?;
-    if live != expected {
+fn hunk_offsets(patch: &[u8]) -> impl Iterator<Item = usize> {
+    patch.windows(4)
+        .enumerate()
+        .filter_map(|(offset, line)| (line == b"\n@@ ").then_some(offset + 1))
+}
+
+pub fn diff(path: &Path, file: &str, staged: bool) -> Result<WorktreeDiff, String> {
+    let patch = diff_bytes(path, file, staged)?;
+    Ok(WorktreeDiff {
+        patch: String::from_utf8_lossy(&patch).into_owned(),
+        hunks: if staged { 0 } else { hunk_offsets(&patch).count() },
+        snapshot: Sha256::digest(&patch).into(),
+    })
+}
+
+pub fn stage_hunk(path: &Path, file: &str, expected: &[u8; 32], hunk: usize) -> Result<(), String> {
+    let live = diff_bytes(path, file, false)?;
+    if &Sha256::digest(&live)[..] != expected {
         return Err("Il diff è cambiato. Riapri il file prima di aggiungere il blocco.".into());
     }
-    let offsets = live
-        .match_indices("\n@@ ")
-        .map(|(offset, _)| offset + 1)
-        .collect::<Vec<_>>();
+    let offsets = hunk_offsets(&live).collect::<Vec<_>>();
     let start = *offsets.get(hunk).ok_or("Blocco non disponibile.")?;
     let end = offsets.get(hunk + 1).copied().unwrap_or(live.len());
-    let patch = format!("{}{}", &live[..offsets[0]], &live[start..end]);
     let mut child = Command::new("git")
-        .args(["apply", "--cached", "-"])
+        .args(["apply", "--cached", "--whitespace=nowarn", "-"])
         .current_dir(path)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| error.to_string())?;
-    let write_result = child
-        .stdin
-        .take()
-        .ok_or("Input Git non disponibile.")?
-        .write_all(patch.as_bytes());
+    let write_result = {
+        let mut input = child.stdin.take().ok_or("Input Git non disponibile.")?;
+        input.write_all(&live[..offsets[0]]).and_then(|_| input.write_all(&live[start..end]))
+    };
     let output = child
         .wait_with_output()
         .map_err(|error| error.to_string())?;

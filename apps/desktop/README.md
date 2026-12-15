@@ -1,6 +1,6 @@
 # Forktail desktop
 
-Prima versione Linux del client Git. Richiede Git, Node.js, Rust e le dipendenze Linux di Tauri, fra cui WebKitGTK 4.1. Il selettore grafico usa Zenity quando disponibile. Puoi anche inserire direttamente il percorso.
+Prima versione Linux del client Git. Per lo sviluppo servono Git, curl, Node.js, Rust e le dipendenze Linux di Tauri, fra cui WebKitGTK 4.1. Il pacchetto .deb dichiara Git 2.31+, curl 7.76+ e xdg-utils come dipendenze. Il selettore grafico usa Zenity quando disponibile. Puoi anche inserire direttamente il percorso.
 
 Da `apps/desktop`:
 

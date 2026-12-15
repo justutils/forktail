@@ -3,8 +3,20 @@ import { icon } from './icons';
 import { closePanel, onPanelChange, panelOpen, panelView, showPanel } from './bottom-panel';
 import { terminalFontFamily, onSettingsChange, settings } from './settings';
 import { availableAssistants } from './assistant-picker';
-import { Terminal } from '@xterm/xterm';
-import '@xterm/xterm/css/xterm.css';
+import type { Terminal } from '@xterm/xterm';
+
+let terminalLibrary: Promise<typeof import('@xterm/xterm')> | undefined;
+
+function loadTerminal() {
+  terminalLibrary ??= Promise.all([
+    import('@xterm/xterm'),
+    import('@xterm/xterm/css/xterm.css'),
+  ]).then(([library]) => library).catch(error => {
+    terminalLibrary = undefined;
+    throw error;
+  });
+  return terminalLibrary;
+}
 
 const labels = { shell: 'Terminale', codex: 'Codex', claude: 'Claude Code', cursor: 'Cursor' };
 type Program = keyof typeof labels;
@@ -33,6 +45,7 @@ const shown = new Map<string, Program>();
 let counter = 0;
 let refresh = () => {};
 let currentPath: string | undefined;
+let viewRevision = 0;
 
 export function agentSessions(): AgentSession[] {
   return [...sessions.values()].flatMap(session => session.program !== 'shell' && !session.ended
@@ -53,12 +66,26 @@ onPanelChange(() => refresh());
 const pendingPrompts = new Map<string, string>();
 const pendingProfiles = new Map<string, { model?: string; effort?: string }>();
 let openProgram: ((program: Program) => void) | undefined;
+const pendingLaunches = new Map<string, Set<Program>>();
+
+function queueLaunch(worktree: string, program: Program) {
+  const programs = pendingLaunches.get(worktree) ?? new Set<Program>();
+  programs.add(program);
+  pendingLaunches.set(worktree, programs);
+}
+
+function clearLaunch(worktree: string, program: Program) {
+  const programs = pendingLaunches.get(worktree);
+  programs?.delete(program);
+  if (!programs?.size) pendingLaunches.delete(worktree);
+}
 
 /** Opens a shell or an agent session in `worktree` without sending any instruction. */
 export function openSession(worktree: string, program: Program) {
   shown.set(worktree, program);
+  if (!sessions.has(JSON.stringify([worktree, program]))) queueLaunch(worktree, program);
   showPanel('terminal');
-  if (currentPath === worktree && openProgram) openProgram(program);
+  if (currentPath === worktree) openProgram?.(program);
 }
 
 /**
@@ -84,7 +111,8 @@ export function runAgentTask(worktree: string, agent: Agent, prompt: string, pro
   if (session) destroy(identity);
   pendingPrompts.set(identity, prompt);
   if (profile) pendingProfiles.set(identity, profile);
-  if (currentPath === worktree && openProgram) openProgram(agent);
+  queueLaunch(worktree, agent);
+  if (currentPath === worktree) openProgram?.(agent);
   return 'new';
 }
 
@@ -121,6 +149,7 @@ onSettingsChange(() => {
 });
 
 export function showTerminal(host: HTMLElement, path?: string) {
+  const revision = ++viewRevision;
   currentPath = path;
   openProgram = undefined;
   for (const session of sessions.values()) session.element.hidden = true;
@@ -202,13 +231,31 @@ export function showTerminal(host: HTMLElement, path?: string) {
       update();
       return;
     }
-    showPanel('terminal');
+    queueLaunch(worktree, program);
     shown.set(worktree, program);
+    showPanel('terminal');
+    void start(program);
+  }
+
+  async function start(program: Program) {
+    const identity = key(program);
+    let TerminalClass: typeof Terminal;
+    try {
+      TerminalClass = (await loadTerminal()).Terminal;
+    } catch (reason) {
+      if (revision !== viewRevision || !pendingLaunches.get(worktree)?.has(program)) return;
+      clearLaunch(worktree, program);
+      warn(reason);
+      return;
+    }
+    if (revision !== viewRevision || !pendingLaunches.get(worktree)?.has(program)) return;
+    clearLaunch(worktree, program);
+    if (sessions.has(identity)) { update(); return; }
     const id = String(++counter);
     const element = document.createElement('div');
     element.className = 'terminal-panel';
     host.append(element);
-    const terminal = new Terminal({ ...terminalOptions(), convertEol: false });
+    const terminal = new TerminalClass({ ...terminalOptions(), convertEol: false });
     terminal.open(element);
     const channel = new Channel<number[] | null>();
     channel.onmessage = bytes => {
@@ -286,9 +333,14 @@ export function showTerminal(host: HTMLElement, path?: string) {
     void session.opening.then(() => invoke('close_terminal', { id: session.id })).catch(warn);
   };
   refresh = update;
-  openProgram = program => { if (!sessions.has(key(program))) select(program); else update(); };
+  openProgram = program => { if (!sessions.has(key(program))) void start(program); else update(); };
+  const pending = pendingLaunches.get(worktree);
+  if (pending?.size) {
+    showPanel('terminal');
+    for (const program of pending) openProgram(program);
+  }
   // Switching to a repository with nothing open in the terminal: collapse the panel instead of showing a black area.
-  const hasSession = tabs.some(tab => sessions.has(key(tab.program)) || pendingPrompts.has(key(tab.program)));
+  const hasSession = !!pending?.size || tabs.some(tab => sessions.has(key(tab.program)) || pendingPrompts.has(key(tab.program)));
   if (panelOpen() && panelView() === 'terminal' && !hasSession) closePanel();
   update();
 }

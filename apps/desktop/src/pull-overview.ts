@@ -1,5 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
 import { icon } from './icons';
+import { providerRead } from './provider-read';
 
 import type { Overview, MergePreview } from './pull-model';
 import { requirements } from './pull-model';
@@ -28,28 +28,34 @@ export type ReviewActions = {
   requestChanges: (reason: string) => Promise<void>;
   merge: () => void;
   mergeRequested: () => boolean;
-  onOutcome: (listener: (message: string, failed: boolean) => void) => void;
+  onOutcome: (listener: (message: string, failed: boolean) => void) => () => void;
 };
 
-export function pullOverview(context: Context, actions?: () => ReviewActions): HTMLElement {
+export function pullOverview(context: Context, actions?: () => ReviewActions) {
   const host = node('section', '', 'pull-overview');
-  if (context.provider === 'demo') { host.hidden = true; return host; }
+  host.hidden = context.provider === 'demo';
   const args = { path: context.path, remote: context.remote, pull: context.pull };
   let revision = 0;
-  host.append(node('p', 'Caricamento della pull request…', 'ci-message'));
+  let stopOutcomeListener: (() => void) | undefined;
+  if (!host.hidden) host.append(node('p', 'Caricamento della pull request…', 'ci-message'));
 
   async function load() {
+    if (context.provider === 'demo') return;
     const request = ++revision;
     try {
       const [overview, preview] = await Promise.all([
-        invoke<Overview>('collaboration_pull_overview', args),
-        invoke<MergePreview>('collaboration_merge_preview', { ...args, sha: context.sha, target: context.target || null })
+        providerRead<Overview>('collaboration_pull_overview', args),
+        providerRead<MergePreview>('collaboration_merge_preview', { ...args, sha: context.sha, target: context.target || null })
           .catch(error => ({ blockers: [], warning: 'Requisiti di merge non verificabili: ' + String(error), checks: [] }) as MergePreview),
       ]);
       if (request !== revision || !host.isConnected) return;
+      stopOutcomeListener?.();
       host.replaceChildren(header(overview), description(overview), ...(overview.state === 'open' || overview.state === 'draft' ? [mergeCard(overview, preview)] : []), people(overview));
     } catch (error) {
-      if (request === revision) host.replaceChildren(node('p', String(error), 'ci-message'));
+      if (request === revision && host.isConnected) {
+        stopOutcomeListener?.();
+        host.replaceChildren(node('p', String(error), 'ci-message'));
+      }
     }
   }
 
@@ -144,7 +150,7 @@ export function pullOverview(context: Context, actions?: () => ReviewActions): H
       }]);
     };
     merge.onclick = () => review.merge();
-    review.onOutcome((text, failed) => {
+    stopOutcomeListener = review.onOutcome((text, failed) => {
       if (!host.isConnected) return;
       message.textContent = text;
       message.className = 'pull-merge-message' + (failed ? ' failed' : '');
@@ -180,13 +186,6 @@ export function pullOverview(context: Context, actions?: () => ReviewActions): H
     return grid;
   }
 
-  // Reviews, comments and merges made from the page change the requirements: look again.
-  const onChange = (event: Event) => {
-    if (!host.isConnected) { document.removeEventListener('pull-review-changed', onChange); return; }
-    const detail = (event as CustomEvent<{ path: string; pull: string }>).detail;
-    if (detail?.path === context.path && detail.pull === context.pull) void load();
-  };
-  document.addEventListener('pull-review-changed', onChange);
   void load();
-  return host;
+  return { host, refresh: () => void load() };
 }

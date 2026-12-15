@@ -550,13 +550,17 @@ async fn submodule_action(
 }
 
 #[tauri::command]
-fn read_changes(path: PathBuf) -> Result<worktree::Changes, String> {
-    worktree::changes(&path)
+async fn read_changes(path: PathBuf) -> Result<worktree::Changes, String> {
+    tauri::async_runtime::spawn_blocking(move || worktree::changes(&path))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-fn read_worktree_diff(path: PathBuf, file: String, staged: bool) -> Result<String, String> {
-    worktree::diff(&path, &file, staged)
+async fn read_worktree_diff(path: PathBuf, file: String, staged: bool) -> Result<worktree::WorktreeDiff, String> {
+    tauri::async_runtime::spawn_blocking(move || worktree::diff(&path, &file, staged))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -564,7 +568,7 @@ async fn stage_hunk(
     app: tauri::AppHandle,
     path: PathBuf,
     file: String,
-    expected: String,
+    expected: [u8; 32],
     hunk: usize,
 ) -> Result<(), String> {
     mutate(app, path, move |path| {
@@ -587,8 +591,10 @@ async fn git_action(
 }
 
 #[tauri::command]
-fn read_sync_summary(path: PathBuf, action: String) -> Result<String, String> {
-    worktree::sync_summary(&path, &action)
+async fn read_sync_summary(path: PathBuf, action: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || worktree::sync_summary(&path, &action))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -596,6 +602,17 @@ async fn read_branch_info(path: PathBuf, name: String) -> Result<refs::BranchInf
     tauri::async_runtime::spawn_blocking(move || refs::branch_info(&path, &name))
         .await
         .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn delete_branch(
+    app: tauri::AppHandle,
+    path: PathBuf,
+    name: String,
+    force: bool,
+    remote: Option<refs::RemoteBranch>,
+) -> Result<refs::BranchDeletion, String> {
+    mutate(app, path, move |path| refs::delete_branch(path, &name, force, remote.as_ref())).await
 }
 
 #[tauri::command]
@@ -700,8 +717,7 @@ async fn ref_action(
             "checkout_remote" => refs::checkout_remote(path, &name),
             "checkout_detached" => refs::checkout_detached(path, &name),
             "rename_branch" => refs::rename_branch(path, &name, &value),
-            "delete_branch" => refs::delete_branch(path, &name, value.contains("force"), value.contains("remote")),
-            "delete_remote_branch" => refs::delete_remote_branch(path, &name),
+            "delete_remote_branch" => refs::delete_remote_branch(path, &name, &value),
             "delete_tag" => refs::delete_tag(path, &name),
             "reset_branch" => refs::reset_branch(path, &name, &value),
             _ => Err("Operazione non valida.".into()),
@@ -1180,9 +1196,9 @@ async fn collaboration_start_pipeline(path: PathBuf, remote: String, request: co
 }
 
 #[tauri::command]
-async fn collaboration_releases(path: PathBuf, remote: String, page: u32) -> Result<collaboration::releases::ReleasePage, String> {
+async fn collaboration_releases(path: PathBuf, remote: String, page: u32, continuation: Option<String>) -> Result<collaboration::releases::ReleasePage, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        collaboration::releases::releases(&collaboration::repository(&path, &remote)?, page)
+        collaboration::releases::releases(&collaboration::repository(&path, &remote)?, page, continuation.as_deref())
     }).await.map_err(|error| error.to_string())?
 }
 
@@ -1322,6 +1338,7 @@ pub fn run() {
             remove_account,
             remote_action,
             read_branch_info,
+            delete_branch,
             preview_history_edit,
             apply_history_edit,
             read_commit_changes,

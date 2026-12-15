@@ -3,7 +3,7 @@ import { setTabBadge } from './tab-badges';
 import { invoke } from '@tauri-apps/api/core';
 import { logGit } from './output';
 import { icon } from './icons';
-import { renderConflictFile } from './conflict-editor';
+import { renderConflictFile, type Versions } from './conflict-editor';
 import { delegateConflicts } from './conflict-agent';
 import { assistantButton } from './assistant-picker';
 import { agentSessions } from './terminal';
@@ -11,7 +11,6 @@ import { agentSessions } from './terminal';
 type Commit = { sha: string; subject: string };
 type Preview = { source: string; target: string; base: string; commits: Commit[]; blockers: string[]; warnings: string[]; prediction: string; message: string; fast_forward: boolean };
 type State = { operation: 'merge' | 'cherry_pick' | 'revert' | 'rebase' | null; status: 'idle' | 'conflict' | 'resolved'; files: string[] };
-type Versions = { current: string | null; incoming: string | null; result: string | null };
 type View = 'comparison' | 'conflicts' | 'attention';
 function capitalize(text: string) {
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -51,6 +50,7 @@ function branchName(ref: string) {
 
 export function showMerge(host: HTMLElement, path: string | undefined, refreshHistory: () => void) {
   stopWatching();
+  stopWatching = () => {};
   refreshCurrent = () => {};
   const current = ++generation;
   host.replaceChildren();
@@ -59,6 +59,8 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
   setTabBadge('work', null);
   if (!path) return;
   const repo = path;
+  const lifecycle = new AbortController();
+  const { signal } = lifecycle;
   const viewKey = 'merge-view:' + repo;
   const sourceKey = 'merge-source:' + repo;
   const bar = element('div');
@@ -76,18 +78,22 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
   host.append(bar, error, body);
   let running = false;
   let revision = 0;
+  let stopConflictWatching = () => {};
 
   async function guard(work: () => Promise<void>) {
-    if (running) return;
+    if (signal.aborted || running) return;
     running = true;
     error.textContent = '';
     try { await work(); }
-    catch (reason) { error.textContent = String(reason); }
+    catch (reason) { if (!signal.aborted) error.textContent = String(reason); }
     finally { running = false; }
   }
 
   function showView(view?: View) {
+    if (signal.aborted) return;
     revision++;
+    stopConflictWatching();
+    stopConflictWatching = () => {};
     body.replaceChildren();
     body.hidden = !view;
     graph.hidden = !view;
@@ -126,8 +132,9 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
   document.addEventListener('agent-sessions-change', () => {
     if (current !== generation || !lastState) return;
     renderBanner(lastState);
-    if (delegation() && agentState(delegation()!) !== 'working') document.dispatchEvent(new Event('conflict-files-check'));
-  });
+    const record = delegation();
+    if (record && agentState(record) !== 'working') document.dispatchEvent(new Event('conflict-files-check'));
+  }, { signal });
 
   /** Persistent notice shown in every view while a merge, rebase, cherry-pick or revert is paused. */
   function renderBanner(result: State) {
@@ -181,7 +188,9 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
     const name = operationName(operation);
     if (!window.confirm('Annullare il ' + name + ' corrente? Il branch torna com’era prima.')) return;
     await logGit(repo, 'git ' + name + ' --abort', 'abort_merge', { path: repo, operation });
+    if (signal.aborted) return;
     await updateStatus();
+    if (signal.aborted) return;
     refreshHistory();
     showView();
   }
@@ -259,6 +268,7 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
       const merge = button('Unisci in ' + target, () => void guard(async () => {
         const result = await logGit<State>(repo, 'git merge · ' + branchName(source) + ' → ' + target, 'start_merge',
           { path: repo, preview: { ...preview, message: message.value } });
+        if (signal.aborted) return;
         refreshHistory();
         if (result.status !== 'idle') await conflicts();
         else showView();
@@ -268,6 +278,7 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
         if (!window.confirm('Ribasare ' + target + ' su ' + branchName(source) + '? I commit ribasati avranno nuovi identificatori.')) return;
         const result = await logGit<State>(repo, 'git rebase · ' + target + ' su ' + branchName(source),
           'start_rebase', { path: repo, preview });
+        if (signal.aborted) return;
         refreshHistory();
         if (result.status !== 'idle') await conflicts();
         else showView();
@@ -292,7 +303,7 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
         const names = commit
           ? await invoke<string[]>('read_commit_files', { path: repo, sha: commit.sha })
           : (await invoke<string>('compare_patch', { path: repo, source })).split('\0').filter(Boolean);
-        if (ticket !== selection) return;
+        if (signal.aborted || request !== revision || ticket !== selection) return;
         let diffRequest = 0;
         for (const file of names) {
           files.append(button(file, () => {
@@ -300,17 +311,18 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
             const result = commit
               ? invoke<string>('read_patch', { path: repo, sha: commit.sha, file })
               : invoke<string>('compare_patch', { path: repo, source, file });
-            void result.then(text => { if (ticket === selection && selected === diffRequest) diff.textContent = text; })
-              .catch(reason => { if (ticket === selection && selected === diffRequest) diff.textContent = String(reason); });
+            const isSelected = () => !signal.aborted && request === revision && ticket === selection && selected === diffRequest;
+            void result.then(text => { if (isSelected()) diff.textContent = text; })
+              .catch(reason => { if (isSelected()) diff.textContent = String(reason); });
           }));
         }
       }
-      const pick = (commit?: Commit) => void showFiles(commit).catch(reason => { diff.textContent = String(reason); });
+      const pick = (commit?: Commit) => void showFiles(commit).catch(reason => { if (!signal.aborted && request === revision) diff.textContent = String(reason); });
       commits.append(button('Tutte le modifiche', () => pick()));
       for (const commit of preview.commits) commits.append(button(commit.subject, () => pick(commit)));
       await showFiles();
     };
-    select.onchange = () => void load().catch(reason => { error.textContent = String(reason); });
+    select.onchange = () => void load().catch(reason => { if (!signal.aborted && request === revision) error.textContent = String(reason); });
     await load();
   }
 
@@ -338,7 +350,9 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
     abort.classList.add('danger');
     const finish = button('Completa ' + name, () => void guard(async () => {
       await logGit(repo, operation === 'merge' ? 'Completa merge · git commit --no-edit' : 'git ' + name + ' --continue', 'finish_merge', { path: repo, operation });
+      if (signal.aborted) return;
       const next = await updateStatus();
+      if (signal.aborted) return;
       refreshHistory();
       if (next.status !== 'idle') await conflicts();
       else showView();
@@ -352,6 +366,7 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
       className: 'delegate-button',
       label: () => 'Delega all’IA',
       run: agent => {
+        if (signal.aborted || revision !== request) return;
         try {
           const started = delegateConflicts(repo, name, state.files, agent);
           if (started) {
@@ -379,7 +394,12 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
       notice.hidden = false;
       const reload = refreshButton('Ricarica i file', () => void guard(() => conflicts(shownFile ?? state.files[0])));
       const text = element('span', agent + ' lavora ai conflitti nel pannello in basso. L’app ricarica da sola i file quando li modifica; poi rivedi le modifiche e segnale come risolte.');
-      const dismiss = button('', () => { localStorage.removeItem(delegationKey); notice.hidden = true; if (lastState) renderBanner(lastState); });
+      const dismiss = button('', () => {
+        localStorage.removeItem(delegationKey);
+        stopFileTimer();
+        notice.hidden = true;
+        if (lastState) renderBanner(lastState);
+      });
       dismiss.className = 'icon-button';
       dismiss.append(icon('close'));
       dismiss.setAttribute('aria-label', 'Nascondi avviso');
@@ -401,14 +421,17 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
     let shownResult: string | null = null;
     let handle: { hasChanges: () => boolean } | undefined;
     let checking = false;
+    let fileTimer: number | undefined;
+    const viewIsActive = () => !signal.aborted && revision === request;
 
     /** Reloads the shown file when something else (an agent) rewrote it on disk. */
     async function checkFiles() {
-      if (checking || revision !== request || !shownFile) return;
+      if (checking || !viewIsActive() || !shownFile) return;
+      const file = shownFile;
       checking = true;
       try {
-        const latest = await invoke<Versions>('read_conflict', { path: repo, file: shownFile });
-        if (revision !== request || latest.result === shownResult) return;
+        const latest = await invoke<Versions>('read_conflict', { path: repo, file });
+        if (!viewIsActive() || file !== shownFile || latest.result === shownResult) return;
         const record = delegation();
         if (record && !record.changed) {
           localStorage.setItem(delegationKey, JSON.stringify({ ...record, changed: true }));
@@ -418,7 +441,7 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
           showChangedNotice();
           return;
         }
-        await guard(() => conflicts(shownFile));
+        await guard(() => conflicts(file));
       } catch {
         // The file may have just been resolved or removed: the status refresh handles it.
       } finally {
@@ -431,14 +454,22 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
       notice.replaceChildren(icon('sparkles'), element('span', 'Il file è stato modificato su disco, probabilmente dall’agente. Ricaricalo per vedere le sue modifiche.'), reload);
     }
     function startWatching() {
-      const timer = window.setInterval(() => {
-        if (revision !== request || !delegation()) { window.clearInterval(timer); return; }
+      if (fileTimer !== undefined || !viewIsActive()) return;
+      fileTimer = window.setInterval(() => {
+        if (!delegation()) { stopFileTimer(); return; }
         void checkFiles();
       }, 3000);
     }
-    const onCheck = () => { if (revision === request) void checkFiles(); };
+    function stopFileTimer() {
+      window.clearInterval(fileTimer);
+      fileTimer = undefined;
+    }
+    const onCheck = () => void checkFiles();
     document.addEventListener('conflict-files-check', onCheck);
-    const stopCheck = window.setInterval(() => { if (revision !== request) { document.removeEventListener('conflict-files-check', onCheck); window.clearInterval(stopCheck); } }, 5000);
+    stopConflictWatching = () => {
+      stopFileTimer();
+      document.removeEventListener('conflict-files-check', onCheck);
+    };
     if (delegation()) startWatching();
 
     const layout = element('div');
@@ -454,7 +485,7 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
     async function edit(file: string) {
       for (const item of list.querySelectorAll<HTMLElement>('button')) item.setAttribute('aria-current', String(item.dataset.file === file));
       const versions = await invoke<Versions>('read_conflict', { path: repo, file });
-      if (revision !== request) return;
+      if (!viewIsActive()) return;
       shownFile = file;
       shownResult = versions.result;
       handle = renderConflictFile(editor, {
@@ -462,8 +493,10 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
         versions,
         labels: labels as [string, string],
         resolve: result => guard(async () => {
+          if (!viewIsActive()) return;
           await logGit(repo, (result === null ? 'git rm -- ' : 'git add -- ') + JSON.stringify(file), 'resolve_conflict',
             { path: repo, file, expected: versions.result, result });
+          if (!viewIsActive()) return;
           const remaining = state.files.filter(other => other !== file);
           refreshHistory();
           await conflicts(remaining[0]);
@@ -490,7 +523,7 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
 
   let checking = false;
   async function refreshExternalStatus() {
-    if (running || checking || document.hidden) return;
+    if (signal.aborted || running || checking || document.hidden) return;
     checking = true;
     const wasPending = !pending.hidden;
     const checkedRevision = revision;
@@ -511,15 +544,14 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
   }
   const refreshOnFocus = () => void refreshExternalStatus();
   const timer = window.setInterval(refreshOnFocus, 2500);
-  window.addEventListener('focus', refreshOnFocus);
-  document.addEventListener('visibilitychange', refreshOnFocus);
+  window.addEventListener('focus', refreshOnFocus, { signal });
+  document.addEventListener('visibilitychange', refreshOnFocus, { signal });
   const openConflicts = (event: Event) => { void guard(() => conflicts((event as CustomEvent<string | undefined>).detail)); };
-  document.addEventListener('resolve-conflicts', openConflicts);
+  document.addEventListener('resolve-conflicts', openConflicts, { signal });
   stopWatching = () => {
-    document.removeEventListener('resolve-conflicts', openConflicts);
+    lifecycle.abort();
+    stopConflictWatching();
     window.clearInterval(timer);
-    window.removeEventListener('focus', refreshOnFocus);
-    document.removeEventListener('visibilitychange', refreshOnFocus);
   };
 
   refreshCurrent = () => void guard(async () => {

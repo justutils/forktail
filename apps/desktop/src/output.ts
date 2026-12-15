@@ -46,7 +46,7 @@ export async function logGit<T>(path: string, command: string, action: string, a
   try {
     const result = await invoke<T>(action, args);
     const details = result as { status?: string; output?: string } | null;
-    entry.status = details?.status === 'conflict' ? 'Richiede attenzione' : 'Completato';
+    entry.status = details?.status === 'conflict' || details?.status === 'partial' ? 'Richiede attenzione' : 'Completato';
     entry.output = (typeof result === 'string' ? result : details?.output ?? '').slice(0, 24000);
     return result;
   } catch (error) {

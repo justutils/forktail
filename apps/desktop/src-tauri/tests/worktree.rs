@@ -34,22 +34,87 @@ fn staging_one_hunk_leaves_the_other_in_the_worktree() {
     )
     .unwrap();
     let diff = worktree::diff(&path, file, false).unwrap();
-    assert!(stage_hunk(&path, file, "stale", 0).is_err());
-    stage_hunk(&path, file, &diff, 0).unwrap();
+    assert!(stage_hunk(&path, file, &[0; 32], 0).is_err());
+    stage_hunk(&path, file, &diff.snapshot, 0).unwrap();
     assert!(
         worktree::diff(&path, file, true)
             .unwrap()
+            .patch
             .contains("+first")
     );
     assert!(
         worktree::diff(&path, file, false)
             .unwrap()
+            .patch
             .contains("+second")
     );
     let status = changes(&path).unwrap();
     assert_eq!(status.unstaged, [file]);
     assert_eq!(status.staged, [file]);
     fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn staged_rename_lists_both_index_entries_for_unstage() {
+    let fixture = tempfile::tempdir().unwrap();
+    let repo = fixture.path();
+    git(repo, &["init", "-q"]);
+    git(repo, &["config", "user.name", "Test"]);
+    git(repo, &["config", "user.email", "test@example.invalid"]);
+    git(repo, &["config", "status.renames", "true"]);
+    let source = "old name.txt";
+    let target = "new name.txt";
+    fs::write(repo.join(source), "original\n").unwrap();
+    git(repo, &["add", "--", source]);
+    git(repo, &["commit", "-qm", "Base"]);
+    git(repo, &["mv", "--", source, target]);
+
+    let staged = changes(repo).unwrap();
+    assert_eq!(staged.staged, [target, source]);
+    assert_eq!(staged.codes[target], "A ");
+    assert_eq!(staged.codes[source], "D ");
+    for file in staged.staged {
+        action(repo, "unstage", &file).unwrap();
+    }
+    let unstaged = changes(repo).unwrap();
+    assert!(unstaged.staged.is_empty());
+    assert_eq!(unstaged.unstaged, [source]);
+    assert_eq!(unstaged.untracked, [target]);
+}
+
+#[test]
+fn stage_hunk_preserves_non_utf8_bytes_and_rejects_stale_preview() {
+    let fixture = tempfile::tempdir().unwrap();
+    let repo = fixture.path();
+    git(repo, &["init", "-q"]);
+    git(repo, &["config", "user.name", "Test"]);
+    git(repo, &["config", "user.email", "test@example.invalid"]);
+    git(repo, &["config", "apply.whitespace", "fix"]);
+    let file = "legacy.txt";
+    let mut lines: Vec<Vec<u8>> = (0..24).map(|row| format!("row {row}\n").into_bytes()).collect();
+    lines[1] = b"context \xe8\n".to_vec();
+    fs::write(repo.join(file), lines.concat()).unwrap();
+    git(repo, &["add", "--", file]);
+    git(repo, &["commit", "-qm", "Base"]);
+
+    lines[2] = b"first \xe9 \n".to_vec();
+    lines[20] = b"second \xed\n".to_vec();
+    fs::write(repo.join(file), lines.concat()).unwrap();
+    let previous = worktree::diff(repo, file, false).unwrap();
+    assert_eq!(previous.hunks, 2);
+    assert!(previous.patch.contains('\u{fffd}'));
+
+    lines[2] = b"first \xf1 \n".to_vec();
+    fs::write(repo.join(file), lines.concat()).unwrap();
+    assert!(stage_hunk(repo, file, &previous.snapshot, 0).is_err());
+    let current = worktree::diff(repo, file, false).unwrap();
+    stage_hunk(repo, file, &current.snapshot, 0).unwrap();
+
+    let staged = Command::new("git").current_dir(repo).args(["show", ":legacy.txt"]).output().unwrap();
+    assert!(staged.status.success());
+    lines[20] = b"row 20\n".to_vec();
+    assert_eq!(staged.stdout, lines.concat());
+    assert_eq!(worktree::diff(repo, file, false).unwrap().hunks, 1);
 }
 
 #[test]

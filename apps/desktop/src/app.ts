@@ -571,6 +571,7 @@ function renderProjects() {
   if (minimal) {
     projectRevision++;
     activeWorktree = undefined;
+    showChanges(byId('changes'), undefined, () => {});
     showMerge(byId('merge'), undefined, () => {});
     showTerminal(byId('terminal'));
     showCollaboration(byId('collaboration'), byId('pull-requests'));

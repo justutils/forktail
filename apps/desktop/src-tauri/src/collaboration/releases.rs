@@ -31,6 +31,7 @@ struct Asset {
 pub struct ReleasePage {
     releases: Vec<Release>,
     more: bool,
+    next: Option<String>,
 }
 
 const PAGE_SIZE: usize = 20;
@@ -62,14 +63,27 @@ fn gitlab_direct(repo: &Repository, value: &str) -> Option<Url> {
     Some(api)
 }
 
-pub fn releases(repo: &Repository, page: u32) -> Result<ReleasePage, String> {
+pub fn releases(
+    repo: &Repository,
+    page: u32,
+    continuation: Option<&str>,
+) -> Result<ReleasePage, String> {
     if page == 0 || page > 100 {
         return Err("Pagina delle release non valida.".into());
     }
-    let page = page.to_string();
     let limit = PAGE_SIZE.to_string();
     if repo.provider == Provider::Bitbucket {
-        let data = repo.json(&["downloads"], &[("page", &page), ("pagelen", &limit)])?;
+        let endpoint = ["downloads"];
+        let url = match continuation {
+            Some(cursor) => repo.collection_cursor(&endpoint, cursor)?,
+            None if page == 1 => repo.api(&endpoint, &[("pagelen", &limit)]),
+            None => return Err("Pagina successiva dei download non disponibile.".into()),
+        };
+        let data = repo.json_url(&url)?;
+        let next = data["next"]
+            .as_str()
+            .map(|cursor| repo.collection_cursor(&endpoint, cursor).map(|url| url.into()))
+            .transpose()?;
         let rows = data["values"]
             .as_array()
             .ok_or("Elenco dei download non valido.")?;
@@ -94,9 +108,11 @@ pub fn releases(repo: &Repository, page: u32) -> Result<ReleasePage, String> {
                 prerelease: false,
                 assets,
             }],
-            more: data["next"].is_string(),
+            more: next.is_some(),
+            next,
         });
     }
+    let page = page.to_string();
     let data = repo.json(&["releases"], &[("page", &page), ("per_page", &limit)])?;
     let rows = data.as_array().ok_or("Elenco delle release non valido.")?;
     let releases = rows
@@ -105,7 +121,7 @@ pub fn releases(repo: &Repository, page: u32) -> Result<ReleasePage, String> {
         .map(|row| {
             let github = repo.provider == Provider::GitHub;
             let entries = row.pointer(if github { "/assets" } else { "/assets/links" });
-            let assets = entries
+            let mut assets: Vec<_> = entries
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
@@ -133,6 +149,9 @@ pub fn releases(repo: &Repository, page: u32) -> Result<ReleasePage, String> {
                     })
                 })
                 .collect();
+            if !github {
+                assets.extend(gitlab_sources(repo, row));
+            }
             let tag = string(row, "/tag_name");
             let name = string(row, "/name");
             Release {
@@ -155,7 +174,42 @@ pub fn releases(repo: &Repository, page: u32) -> Result<ReleasePage, String> {
     Ok(ReleasePage {
         releases,
         more: rows.len() == PAGE_SIZE,
+        next: None,
     })
+}
+
+fn gitlab_sources(repo: &Repository, release: &Value) -> Vec<Asset> {
+    let commit = string(release, "/commit/id");
+    release
+        .pointer("/assets/sources")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|source| {
+            let format = string(source, "/format");
+            let key = format!("source:{format}:{commit}");
+            gitlab_archive(repo, &key)?;
+            let name = format!("{}-source-{}.{}", repo.name, &commit[..12], format);
+            safe_filename(&name).then_some(Asset {
+                name,
+                key: Some(key),
+                size: None,
+                link: None,
+            })
+        })
+        .collect()
+}
+
+fn gitlab_archive(repo: &Repository, key: &str) -> Option<Url> {
+    let (format, commit) = key.strip_prefix("source:")?.split_once(':')?;
+    if !matches!(format, "zip" | "tar" | "tar.gz" | "tar.bz2")
+        || !matches!(commit.len(), 40 | 64)
+        || !commit.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    let filename = format!("archive.{format}");
+    Some(repo.api(&["repository", &filename], &[("sha", commit)]))
 }
 
 fn safe_filename(name: &str) -> bool {
@@ -181,7 +235,9 @@ pub fn download(
             repo.api(&["releases", "assets", key], &[])
         }
         Provider::Bitbucket if key == name => repo.api(&["downloads", key], &[]),
-        Provider::GitLab => gitlab_direct(repo, key).ok_or("URL del file GitLab non valido.")?,
+        Provider::GitLab => gitlab_archive(repo, key)
+            .or_else(|| gitlab_direct(repo, key))
+            .ok_or("URL del file GitLab non valido.")?,
         _ => return Err("File non valido per questo provider.".into()),
     };
     let destination = directory.join(name);
@@ -278,5 +334,28 @@ mod tests {
         );
         assert!(gitlab_direct(&repo, &direct.replace("/sub/", "/other/")).is_none());
         assert!(gitlab_direct(&repo, &direct.replace("gitlab.com", "example.org")).is_none());
+    }
+
+    #[test]
+    fn bitbucket_downloads_keep_an_opaque_cursor_on_the_downloads_endpoint() {
+        let repo = Repository::parse("origin", "git@bitbucket.org:team/project.git").unwrap();
+        let next = "https://api.bitbucket.org/2.0/repositories/team/project/downloads?ctx=a%2Fb%3D&pagelen=20";
+        assert_eq!(repo.collection_cursor(&["downloads"], next).unwrap().as_str(), next);
+        assert!(repo.collection_cursor(&["refs", "branches"], next).is_err());
+    }
+
+    #[test]
+    fn gitlab_sources_use_the_release_commit_and_repository_api() {
+        let repo = Repository::parse("origin", "git@gitlab.com:group/sub/project.git").unwrap();
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let row = serde_json::json!({
+            "commit": { "id": commit },
+            "assets": { "sources": [{ "format": "tar.gz" }, { "format": "unknown" }] },
+        });
+        let sources = gitlab_sources(&repo, &row);
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].name, "project-source-0123456789ab.tar.gz");
+        let url = gitlab_archive(&repo, sources[0].key.as_deref().unwrap()).unwrap();
+        assert_eq!(url.as_str(), format!("https://gitlab.com/api/v4/projects/group%2Fsub%2Fproject/repository/archive.tar.gz?sha={commit}"));
     }
 }

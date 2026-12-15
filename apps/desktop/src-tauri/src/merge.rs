@@ -78,6 +78,7 @@ pub struct Versions {
     pub current: Option<String>,
     pub incoming: Option<String>,
     pub result: Option<String>,
+    pub marker_size: usize,
 }
 
 pub fn branches(path: &Path) -> Result<Vec<String>, String> {
@@ -196,9 +197,10 @@ pub fn rebase(path: &Path, expected: &MergePreview) -> Result<MergeState, String
     run_operation(
         path,
         &[
+            "-c",
+            "rebase.updateRefs=false",
             "rebase",
             "--no-autostash",
-            "--no-update-refs",
             "--rebase-merges",
             &live.incoming,
         ],
@@ -341,12 +343,61 @@ pub fn versions(path: &Path, file: &str) -> Result<Versions, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error.to_string()),
     };
-    let current = run_git(path, &["show", &format!(":2:{file}")]).ok();
-    let incoming = run_git(path, &["show", &format!(":3:{file}")]).ok();
+    let stages = run_git(path, &["ls-files", "--unmerged", "-z", "--", file])?;
+    let read_stage = |stage: &str| -> Result<Option<String>, String> {
+        let stage_exists = stages.split_terminator('\0').any(|entry| {
+            entry
+                .split_once('\t')
+                .and_then(|(metadata, _)| metadata.rsplit_once(' '))
+                .is_some_and(|(_, number)| number == stage)
+        });
+        if !stage_exists {
+            return Ok(None);
+        }
+        let output = git_output(path, &["show", &format!(":{stage}:{file}")])?;
+        if !output.status.success() {
+            return Err(combined_output(&output));
+        }
+        let text = String::from_utf8(output.stdout)
+            .map_err(|_| "Risolvi il file con codifica diversa da UTF-8 da terminale.")?;
+        if text.contains('\0') {
+            return Err("Risolvi il file binario da terminale.".into());
+        }
+        Ok(Some(text))
+    };
     Ok(Versions {
-        current,
-        incoming,
+        current: read_stage("2")?,
+        incoming: read_stage("3")?,
         result,
+        marker_size: marker_size(path, file)?,
+    })
+}
+
+fn marker_size(path: &Path, file: &str) -> Result<usize, String> {
+    let attributes = run_git(
+        path,
+        &["check-attr", "-z", "conflict-marker-size", "--", file],
+    )?;
+    let size = attributes
+        .split('\0')
+        .nth(2)
+        .and_then(|value| value.parse::<i32>().ok())
+        .filter(|&value| value > 0)
+        .unwrap_or(7);
+    Ok(size as usize)
+}
+
+fn has_conflict_markers(text: &str, size: usize) -> bool {
+    text.lines().any(|line| {
+        let bytes = line.as_bytes();
+        let Some((&marker, _)) = bytes.split_first() else {
+            return false;
+        };
+        matches!(marker, b'<' | b'|' | b'=' | b'>')
+            && bytes
+                .get(..size)
+                .is_some_and(|run| run.iter().all(|&byte| byte == marker))
+            && matches!(bytes.get(size), None | Some(b' '))
     })
 }
 
@@ -366,6 +417,12 @@ pub fn resolve(
         return Err("Il file è cambiato. Riapri il conflitto prima di salvare.".into());
     }
     let output = if let Some(text) = result {
+        if text.contains('\0') {
+            return Err("Risolvi il file binario da terminale.".into());
+        }
+        if has_conflict_markers(text, marker_size(path, file)?) {
+            return Err("Rimuovi i marcatori di conflitto prima di salvare.".into());
+        }
         fs::write(destination, text).map_err(|error| error.to_string())?;
         run_git_write(path, &["add", "--", file])?
     } else {
@@ -395,7 +452,18 @@ pub fn finish(path: &Path, expected: Option<Operation>) -> Result<MergeState, St
         Some(Operation::Rebase) => &["-c", "core.editor=true", "rebase", "--continue"],
         None => return Err("Nessuna operazione in corso.".into()),
     };
-    with_output(path, run_git_write(path, args)?)
+    let result = git_output(path, args)?;
+    let mut next = state(path)?;
+    next.output = combined_output(&result);
+    if result.status.success()
+        || (next.status == MergeStatus::Conflict && next.operation == expected)
+    {
+        Ok(next)
+    } else if next.output.is_empty() {
+        Err(result.status.to_string())
+    } else {
+        Err(next.output)
+    }
 }
 
 pub fn abort(path: &Path, expected: Option<Operation>) -> Result<MergeState, String> {

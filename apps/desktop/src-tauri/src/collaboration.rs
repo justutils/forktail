@@ -221,8 +221,27 @@ impl Repository {
     }
 
     fn json(&self, suffix: &[&str], query: &[(&str, &str)]) -> Result<Value, String> {
-        serde_json::from_str(&self.request("GET", suffix, query, false)?)
+        self.json_url(&self.api(suffix, query))
+    }
+
+    fn json_url(&self, url: &Url) -> Result<Value, String> {
+        serde_json::from_str(&self.request_url("GET", url, false, "application/json", None)?)
             .map_err(|_| "Risposta del provider non valida.".into())
+    }
+
+    fn collection_cursor(&self, endpoint: &[&str], value: &str) -> Result<Url, String> {
+        let invalid = "Pagina successiva del provider non valida.";
+        let next = Url::parse(value).map_err(|_| invalid)?;
+        let expected = self.api(endpoint, &[]);
+        if next.origin() != expected.origin()
+            || next.path() != expected.path()
+            || !next.username().is_empty()
+            || next.password().is_some()
+            || next.fragment().is_some()
+        {
+            return Err(invalid.into());
+        }
+        Ok(next)
     }
 }
 
@@ -1721,10 +1740,28 @@ fn pipeline_target(repo: &Repository) -> String {
 
 pub fn pipeline_branches(path: &Path, remote: &str) -> Result<PipelineBranches, String> {
     let repo = repository(path, remote)?;
-    let references = run_git(path, &["ls-remote", "--heads", "--", remote])?;
-    let branches = references.lines().filter_map(|line| {
-        line.split_once('\t')?.1.strip_prefix("refs/heads/").map(str::to_owned)
-    }).collect();
+    let mut branches = Vec::new();
+    if repo.provider == Provider::Bitbucket {
+        let endpoint = ["refs", "branches"];
+        let mut url = repo.api(&endpoint, &[("pagelen", "100")]);
+        for _ in 0..100 {
+            let data = repo.json_url(&url)?;
+            let rows = data["values"].as_array().ok_or("Elenco dei branch non valido.")?;
+            branches.extend(rows.iter().filter_map(|row| row["name"].as_str().map(str::to_owned)));
+            let Some(next) = data["next"].as_str() else { break };
+            url = repo.collection_cursor(&endpoint, next)?;
+        }
+    } else {
+        let endpoint: &[&str] = if repo.provider == Provider::GitHub { &["branches"] } else { &["repository", "branches"] };
+        for page in 1..=100 {
+            let data = repo.json(endpoint, &[("per_page", "100"), ("page", &page.to_string())])?;
+            let rows = data.as_array().ok_or("Elenco dei branch non valido.")?;
+            branches.extend(rows.iter().filter_map(|row| row["name"].as_str().map(str::to_owned)));
+            if rows.len() < 100 { break }
+        }
+    }
+    branches.sort();
+    branches.dedup();
     Ok(PipelineBranches { target: pipeline_target(&repo), branches })
 }
 

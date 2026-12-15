@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 type Asset = { name: string; size: number | null; key: string | null; link: string | null };
 type Release = { title: string; tag: string; date: string; notes: string; prerelease: boolean; assets: Asset[] };
-type Page = { releases: Release[]; more: boolean };
+type Page = { releases: Release[]; more: boolean; next: string | null };
 
 export function showReleases(path: string, remote: string, bitbucket: boolean) {
   const dialog = node('dialog');
@@ -21,6 +21,7 @@ export function showReleases(path: string, remote: string, bitbucket: boolean) {
   document.body.append(dialog);
 
   let page = 1;
+  let continuation: string | null = null;
   let loading = false;
   let count = 0;
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
@@ -32,7 +33,7 @@ export function showReleases(path: string, remote: string, bitbucket: boolean) {
     loading = more.disabled = true;
     status.textContent = 'Caricamento…';
     try {
-      const result = await invoke<Page>('collaboration_releases', { path, remote, page });
+      const result = await invoke<Page>('collaboration_releases', { path, remote, page, continuation });
       if (!dialog.open) return;
       for (const release of result.releases) {
         if (bitbucket) {
@@ -43,8 +44,10 @@ export function showReleases(path: string, remote: string, bitbucket: boolean) {
           count++;
         }
       }
-      more.hidden = !result.more;
+      more.hidden = !result.more || page >= 100;
+      more.textContent = 'Carica altre';
       status.textContent = count ? '' : bitbucket ? 'Nessun file pubblicato.' : 'Nessuna release pubblicata.';
+      continuation = result.next;
       page++;
     } catch (error) {
       status.textContent = String(error);

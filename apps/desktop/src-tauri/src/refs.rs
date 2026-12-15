@@ -62,8 +62,14 @@ pub struct BranchInfo {
     pub current: bool,
     /// Commits of the branch that no other branch or tag contains.
     pub unique_commits: usize,
-    /// Remote branch matching this one (`origin/name`), if any.
-    pub remote: Option<String>,
+    /// Remote branch matching this one (`origin/name`), with its previewed tip.
+    pub remote: Option<RemoteBranch>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct RemoteBranch {
+    pub name: String,
+    pub sha: String,
 }
 
 /// Remote branch for `name`: its upstream if set, otherwise `origin/name` when it exists.
@@ -94,40 +100,101 @@ pub fn branch_info(path: &Path, name: &str) -> Result<BranchInfo, String> {
     args.extend(others.iter().map(String::as_str));
     args.push("--");
     let unique_commits = run_git(path, &args)?.trim().parse().unwrap_or(0);
-    Ok(BranchInfo { name: name.to_owned(), current, unique_commits, remote: remote_of(path, name) })
+    let remote = remote_of(path, name).and_then(|name| {
+        remote_tip(path, &name).ok().map(|sha| RemoteBranch { name, sha })
+    });
+    Ok(BranchInfo { name: name.to_owned(), current, unique_commits, remote })
 }
 
-/// Deletes a local branch. Unmerged branches need `force`; the tip is kept in
-/// Recovery either way. With `remote`, the matching remote branch is deleted too.
-pub fn delete_branch(path: &Path, name: &str, force: bool, remote: bool) -> Result<String, String> {
-    let info = branch_info(path, name)?;
-    if info.current {
+#[derive(Debug, serde::Serialize)]
+pub struct BranchDeletion {
+    pub status: &'static str,
+    pub output: String,
+}
+
+/// Deletes the local branch and, if requested, attempts to delete the confirmed remote tip.
+pub fn delete_branch(
+    path: &Path,
+    name: &str,
+    force: bool,
+    remote: Option<&RemoteBranch>,
+) -> Result<BranchDeletion, String> {
+    check_branch_name(path, name)?;
+    let reference = format!("refs/heads/{name}");
+    if run_git(path, &["symbolic-ref", "--quiet", "HEAD"]).is_ok_and(|head| head.trim() == reference) {
         return Err("Non puoi eliminare il branch corrente: passa prima a un altro branch.".into());
     }
-    let remote_branch = if remote { Some(info.remote.clone().ok_or("Questo branch non esiste sul remoto.")?) } else { None };
-    let sha = run_git(path, &["rev-parse", "--verify", &format!("refs/heads/{name}")])?;
+    let remote_branch = if let Some(remote) = remote {
+        if remote_of(path, name).as_deref() != Some(remote.name.as_str()) {
+            return Err("Il branch remoto associato è cambiato. Riapri la conferma.".into());
+        }
+        let (server, reference) = prepare_remote_delete(path, &remote.name, &remote.sha)?;
+        Some((remote, server, reference))
+    } else {
+        None
+    };
+    let sha = run_git(path, &["rev-parse", "--verify", &reference])?;
     crate::recovery::save(path, "delete-branch", sha.trim())?;
     let mut output = run_git_write(path, &["branch", if force { "-D" } else { "-d" }, "--", name])?;
-    if let Some(remote_branch) = remote_branch {
-        output.push('\n');
-        output.push_str(&delete_remote_branch(path, &remote_branch)?);
+    if let Some((remote, server, reference)) = remote_branch {
+        match push_remote_delete(path, server, &reference, &remote.sha) {
+            Ok(remote_output) => {
+                output.push('\n');
+                output.push_str(&remote_output);
+            }
+            Err(error) => return Ok(BranchDeletion {
+                status: "partial",
+                output: format!("Il branch locale «{name}» è stato eliminato. Git non ha confermato l’eliminazione del branch remoto «{}».\n\n{output}\n{error}", remote.name),
+            }),
+        }
     }
-    Ok(output)
+    Ok(BranchDeletion { status: "completed", output })
 }
 
-/// Deletes `remote/branch` on the server (`git push remote --delete branch`).
-pub fn delete_remote_branch(path: &Path, remote_branch: &str) -> Result<String, String> {
-    if remote_branch.starts_with('-') || !exists(path, &format!("refs/remotes/{remote_branch}")) {
-        return Err("Branch remoto non disponibile.".into());
+fn remote_tip(path: &Path, remote_branch: &str) -> Result<String, String> {
+    run_git(path, &["show-ref", "--hash", "--verify", &format!("refs/remotes/{remote_branch}")])
+        .map(|sha| sha.trim().to_owned())
+        .map_err(|_| "Branch remoto non disponibile.".into())
+}
+
+fn prepare_remote_delete<'a>(
+    path: &Path,
+    remote_branch: &'a str,
+    expected: &str,
+) -> Result<(&'a str, String), String> {
+    check_sha(expected)?;
+    if remote_tip(path, remote_branch)? != expected {
+        return Err("Il branch remoto è cambiato. Aggiorna la cronologia e riapri la conferma.".into());
     }
     let (remote, branch) = remote_branch.split_once('/').ok_or("Branch remoto non valido.")?;
-    if !run_git(path, &["remote"])?.lines().any(|name| name == remote) {
+    if remote.starts_with('-') || !run_git(path, &["remote"])?.lines().any(|name| name == remote) {
         return Err("Remoto non configurato.".into());
     }
-    if let Ok(sha) = run_git(path, &["rev-parse", "--verify", &format!("refs/remotes/{remote_branch}")]) {
-        crate::recovery::save(path, "delete-remote-branch", sha.trim())?;
-    }
-    run_git_write(path, &["push", remote, "--delete", "--", branch])
+    let reference = format!("refs/heads/{branch}");
+    run_git(path, &["check-ref-format", &reference]).map_err(|_| "Branch remoto non valido.")?;
+    Ok((remote, reference))
+}
+
+fn push_remote_delete(path: &Path, remote: &str, reference: &str, expected: &str) -> Result<String, String> {
+    crate::recovery::save(path, "delete-remote-branch", expected)?;
+    let lease = format!("--force-with-lease={reference}:{expected}");
+    let deletion = format!(":{reference}");
+    run_git_write(path, &[
+        "push", "--no-follow-tags", "--recurse-submodules=no", &lease, "--", remote, &deletion,
+    ])
+    .map_err(|error| {
+        if error.contains("(stale info)") {
+            format!("Il branch sul remoto è cambiato. Esegui un fetch e riapri la conferma.\n\n{error}")
+        } else {
+            error
+        }
+    })
+}
+
+/// Deletes `remote/branch` on the server only at the confirmed tip.
+pub fn delete_remote_branch(path: &Path, remote_branch: &str, expected: &str) -> Result<String, String> {
+    let (remote, reference) = prepare_remote_delete(path, remote_branch, expected)?;
+    push_remote_delete(path, remote, &reference, expected)
 }
 
 pub fn delete_tag(path: &Path, name: &str) -> Result<String, String> {

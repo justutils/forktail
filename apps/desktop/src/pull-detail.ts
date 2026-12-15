@@ -1,8 +1,8 @@
-import { invoke } from '@tauri-apps/api/core';
 import { statusKind, statusLabels } from './ci-model';
 import { renderPatch } from './diff';
 import { pullReview } from './pull-review';
 import { pullOverview } from './pull-overview';
+import { providerRead } from './provider-read';
 
 type Section = 'commits' | 'files' | 'checks';
 type Entry = {
@@ -52,7 +52,7 @@ function demo(section: Section, sha: string): Page {
   return { rows: rows[section], more: false, next: null };
 }
 
-export function pullDetail(context: PullContext, onMerged: (message: string) => void): HTMLElement {
+export function pullDetail(context: PullContext, onMerged: (message: string) => void) {
   const host = node('section', '', 'pull-detail');
   const nav = node('div', '', 'ci-modes pull-tabs');
   const list = node('div', '', 'pull-entries');
@@ -64,7 +64,6 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
   patch.hidden = true;
   const more = control('Carica altri risultati', () => void load());
   more.hidden = true;
-  host.append(pullOverview(context, () => review), nav, scope, status, list, more, patch);
   const buttons = new Map<Section, HTMLButtonElement>();
   let section: Section = 'commits';
   let page = 1;
@@ -72,6 +71,7 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
   let continuation: string | null = null;
   let revision = 0;
   let patchRevision = 0;
+  let loading = false;
   let rawDiff: Promise<string> | undefined;
   const args = { path: context.path, remote: context.remote, pull: context.pull };
 
@@ -80,12 +80,14 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
     buttons.set(key, button);
     nav.append(button);
   }
-  const review = pullReview(context, onMerged);
+  const review = pullReview(context, onMerged, () => overview.refresh());
   review.host.hidden = true;
-  host.append(review.host);
+  const overview = pullOverview(context, () => review);
+  host.append(overview.host, nav, scope, status, list, more, patch, review.host);
   const discussion = control('Discussione', () => {
     revision++;
     patchRevision++;
+    loading = false;
     for (const button of buttons.values()) button.setAttribute('aria-pressed', 'false');
     discussion.setAttribute('aria-pressed', 'true');
     for (const panel of [scope, status, list, more, patch]) panel.hidden = true;
@@ -95,7 +97,19 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
   discussion.setAttribute('aria-pressed', 'false');
   nav.append(discussion);
   select('commits');
-  return host;
+  return {
+    host,
+    refresh(sha: string, target: string | undefined, force: boolean) {
+      const newHead = context.sha !== sha;
+      const changed = newHead || context.target !== target;
+      context.sha = sha;
+      context.target = target;
+      if (changed || force) overview.refresh();
+      if (review.host.hidden) {
+        if (newHead || (force && section === 'checks' && !loading)) select(section, commit);
+      } else if (force) review.refresh();
+    },
+  };
 
   function select(key: Section, sha: string | null = null) {
     section = key;
@@ -110,6 +124,7 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
     continuation = null;
     revision++;
     patchRevision++;
+    loading = false;
     for (const [name, button] of buttons) button.setAttribute('aria-pressed', String(name === key));
     list.replaceChildren();
     patch.hidden = true;
@@ -119,6 +134,8 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
   }
 
   async function load() {
+    if (loading) return;
+    loading = true;
     const request = ++revision;
     const selected = section;
     more.disabled = true;
@@ -126,7 +143,7 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
     try {
       const result = await (context.provider === 'demo'
         ? Promise.resolve(demo(selected, context.sha))
-        : invoke<Page>('collaboration_pull_details', { ...args, sha: context.sha, section: selected, page, continuation, commit }));
+        : providerRead<Page>('collaboration_pull_details', { ...args, sha: context.sha, section: selected, page, continuation, commit }));
       if (request !== revision || !host.isConnected) return;
       list.append(...result.rows.map(row => render(row, selected)));
       status.textContent = result.warning ?? (list.childElementCount ? '' : 'Nessun risultato in questa sezione.');
@@ -141,7 +158,7 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
       more.hidden = false;
       return;
     } finally {
-      if (request === revision) more.disabled = false;
+      if (request === revision) loading = more.disabled = false;
     }
     more.textContent = 'Carica altri risultati';
   }
@@ -177,11 +194,13 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
     try {
       let content = row.patch;
       if (!content && context.provider === 'bitbucket') {
-        rawDiff ??= invoke<string>('collaboration_pull_diff', { ...args, commit }).catch(error => {
-          rawDiff = undefined;
+        const diff = rawDiff ??= providerRead<string>('collaboration_pull_diff', { ...args, commit });
+        try {
+          content = findPatch(await diff, row.name, row.previous_path);
+        } catch (error) {
+          if (rawDiff === diff) rawDiff = undefined;
           throw error;
-        });
-        content = findPatch(await rawDiff, row.name, row.previous_path);
+        }
       }
       if (request !== patchRevision || !host.isConnected) return;
       if (!content) {

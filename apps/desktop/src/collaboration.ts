@@ -9,6 +9,7 @@ import { setTabBadge } from './tab-badges';
 import { askForm } from './context-menu';
 import { showStartPipeline } from './start-pipeline';
 import { showReleases } from './releases';
+import { providerRead } from './provider-read';
 import {
   duration, formatDuration, isActive, parseLog, stages, statusKind, statusLabels,
   type CiItem, type StatusKind,
@@ -82,16 +83,23 @@ let selectMode: ((mode: CollaborationMode) => void) | undefined;
 let filterCommit: ((sha: string) => void) | undefined;
 let stopPolling = () => {};
 const pullRefreshMs = 60_000;
-const pullCache = new Map<string, { expires: number; rows: Promise<Item[]> }>();
+const pullCache = new Map<string, { expires: number; pending: boolean; rows: Promise<Item[]> }>();
 
 function openPullRows(path: string, remote: string, force: boolean) {
   const key = JSON.stringify([path, remote]);
   const cached = pullCache.get(key);
-  if (cached && !force && cached.expires > Date.now()) return cached.rows;
-  const rows = invoke<Item[]>('collaboration_pulls', { path, remote });
-  pullCache.set(key, { expires: Date.now() + pullRefreshMs, rows });
-  if (pullCache.size > 64) pullCache.delete(pullCache.keys().next().value!);
-  return rows;
+  if (cached && (cached.pending || (!force && cached.expires > Date.now()))) return cached.rows;
+  const entry = { expires: 0, pending: true, rows: invoke<Item[]>('collaboration_pulls', { path, remote }) };
+  pullCache.set(key, entry);
+  void entry.rows.then(() => {
+    entry.expires = Date.now() + pullRefreshMs;
+    entry.pending = false;
+    if (pullCache.size > 64) {
+      const old = [...pullCache].find(([name, value]) => name !== key && !value.pending);
+      if (old) pullCache.delete(old[0]);
+    }
+  }, () => pullCache.delete(key));
+  return entry.rows;
 }
 
 export function showCommitRuns(sha: string) {
@@ -121,7 +129,7 @@ export function showCollaboration(
   const sidebar = node('aside', '', 'ci-runs');
   const header = node('div', '', 'ci-runs-header');
   const heading = node('strong', 'Pipeline');
-  const refresh = refreshButton('Aggiorna', () => void load(false, true));
+  const refresh = refreshButton('Aggiorna', () => void refreshView());
   header.append(heading, refresh);
   const remote = node('select');
   remote.setAttribute('aria-label', 'Remoto per CI e pull request');
@@ -141,14 +149,15 @@ export function showCollaboration(
     const remoteName = remote.value;
     const provider = remotes.find(entry => entry.remote === remoteName)?.provider;
     if (!provider) return;
-    showStartPipeline(repo, remoteName, provider, () => {
-      if (disposed || remoteName !== remote.value || mode !== 'runs') return;
-      commit = undefined;
-      void load(false, true).then(() => {
-        if (!disposed && remoteName === remote.value && mode === 'runs') {
-          message.textContent = 'Richiesta di avvio inviata al provider.';
-        }
-      });
+    const startedIn = revision;
+    const known = new Set(rows.map(row => row.id));
+    showStartPipeline(repo, remoteName, provider, (branch, sentAt) => {
+      if (disposed) return;
+      pipelineStarts.set(remoteName, { branch, sentAt, until: Date.now() + 60_000, known });
+      if (remoteName !== remote.value || mode !== 'runs') return;
+      if (startedIn === revision) setCommit(undefined);
+      showStartStatus();
+      void refreshView(true);
     });
   });
   start.hidden = true;
@@ -157,7 +166,9 @@ export function showCollaboration(
     if (provider) showReleases(repo, remote.value, provider === 'bitbucket');
   });
   releases.hidden = true;
-  sidebar.append(header, remote, create, start, releases, filter, message, list);
+  const startStatus = node('p', '', 'ci-message');
+  startStatus.setAttribute('role', 'status');
+  sidebar.append(header, remote, create, start, releases, filter, startStatus, message, list);
   const detail = node('section', '', 'ci-detail');
   detail.append(node('p', 'Seleziona una pipeline per vederne stage e job.', 'empty-state'));
   section.append(sidebar, detail);
@@ -173,42 +184,72 @@ export function showCollaboration(
   let rememberedPull: string | undefined;
   let commit: string | undefined;
   let revision = 0;
+  let remoteRevision = 0;
   let detailRevision = 0;
   let selected: string | undefined;
   let rows: Item[] = [];
-  let refreshDetail: (() => Promise<void>) | undefined;
-  // Declared before the first badge refresh, which reads it.
+  let listSignature: string | undefined;
+  let refreshDetail: ((force?: boolean) => Promise<void>) | undefined;
+  let refreshSelectedPull: ((pull: Item, force: boolean) => void) | undefined;
+  let pollDetail = false;
+  let listLoad: Promise<void> | undefined;
+  let visitedRevision = -1;
+  let pullBadgeLoad: Promise<void> | undefined;
+  let pipelineBadgeLoad: Promise<void> | undefined;
+  let createdPull: string | undefined;
+  let polling: number | undefined;
+  const pipelineStarts = new Map<string, { branch: string; sentAt: number; until: number; known: Set<string>; visible?: true }>();
   let lastPipeline: StatusKind | 'running' | undefined;
   let pipelineChecked = 0;
 
-  remote.onchange = () => {
+  remote.onchange = () => changeRemote();
+
+  function changeRemote(loadList = true) {
     localStorage.setItem(key, remote.value);
-    selected = undefined;
+    remoteRevision++;
     rememberedPull = undefined;
-    create.hidden = true;
-    detailRevision++;
-    refreshDetail = undefined;
-    rows = [];
-    list.replaceChildren();
-    detail.replaceChildren(node('p', mode === 'pulls' ? 'Seleziona una pull request.' : 'Seleziona una pipeline.', 'empty-state'));
+    resetView();
     setTabBadge('pulls', null);
     setTabBadge('delivery', null);
+    pullBadgeLoad = pipelineBadgeLoad = undefined;
+    lastPipeline = undefined;
     pipelineChecked = 0;
     void refreshPullBadge();
-    void load();
-  };
+    void refreshPipelineBadge();
+    if (loadList) void load();
+  }
+
+  function resetView() {
+    revision++;
+    detailRevision++;
+    refreshDetail = undefined;
+    refreshSelectedPull = undefined;
+    pollDetail = false;
+    listLoad = undefined;
+    createdPull = undefined;
+    selected = undefined;
+    rows = [];
+    listSignature = undefined;
+    create.hidden = true;
+    start.hidden = releases.hidden = true;
+    message.textContent = '';
+    list.replaceChildren();
+    detail.replaceChildren(node('p', mode === 'pulls' ? 'Seleziona una pull request.' : 'Seleziona una pipeline.', 'empty-state'));
+    renderFilter();
+    showStartStatus();
+  }
+
+  function setCommit(next: string | undefined) {
+    if (commit === next) return;
+    commit = next;
+    resetView();
+  }
 
   function moveView(next: CollaborationMode) {
     if (mode === next) return;
     mode = next;
     commit = undefined;
-    detailRevision++;
-    refreshDetail = undefined;
-    selected = undefined;
-    rows = [];
-    create.hidden = true;
-    list.replaceChildren();
-    detail.replaceChildren(node('p', mode === 'pulls' ? 'Seleziona una pull request.' : 'Seleziona una pipeline.', 'empty-state'));
+    resetView();
     heading.textContent = mode === 'pulls' ? 'Pull request' : 'Pipeline';
     (mode === 'pulls' ? pullHost : host).append(section);
   }
@@ -220,56 +261,82 @@ export function showCollaboration(
   };
   filterCommit = sha => {
     moveView('runs');
-    commit = sha;
+    setCommit(sha);
     void load();
     section.scrollIntoView({ block: 'nearest' });
   };
 
   // Pipelines load only when their view becomes visible.
   const observer = new IntersectionObserver(entries => {
-    if (entries.some(entry => entry.isIntersecting) && !revision) void load();
+    if (!disposed && entries.some(entry => entry.isIntersecting) && visitedRevision !== revision) void load();
   });
   observer.observe(section);
 
-  const timer = window.setInterval(() => {
-    if (!section.isConnected) { stopPolling(); return; }
+  const timer = window.setInterval(async () => {
+    if (!section.isConnected) { dispose(); return; }
     if (document.hidden) return;
     void refreshPullBadge();
     void refreshPipelineBadge();
-    if (!section.offsetParent || !loaded) return;
-    if (rows.some(row => isActive(statusKind(row.status)))) void load(true);
-    void refreshDetail?.();
+    if (!section.offsetParent || !loaded || mode !== 'runs' || polling === revision) return;
+    const currentRevision = revision;
+    const started = pipelineStarts.get(remote.value);
+    const waitingForStart = started && !started.visible && Date.now() < started.until;
+    polling = currentRevision;
+    try {
+      if (waitingForStart && commit) await checkStartedRun();
+      if (currentRevision !== revision || disposed) return;
+      if (pollDetail || rows.some(row => isActive(statusKind(row.status))) || (waitingForStart && !commit)) {
+        await load(true);
+      }
+      if (currentRevision === revision && !disposed) {
+        if (pollDetail) await refreshDetail?.();
+        showStartStatus();
+      }
+    } finally { if (polling === currentRevision) polling = undefined; }
   }, pollEvery);
   // Pull requests created or changed elsewhere in the app (e.g. from the history menu): refresh the badge
   // and the list right away, and go to the new pull request.
   const onPullsChanged = (event: Event) => {
-    const detail = (event as CustomEvent<{ path: string; created?: string }>).detail;
-    if (disposed || detail?.path !== repo) return;
-    void refreshPullBadge(true);
-    if (detail.created) {
-      openView?.('pulls');
-      selectMode?.('pulls');
-      void load(false, true, detail.created);
+    const change = (event as CustomEvent<{ path: string; remote?: string; created?: string }>).detail;
+    if (disposed || change?.path !== repo) return;
+    if (change.created) {
+      void loadRemotes().then(() => {
+        if (disposed || (change.remote && !remotes.some(entry => entry.remote === change.remote))) return;
+        moveView('pulls');
+        if (change.remote && change.remote !== remote.value) {
+          remote.value = change.remote;
+          changeRemote(false);
+        }
+        openView?.('pulls');
+        void load(false, true, change.created);
+      }).catch(() => {});
     } else if (mode === 'pulls') void load(true, true);
+    else void refreshPullBadge(true);
   };
   document.addEventListener('pull-requests-changed', onPullsChanged);
   // A push or commit can start a new pipeline: look again soon after any Git operation on this repository.
   let afterOperation = 0;
   const onOperation = (event: Event) => {
     if (disposed || (event as CustomEvent<string>).detail !== repo) return;
+    pipelineChecked = 0;
     window.clearTimeout(afterOperation);
-    afterOperation = window.setTimeout(() => void refreshPipelineBadge(true), 4000);
+    afterOperation = window.setTimeout(() => {
+      if (section.offsetParent && loaded && mode === 'runs') void refreshView(true);
+      else void refreshPipelineBadge(true);
+    }, 4000);
   };
   document.addEventListener('git-operation', onOperation);
   // Back on the window after a while away: pull requests and pipelines may have changed meanwhile.
   const onFocus = () => {
     if (disposed) return;
-    void refreshPullBadge(true);
-    void refreshPipelineBadge(true);
-    if (section.offsetParent && loaded) void load(true, true);
+    if (section.offsetParent && loaded) void refreshView(true);
+    else {
+      void refreshPullBadge();
+      void refreshPipelineBadge();
+    }
   };
   window.addEventListener('focus', onFocus);
-  stopPolling = () => {
+  function dispose() {
     window.removeEventListener('focus', onFocus);
     window.clearTimeout(afterOperation);
     document.removeEventListener('git-operation', onOperation);
@@ -277,7 +344,8 @@ export function showCollaboration(
     window.clearInterval(timer);
     observer.disconnect();
     document.removeEventListener('pull-requests-changed', onPullsChanged);
-  };
+  }
+  stopPolling = dispose;
   void refreshPullBadge();
   void refreshPipelineBadge(true);
 
@@ -307,35 +375,65 @@ export function showCollaboration(
     return openPullRows(repo, remoteName, force);
   }
 
-  async function refreshPullBadge(force = false) {
+  function runRows(remoteName: string, sha?: string): Promise<Item[]> {
+    if (remoteName === demoRemote && demoCommit) return Promise.resolve(demoRows(demoCommit));
+    return providerRead<Item[]>('collaboration_runs', { path: repo, remote: remoteName, commit: sha });
+  }
+
+  function refreshPullBadge(force = false) {
+    if (pullBadgeLoad) return pullBadgeLoad;
+    const request = readPullBadge(force);
+    pullBadgeLoad = request;
+    void request.then(() => { if (pullBadgeLoad === request) pullBadgeLoad = undefined; });
+    return request;
+  }
+
+  async function readPullBadge(force: boolean) {
+    const generation = remoteRevision;
     try {
       await loadRemotes();
       const remoteName = remote.value;
-      if (disposed || !remoteName) return;
+      if (disposed || generation !== remoteRevision || !remoteName) return;
       const pulls = await pullRows(remoteName, force);
-      if (disposed || remoteName !== remote.value) return;
-      const label = pulls.length >= 30 ? '30+' : String(pulls.length);
-      setTabBadge('pulls', pulls.length ? { kind: 'count', text: label, title: pulls.length === 1 ? '1 pull request aperta' : label + ' pull request aperte' } : null);
+      if (!disposed && generation === remoteRevision) showPullBadge(pulls);
     } catch {
       // Authentication and provider errors remain available in the pull request view.
     }
   }
 
+  function showPullBadge(pulls: Item[]) {
+    const label = pulls.length >= 30 ? '30+' : String(pulls.length);
+    setTabBadge('pulls', pulls.length ? { kind: 'count', text: label, title: pulls.length === 1 ? '1 pull request aperta' : label + ' pull request aperte' } : null);
+  }
+
   /** Outcome of the latest pipeline on the current branch, shown on the Pipeline tab. */
-  async function refreshPipelineBadge(force = false) {
+  function refreshPipelineBadge(force = false) {
+    if (pipelineBadgeLoad) return pipelineBadgeLoad;
     const wait = lastPipeline === 'running' ? 20_000 : 60_000;
     if (!force && Date.now() - pipelineChecked < wait) return;
-    pipelineChecked = Date.now();
+    const request = readPipelineBadge();
+    pipelineBadgeLoad = request;
+    void request.then(() => {
+      if (pipelineBadgeLoad !== request) return;
+      pipelineBadgeLoad = undefined;
+      pipelineChecked = Date.now();
+    });
+    return request;
+  }
+
+  async function readPipelineBadge() {
+    const generation = remoteRevision;
     try {
       await loadRemotes();
       const remoteName = remote.value;
-      if (disposed || !remoteName || remoteName === demoRemote) return;
-      const [status, runs, pulls] = await Promise.all([
-        invoke<{ branch: string | null }>('read_sync_status', { path: repo }),
-        invoke<Item[]>('collaboration_runs', { path: repo, remote: remoteName }),
+      if (disposed || generation !== remoteRevision || !remoteName || remoteName === demoRemote) return;
+      const [runs, pulls] = await Promise.all([
+        runRows(remoteName),
         pullRows(remoteName).catch(() => [] as Item[]),
       ]);
-      if (disposed || remoteName !== remote.value) return;
+      if (disposed || generation !== remoteRevision) return;
+      const status = await providerRead<{ branch: string | null }>('read_sync_status', { path: repo });
+      if (disposed || generation !== remoteRevision) return;
       // Branches that matter: the current one and the open pull requests aimed at it.
       const branches = new Set<string>();
       if (status.branch) branches.add(status.branch);
@@ -359,20 +457,88 @@ export function showCollaboration(
     }
   }
 
-  async function load(quiet = false, force = false, created?: string) {
-    const request = ++revision;
-    if (mode !== 'pulls') create.hidden = true;
-    if (mode !== 'runs') start.hidden = releases.hidden = true;
+  function showStartStatus() {
+    const started = mode === 'runs' ? pipelineStarts.get(remote.value) : undefined;
+    const text = !started ? ''
+      : started.visible ? 'Nuova esecuzione visibile per il branch ' + started.branch + '.'
+      : Date.now() < started.until ? 'Richiesta di avvio inviata al provider. In attesa dell’esecuzione…'
+      : 'Richiesta di avvio inviata al provider. L’esecuzione non è ancora visibile.';
+    if (startStatus.textContent !== text) startStatus.textContent = text;
+    startStatus.hidden = !started;
+  }
+
+  function observeStartedRun(remoteName: string, runs: Item[]) {
+    const started = pipelineStarts.get(remoteName);
+    if (!started || started.visible) return;
+    const run = runs.find(row => row.branch === started.branch && !started.known.has(row.id)
+      && Date.parse(row.created_at ?? '') >= started.sentAt);
+    if (run) started.visible = true;
+    return run;
+  }
+
+  async function checkStartedRun() {
+    const request = revision;
+    const remoteName = remote.value;
+    try {
+      const runs = await runRows(remoteName);
+      if (!disposed && request === revision) {
+        observeStartedRun(remoteName, runs);
+        showStartStatus();
+      }
+    } catch {
+      // The next poll can retry. Continue showing the provider acknowledgement.
+    }
+  }
+
+  function load(quiet = false, force = false, created?: string): Promise<void> {
+    if (created) createdPull = created;
+    if (listLoad) {
+      if (created) {
+        const request = revision;
+        return listLoad.then(() => {
+          if (!disposed && request === revision && createdPull === created) return load(quiet, true);
+        });
+      }
+      return listLoad;
+    }
+    visitedRevision = revision;
+    const task = readList(quiet, force);
+    listLoad = task;
+    void task.then(() => { if (listLoad === task) listLoad = undefined; });
+    return task;
+  }
+
+  async function refreshView(quiet = false) {
+    const request = revision;
+    if (mode === 'runs') {
+      void refreshPullBadge();
+      void refreshPipelineBadge(true);
+      if (commit && pipelineStarts.has(remote.value)) void checkStartedRun();
+    }
+    await load(quiet, true);
+    if (disposed || request !== revision) return;
+    if (mode === 'runs' && (!quiet || pollDetail)) await refreshDetail?.(!quiet);
+    if (mode === 'pulls' && !quiet) {
+      const pull = rows.find(row => row.id === selected);
+      if (pull) refreshSelectedPull?.(pull, true);
+    }
+  }
+
+  function renderFilter() {
     filter.replaceChildren();
     if (commit) {
       const chip = node('span', 'Commit ' + commit.slice(0, 8), 'filter-chip');
-      const clear = button('', () => { commit = undefined; void load(); });
+      const clear = button('', () => { setCommit(undefined); void load(); });
       clear.append(icon('close'));
       clear.setAttribute('aria-label', 'Mostra tutte le pipeline');
       chip.prepend(icon('commit'));
       chip.append(clear);
       filter.append(chip);
     }
+  }
+
+  async function readList(quiet: boolean, force: boolean) {
+    const request = revision;
     if (!quiet) message.textContent = 'Caricamento…';
     try {
       await loadRemotes();
@@ -387,41 +553,46 @@ export function showCollaboration(
         list.replaceChildren();
         return;
       }
-      if (force && mode === 'runs') void refreshPullBadge(true);
-      const next = mode === 'pulls'
-        ? await pullRows(remote.value, force)
-        : remote.value === demoRemote && demoCommit
-          ? demoRows(demoCommit)
-          : await invoke<Item[]>('collaboration_runs', { path: repo, remote: remote.value, commit });
-      if (mode === 'pulls') void refreshPullBadge();
-      if (request !== revision) return;
+      const next = await (mode === 'pulls' ? pullRows(remote.value, force) : runRows(remote.value, commit));
+      if (disposed || request !== revision) return;
+      if (mode === 'pulls') showPullBadge(next);
+      const newRun = mode === 'runs' && !commit ? observeStartedRun(remote.value, next) : undefined;
+      showStartStatus();
       rows = next;
       message.textContent = rows.length ? '' : mode === 'runs' ? 'Nessuna esecuzione trovata.' : 'Nessuna pull request aperta.';
       renderList();
-      if (!quiet && mode === 'runs' && rows.length && !rows.some(row => row.id === selected)) void showRun(rows[0]);
-      if (created) {
-        const pull = rows.find(row => row.id === created);
-        if (pull) showPull(pull);
-        message.textContent = 'Pull request #' + created + ' creata.';
+      if (mode === 'runs' && rows.length && !rows.some(row => row.id === selected) && (!quiet || newRun)) void showRun(newRun ?? rows[0]);
+      if (createdPull) {
+        const pull = rows.find(row => row.id === createdPull);
+        if (pull) {
+          showPull(pull);
+          message.textContent = 'Pull request #' + createdPull + ' creata.';
+          createdPull = undefined;
+        } else message.textContent = 'Pull request #' + createdPull + ' creata. In attesa che compaia nell’elenco.';
       } else if (mode === 'pulls' && !selected && rememberedPull) {
         const pull = rows.find(row => row.id === rememberedPull);
         if (pull) showPull(pull);
-      } else if (force && mode === 'pulls' && selected) {
+      } else if (mode === 'pulls' && selected) {
         const pull = rows.find(row => row.id === selected);
-        if (pull) showPull(pull);
+        if (pull) refreshSelectedPull?.(pull, false);
         else {
           selected = undefined;
+          detailRevision++;
+          refreshSelectedPull = undefined;
           detail.replaceChildren(node('p', 'La pull request non è più nell’elenco delle PR aperte.', 'empty-state'));
         }
       }
     } catch (reason) {
-      if (request === revision) message.textContent = created
-        ? 'Pull request #' + created + ' creata. Aggiornamento elenco non riuscito: ' + String(reason)
+      if (!disposed && request === revision) message.textContent = createdPull
+        ? 'Pull request #' + createdPull + ' creata. Aggiornamento elenco non riuscito: ' + String(reason)
         : String(reason);
     }
   }
 
   function renderList() {
+    const signature = JSON.stringify(rows);
+    if (signature === listSignature) return;
+    listSignature = signature;
     list.replaceChildren(...rows.map(row => {
       const kind = statusKind(row.status);
       const card = node('button', '', 'ci-run');
@@ -465,57 +636,81 @@ export function showCollaboration(
   }
 
   function showPull(pull: Item) {
+    if (selected === pull.id && refreshSelectedPull) return;
     select(pull.id);
     rememberedPull = pull.id;
     refreshDetail = undefined;
-    detailRevision++;
-    const head = node('div', '', 'ci-detail-header');
-    const title = node('div');
-    title.append(node('h2', pull.name));
-    const meta = node('div', '', 'ci-detail-meta');
-    meta.append(node('span', '#' + pull.id), node('span', pull.status));
-    if (pull.branch) {
-      const ref = node('span');
-      ref.append(icon('branch'), pull.branch + (pull.target_branch ? ' → ' + pull.target_branch : ''));
-      meta.append(ref);
-    }
-    if (pull.author) meta.append(node('span', pull.author));
-    title.append(meta);
-    head.append(title);
-    const actions = node('div', '', 'ci-detail-actions');
-    const link = openLink(pull.web_url, 'Apri sul provider');
-    if (pull.commit?.length >= 12) {
-      actions.append(button('Pipeline del commit', () => {
-        openView?.('delivery');
-        filterCommit?.(pull.commit);
-      }));
-    }
-    if (link) actions.append(link);
-    if (actions.childElementCount) head.append(actions);
+    const request = ++detailRevision;
+    const renderHeader = (pull: Item) => {
+      const head = node('div', '', 'ci-detail-header');
+      const title = node('div');
+      title.append(node('h2', pull.name));
+      const meta = node('div', '', 'ci-detail-meta');
+      meta.append(node('span', '#' + pull.id), node('span', pull.status));
+      if (pull.branch) {
+        const ref = node('span');
+        ref.append(icon('branch'), pull.branch + (pull.target_branch ? ' → ' + pull.target_branch : ''));
+        meta.append(ref);
+      }
+      if (pull.author) meta.append(node('span', pull.author));
+      title.append(meta);
+      head.append(title);
+      const actions = node('div', '', 'ci-detail-actions');
+      const link = openLink(pull.web_url, 'Apri sul provider');
+      if (pull.commit?.length >= 12) {
+        actions.append(button('Pipeline del commit', () => {
+          openView?.('delivery');
+          filterCommit?.(pull.commit);
+        }));
+      }
+      if (link) actions.append(link);
+      if (actions.childElementCount) head.append(actions);
+      return head;
+    };
+    let head = renderHeader(pull);
     detail.replaceChildren(head);
     const provider = remote.value === demoRemote ? 'demo' : remotes.find(entry => entry.remote === remote.value)?.provider;
+    let panel: ReturnType<typeof pullDetail> | undefined;
     if (provider && provider !== 'git_lab') {
       const remoteName = remote.value;
-      detail.append(pullDetail({
+      panel = pullDetail({
         path: repo, remote: remoteName, pull: pull.id, sha: pull.commit, provider, target: pull.target_branch,
       }, message => {
-        if (disposed || remoteName !== remote.value || mode !== 'pulls' || selected !== pull.id) return;
+        if (disposed || request !== detailRevision) return;
         selected = undefined;
         rememberedPull = undefined;
+        refreshSelectedPull = undefined;
+        detailRevision++;
         detail.replaceChildren(node('p', message, 'empty-state'));
         void load(false, true);
-      }));
+      });
+      detail.append(panel.host);
     }
+    let displayed = pull;
+    refreshSelectedPull = (next, force) => {
+      if (next.name !== displayed.name || next.status !== displayed.status || next.author !== displayed.author
+        || next.branch !== displayed.branch || next.target_branch !== displayed.target_branch
+        || next.web_url !== displayed.web_url || next.commit !== displayed.commit) {
+        const replacement = renderHeader(next);
+        head.replaceWith(replacement);
+        head = replacement;
+      }
+      displayed = next;
+      panel?.refresh(next.commit, next.target_branch, force);
+    };
   }
 
   async function showRun(run: Item) {
+    if (selected === run.id && refreshDetail) return;
     select(run.id);
     const request = ++detailRevision;
+    const currentDetail = () => !disposed && request === detailRevision;
     const args = { path: repo, remote: remote.value, run: run.id };
     const demo = args.remote === demoRemote;
     const provider = remotes.find(entry => entry.remote === args.remote)?.provider;
     const expanded = new Set<string>();
-    const logs = new Map<string, HTMLElement>();
+    type Log = { target: HTMLElement; active?: boolean; task?: Promise<void>; text?: string };
+    const logs = new Map<string, Log>();
 
     const head = node('div', '', 'ci-detail-header');
     const title = node('div');
@@ -534,6 +729,12 @@ export function showCollaboration(
     actionStatus.setAttribute('role', 'status');
     let controlling = false;
     let pending: { status: string; until: number } | undefined;
+    let detailLoad: Promise<void> | undefined;
+    let knownJobs: Item[] = [];
+    let wasActive = isActive(statusKind(run.status));
+    let artifactsRequested = false;
+    refreshDetail = refresh;
+    pollDetail = wasActive;
     detail.replaceChildren(head, actionStatus, facts, stageTitle, stageRow, node('h3', 'Job', 'ci-section-title'), status, jobsBox, artifacts);
 
     function control(label: string, action: string, description: string, blocked?: string) {
@@ -547,7 +748,7 @@ export function showCollaboration(
           confirm: danger ? 'Ferma pipeline' : 'Riesegui',
           danger,
         });
-        if (!confirmation || controlling || request !== detailRevision) return;
+        if (!confirmation || controlling || pending || !currentDetail()) return;
         const previous = rows.find(row => row.id === run.id)?.status ?? run.status;
         controlling = true;
         for (const action of actions.querySelectorAll('button')) action.disabled = true;
@@ -562,10 +763,13 @@ export function showCollaboration(
           controlling = false;
           for (const action of actions.querySelectorAll('button')) action.disabled = !!pending || action.dataset.blocked === 'true';
         }
-        if (request !== detailRevision) return;
+        if (!currentDetail()) return;
+        pollDetail = true;
         actionStatus.textContent = 'Richiesta inviata al provider. Lo stato si aggiorna quando il provider la elabora.';
+        await listLoad;
+        if (!currentDetail()) return;
         await load(true, true);
-        if (request === detailRevision) await refresh(true);
+        if (currentDetail()) await refresh();
       })(), danger ? 'danger' : '');
       control.dataset.blocked = String(!!blocked);
       control.disabled = controlling || !!pending || !!blocked;
@@ -668,25 +872,43 @@ export function showCollaboration(
           link.setAttribute('aria-label', 'Apri ' + job.name + ' sul provider');
           toggle.after(link);
         }
-        let log = logs.get(job.id);
         if (expanded.has(job.id)) {
-          if (!log) { log = node('div', '', 'ci-terminal'); logs.set(job.id, log); void loadLog(job, log); }
-          row.append(log);
+          let log = logs.get(job.id);
+          if (!log) { log = { target: node('div', '', 'ci-terminal') }; logs.set(job.id, log); }
+          row.append(log.target);
         }
         toggle.onclick = () => {
           if (expanded.has(job.id)) expanded.delete(job.id); else expanded.add(job.id);
           renderJobs(jobs);
+          if (expanded.has(job.id)) updateLog(job, false);
         };
         return row;
       }));
       if (!ordered.length) jobsBox.append(node('p', 'Nessun job disponibile.', 'ci-message'));
     }
 
-    async function loadLog(job: Item, target: HTMLElement, quiet = false) {
+    function updateLog(job: Item, poll: boolean) {
+      const log = logs.get(job.id);
+      if (!log || !expanded.has(job.id)) return;
+      const active = isActive(statusKind(job.status));
+      const final = log.active === true && !active;
+      if (log.task) {
+        if (final) void log.task.then(() => { if (currentDetail()) updateLog(job, false); });
+        return;
+      }
+      if (log.active !== undefined && !final && !(poll && active)) return;
+      const quiet = log.active !== undefined;
+      log.active = active;
+      log.task = loadLog(job, log, quiet).finally(() => { log.task = undefined; });
+    }
+
+    async function loadLog(job: Item, log: Log, quiet: boolean) {
+      const target = log.target;
       if (!quiet) target.replaceChildren(node('span', 'Caricamento del log…', 'ci-log-note'));
       try {
-        const text = demo ? demoLog(run.commit) : await invoke<string>('collaboration_logs', { ...args, job: job.id });
-        if (request !== detailRevision) return;
+        const text = demo ? demoLog(run.commit) : await providerRead<string>('collaboration_logs', { ...args, job: job.id });
+        if (!currentDetail() || log.text === text) return;
+        log.text = text;
         const stick = target.scrollTop + target.clientHeight >= target.scrollHeight - 8;
         target.replaceChildren(...parseLog(text || 'Log vuoto.').map(line => {
           const row = node('div', '', 'ci-log-line');
@@ -703,19 +925,26 @@ export function showCollaboration(
         }));
         if (stick || !quiet) target.scrollTop = target.scrollHeight;
       } catch (reason) {
-        if (request === detailRevision) target.replaceChildren(node('span', String(reason), 'ci-log-note'));
+        if (currentDetail() && log.text === undefined) target.replaceChildren(node('span', String(reason), 'ci-log-note'));
       }
     }
 
-    async function refresh(quiet = false) {
+    function refresh(force = false) {
+      if (!currentDetail()) return Promise.resolve();
+      if (detailLoad) return detailLoad;
+      const task = readDetail(force);
+      detailLoad = task;
+      void task.then(() => { if (detailLoad === task) detailLoad = undefined; });
+      return task;
+    }
+
+    async function readDetail(force: boolean) {
+      const [jobResult] = await Promise.allSettled([demo ? demoJobs(run.commit) : providerRead<Item[]>('collaboration_jobs', args)]);
+      if (!currentDetail()) return;
       const current = rows.find(row => row.id === run.id) ?? run;
-      const [jobResult, artifactResult] = await Promise.allSettled([
-        demo ? demoJobs(run.commit) : invoke<Item[]>('collaboration_jobs', args),
-        quiet ? Promise.resolve(null) : demo ? [demoItem('1', 'demo-build.zip', 'disponibile · demo', run.commit)] : invoke<Item[]>('collaboration_artifacts', args),
-      ]);
-      if (request !== detailRevision) return;
       status.textContent = '';
-      const jobs = jobResult.status === 'fulfilled' ? jobResult.value : [];
+      if (jobResult.status === 'fulfilled') knownJobs = jobResult.value;
+      const jobs = knownJobs;
       if (pending && current.status !== pending.status) {
         pending = undefined;
         actionStatus.textContent = 'Stato aggiornato dal provider.';
@@ -727,17 +956,19 @@ export function showCollaboration(
       renderHeader(current, jobs);
       renderStages(jobs);
       renderJobs(jobs);
-      for (const job of jobs) {
-        const log = logs.get(job.id);
-        if (quiet && log && expanded.has(job.id) && isActive(statusKind(job.status))) void loadLog(job, log, true);
-      }
-      if (artifactResult.status === 'fulfilled' && artifactResult.value) renderArtifacts(artifactResult.value);
-      else if (artifactResult.status === 'rejected') artifacts.replaceChildren(node('p', 'Artefatti: ' + String(artifactResult.reason), 'ci-message'));
+      for (const job of jobs) updateLog(job, true);
       const active = isActive(statusKind(current.status)) || jobs.some(job => isActive(statusKind(job.status)));
-      refreshDetail = pending ? async () => {
-        await load(true);
-        if (request === detailRevision) await refresh(true);
-      } : active ? () => refresh(true) : undefined;
+      pollDetail = active || !!pending || controlling;
+      const fetchArtifacts = force || !artifactsRequested || (wasActive && !active);
+      wasActive = active;
+      if (!fetchArtifacts) return;
+      artifactsRequested = true;
+      try {
+        const items = demo ? [demoItem('1', 'demo-build.zip', 'disponibile · demo', run.commit)] : await providerRead<Item[]>('collaboration_artifacts', args);
+        if (currentDetail()) renderArtifacts(items);
+      } catch (reason) {
+        if (currentDetail()) artifacts.replaceChildren(node('p', 'Artefatti: ' + String(reason), 'ci-message'));
+      }
     }
 
     function renderArtifacts(items: Item[]) {

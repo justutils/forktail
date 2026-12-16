@@ -290,7 +290,42 @@ fn provider_error_message(data: &Value) -> String {
     }).unwrap_or_default()
 }
 
+/// Registered projects that were never cloned have this prefix followed by the repository's https URL.
+pub const REMOTE_PREFIX: &str = "remote:";
+
+/// The repository of a project registered without a clone; `None` for a folder.
+pub fn remote_project(path: &Path) -> Option<Repository> {
+    let url = path.to_str()?.strip_prefix(REMOTE_PREFIX)?;
+    if !url.starts_with("https://") {
+        return None;
+    }
+    Repository::parse("origin", url)
+}
+
+/// The path that registers `url` without cloning it, in one canonical form, and its repository.
+pub fn remote_path(url: &str) -> Option<(std::path::PathBuf, Repository)> {
+    if !url.trim().starts_with("https://") {
+        return None;
+    }
+    let repo = Repository::parse("origin", url)?;
+    let path = format!("{REMOTE_PREFIX}https://{}", pipeline_target(&repo));
+    Some((path.into(), repo))
+}
+
+/// Whether `name` is a valid branch name. Runs outside any repository, so it also serves remote projects.
+fn valid_branch(name: &str) -> bool {
+    !name.starts_with('-')
+        && Command::new("git")
+            .args(["check-ref-format", &format!("refs/heads/{name}")])
+            .stdin(Stdio::null())
+            .output()
+            .is_ok_and(|output| output.status.success())
+}
+
 pub fn remotes(path: &Path) -> Result<Vec<Repository>, String> {
+    if let Some(repo) = remote_project(path) {
+        return Ok(vec![repo]);
+    }
     let names = run_git(path, &["remote"])?;
     Ok(names
         .lines()
@@ -302,6 +337,9 @@ pub fn remotes(path: &Path) -> Result<Vec<Repository>, String> {
 }
 
 pub fn repository(path: &Path, name: &str) -> Result<Repository, String> {
+    if let Some(repo) = remote_project(path) {
+        return Ok(repo);
+    }
     run_git(path, &["remote", "get-url", "--", name])
         .ok()
         .and_then(|url| Repository::parse(name, &url))
@@ -890,9 +928,7 @@ fn pull_draft(
 ) -> Result<PullDraft, String> {
     let source = match source {
         Some(name) => {
-            if name.starts_with('-')
-                || run_git(path, &["check-ref-format", &format!("refs/heads/{name}")]).is_err()
-            {
+            if !valid_branch(name) {
                 return Err("Nome del branch sorgente non valido.".into());
             }
             name.to_owned()
@@ -1195,6 +1231,10 @@ pub fn pull_merge_preview(
 }
 
 fn deletable_source(path: &Path, repo: &Repository, current: &Value) -> Option<String> {
+    // Without a clone there is no Git remote to delete the branch with.
+    if remote_project(path).is_some() {
+        return None;
+    }
     let (source_ref, source_repo, target_ref, default) = match repo.provider {
         Provider::GitHub => (
             "/head/ref",
@@ -1841,8 +1881,9 @@ pub fn start_pipeline(path: &Path, remote: &str, request: PipelineStart) -> Resu
     if pipeline_target(&repo) != request.target {
         return Err("Il remoto è cambiato. Controlla la destinazione prima di avviare.".into());
     }
-    run_git(path, &["check-ref-format", &format!("refs/heads/{}", request.branch)])
-        .map_err(|_| "Branch non valido.")?;
+    if !valid_branch(&request.branch) {
+        return Err("Branch non valido.".into());
+    }
     if request.parameters.len() > 25
         || request.parameters.iter().any(|(key, value)| {
             key.is_empty() || key.len() > 100 || value.to_string().len() > 8192
@@ -1910,6 +1951,25 @@ pub fn control_run(repo: &Repository, run: &str, action: &str) -> Result<(), Str
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn remote_projects_resolve_without_git() {
+        let path = Path::new("remote:https://github.com/me/app.git");
+        let repo = remote_project(path).unwrap();
+        assert_eq!((repo.provider, repo.owner.as_str(), repo.name.as_str(), repo.remote.as_str()), (Provider::GitHub, "me", "app", "origin"));
+        assert!(remote_project(Path::new("/home/me/app")).is_none());
+        assert!(remote_project(Path::new("remote:https://example.com/me/app")).is_none());
+        let listed = remotes(path).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "app");
+        assert_eq!(repository(path, "upstream").unwrap().remote, "origin");
+        let nested = remote_project(Path::new("remote:https://gitlab.com/group/sub/tool")).unwrap();
+        assert_eq!(nested.owner, "group/sub");
+        assert!(valid_branch("feature/x"));
+        assert!(!valid_branch("bad..name"));
+        assert!(!valid_branch("-x"));
+        assert!(deletable_source(path, &repo, &serde_json::json!({})).is_none());
+    }
+
     #[test]
     fn github_self_approval_requires_matching_account_ids() {
         let pull = serde_json::json!({ "user": { "id": 42 } });

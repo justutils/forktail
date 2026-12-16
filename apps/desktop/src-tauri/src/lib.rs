@@ -81,6 +81,15 @@ fn import_repositories(
 }
 
 #[tauri::command]
+fn add_remote_repositories(
+    state: tauri::State<'_, Registry>,
+    urls: Vec<String>,
+    group: String,
+) -> Result<Vec<Project>, String> {
+    projects::add_remote_projects(&state.0.lock().map_err(|error| error.to_string())?, urls, &group)
+}
+
+#[tauri::command]
 fn relocate_project(
     state: tauri::State<'_, Registry>,
     path: PathBuf,
@@ -988,6 +997,9 @@ fn remove_project(
 
 #[tauri::command]
 async fn demo_ci_commit(path: PathBuf) -> Result<Option<String>, String> {
+    if collaboration::remote_project(&path).is_some() {
+        return Ok(None);
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let output = Command::new("git")
             .args(["config", "--local", "--get", "progressive-delivery.demo-ci-commit"])
@@ -1263,6 +1275,7 @@ pub fn run() {
             import_repositories,
             move_project,
             relocate_project,
+            add_remote_repositories,
             reorder_projects,
             clone_repository,
             list_provider_repositories,

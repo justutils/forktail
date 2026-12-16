@@ -47,8 +47,37 @@ pub(crate) fn detect_provider(path: &Path) -> &'static str {
 }
 
 /// Folders that are gone or no longer a Git repository. They stay registered: a disk may come back.
+/// Repositories registered without a clone have no folder and are never missing.
 pub fn missing(paths: Vec<PathBuf>) -> Vec<PathBuf> {
-    paths.into_iter().filter(|path| !path.join(".git").exists()).collect()
+    paths
+        .into_iter()
+        .filter(|path| crate::collaboration::remote_project(path).is_none() && !path.join(".git").exists())
+        .collect()
+}
+
+/// Registers provider repositories without cloning them. `urls` are their https addresses.
+pub fn add_remote_projects(store: &Path, urls: Vec<String>, group: &str) -> Result<Vec<Project>, String> {
+    use crate::collaboration::Provider;
+
+    let mut projects = list_projects(store)?;
+    for url in urls {
+        let (path, repo) = crate::collaboration::remote_path(&url)
+            .ok_or_else(|| format!("Indirizzo non valido: {url}"))?;
+        let known = projects
+            .iter()
+            .any(|project| project.path.to_string_lossy().eq_ignore_ascii_case(&path.to_string_lossy()));
+        if known {
+            continue;
+        }
+        let provider = match repo.provider {
+            Provider::GitHub => "GitHub",
+            Provider::Bitbucket => "Bitbucket",
+            Provider::GitLab => "GitLab",
+        };
+        projects.push(Project { path, name: repo.name, provider: provider.into(), group: group.trim().into() });
+    }
+    persist(store, &projects)?;
+    Ok(projects)
 }
 
 pub fn refresh_providers(mut projects: Vec<Project>) -> Vec<Project> {

@@ -35,7 +35,7 @@ function field(label: string, ...controls: Node[]) {
  * Dialog listing the repositories of a connected account, to clone and register several at once.
  * `onImported` receives the new project list and the first folder added, once, when something was imported.
  */
-export function showProviderImport<P>(groups: string[], openSettings: () => void, onImported: (projects: P[], first: string) => void) {
+export function showProviderImport<P extends { path: string }>(groups: string[], openSettings: () => void, onImported: (projects: P[], first: string) => void) {
   const dialog = element('dialog', 'prompt-dialog provider-import');
   const body = element('div', 'import-body');
   dialog.append(element('h2', '', 'Importa da un provider'), body);
@@ -118,8 +118,10 @@ export function showProviderImport<P>(groups: string[], openSettings: () => void
       else dialog.close();
     });
     const confirm = button('Clona e importa', () => void run(), 'primary');
+    const follow = button('Aggiungi come remoti', () => void addRemote());
+    follow.title = 'Registra i repository senza clonarli: pull request, pipeline e release tramite le API del provider.';
     const footer = element('div', 'dialog-footer');
-    footer.append(cancel, confirm);
+    footer.append(cancel, follow, confirm);
 
     function visible() {
       const needle = search.value.trim().toLowerCase();
@@ -130,6 +132,8 @@ export function showProviderImport<P>(groups: string[], openSettings: () => void
     function update() {
       confirm.textContent = chosen.size ? `Clona e importa ${chosen.size}` : 'Clona e importa';
       confirm.disabled = busy || !chosen.size || !destination.value.trim();
+      follow.textContent = chosen.size ? `Aggiungi ${chosen.size} come remoti` : 'Aggiungi come remoti';
+      follow.disabled = busy || !chosen.size;
       for (const control of [provider, destination, browse, group, protocol]) control.disabled = busy;
     }
 
@@ -218,6 +222,32 @@ export function showProviderImport<P>(groups: string[], openSettings: () => void
       cancel.disabled = false;
       cancel.textContent = 'Chiudi';
       message.textContent = failed ? (failed === 1 ? '1 repository non importato: ' : failed + ' repository non importati: ') + 'il motivo è nella sua riga.' : '';
+      update();
+      draw();
+    }
+
+    /** Registers the chosen repositories without cloning them. */
+    async function addRemote() {
+      if (busy) return;
+      const queue = entries.filter(entry => chosen.has(entry.full_name));
+      busy = true;
+      message.textContent = '';
+      update();
+      try {
+        const projects = await invoke<P[]>('add_remote_repositories', { urls: queue.map(entry => entry.https_url), group: group.value });
+        const tail = '/' + queue[0].full_name.toLowerCase();
+        const added = projects.find(project => project.path.startsWith('remote:') && project.path.toLowerCase().endsWith(tail));
+        if (added) result = { projects, first: result?.first ?? added.path };
+        for (const entry of queue) {
+          entry.imported = true;
+          chosen.delete(entry.full_name);
+          outcomes.set(entry.full_name, { text: '☁ Aggiunto come remoto', kind: 'done' });
+        }
+      } catch (error) {
+        message.textContent = String(error);
+      }
+      busy = false;
+      cancel.textContent = 'Chiudi';
       update();
       draw();
     }

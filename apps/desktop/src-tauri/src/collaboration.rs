@@ -312,6 +312,13 @@ pub fn remote_path(url: &str) -> Option<(std::path::PathBuf, Repository)> {
     Some((path.into(), repo))
 }
 
+/// The address to clone `repo` with, over SSH or HTTPS.
+pub fn clone_url(repo: &Repository, ssh: bool) -> String {
+    let target = pipeline_target(repo);
+    let (host, path) = target.split_once('/').expect("host and path");
+    if ssh { format!("git@{host}:{path}.git") } else { format!("https://{target}.git") }
+}
+
 /// Whether `name` is a valid branch name. Runs outside any repository, so it also serves remote projects.
 fn valid_branch(name: &str) -> bool {
     !name.starts_with('-')
@@ -1968,6 +1975,8 @@ mod tests {
         assert!(!valid_branch("bad..name"));
         assert!(!valid_branch("-x"));
         assert!(deletable_source(path, &repo, &serde_json::json!({})).is_none());
+        assert_eq!(clone_url(&repo, true), "git@github.com:me/app.git");
+        assert_eq!(clone_url(&nested, false), "https://gitlab.com/group/sub/tool.git");
     }
 
     #[test]

@@ -3,6 +3,7 @@ import { mascotPose } from './mascot';
 import { selectAll, selectedPaths } from './import-selection';
 import { planDrop, type Scan } from './drop-model';
 import { showProviderImport } from './provider-import';
+import { isRemotePath, providerKey, remoteUrl } from './remote-project';
 import { acceptDroppedFolders } from './drop-folder';
 import { showHistory } from './graph';
 import { agentSessions, selectAgent, showTerminal, type AgentSession } from './terminal';
@@ -313,6 +314,19 @@ document.addEventListener('merge-status', event => {
 });
 const collapsed = new Set<string>(JSON.parse(localStorage.getItem('collapsed-project-groups') ?? '[]'));
 
+/** Provider mark with a cloud in the top right corner: the repository is registered without a clone. */
+function remoteIcon(provider: string): HTMLElement {
+  const badge = providerIcon(provider);
+  badge.classList.add('remote');
+  const cloud = document.createElement('span');
+  cloud.className = 'cloud-badge';
+  cloud.append(icon('cloud'));
+  badge.append(cloud);
+  badge.setAttribute('aria-label', provider + ', remoto, non clonato');
+  badge.title = provider + ' · Remoto, non clonato';
+  return badge;
+}
+
 function providerIcon(provider: string, showName = false): HTMLElement {
   const badge = document.createElement('span');
   badge.className = 'provider';
@@ -411,6 +425,95 @@ function missingMark() {
 }
 
 /** Takes the place of the repository views, or gives it back when `project` is undefined. */
+/**
+ * A repository registered without a clone: only pull requests, pipelines and releases, through the provider's API.
+ * The banner offers the clone, which turns the entry into a local repository in the same group and place.
+ */
+function showRemote(project: Project | undefined) {
+  const host = byId('remote-project');
+  host.hidden = !project;
+  host.replaceChildren();
+  const views = byId('workspace-views');
+  views.classList.toggle('remote', !!project);
+  if (!project) return;
+  const url = remoteUrl(project.path) ?? '';
+  const key = providerKey(project.provider);
+  byId('path').textContent = url;
+  views.hidden = false;
+  showCollaboration(byId('collaboration'), byId('pull-requests'), project.path, view => showWorkspaceView(view));
+  showWorkspaceView(workspaceView === 'delivery' ? 'delivery' : 'pulls');
+
+  const text = document.createElement('p');
+  text.append(remoteIcon(project.provider), ` Remoto, non clonato. Pull request, pipeline e release passano dalle API di ${project.provider}.`);
+  const account = document.createElement('p');
+  account.className = 'remote-account';
+  account.hidden = true;
+  const folder = document.createElement('input');
+  folder.placeholder = 'Cartella di destinazione';
+  folder.spellcheck = false;
+  folder.setAttribute('aria-label', 'Cartella in cui clonare');
+  folder.value = (key && localStorage.getItem('provider-import:folder:' + key)) ?? '';
+  const protocol = document.createElement('select');
+  protocol.setAttribute('aria-label', 'Clona con');
+  protocol.append(new Option('SSH', 'ssh'), new Option('HTTPS', 'https'));
+  protocol.value = localStorage.getItem('provider-import:protocol') === 'https' ? 'https' : 'ssh';
+  const message = document.createElement('p');
+  message.className = 'remote-error';
+  message.setAttribute('role', 'alert');
+  const browse = document.createElement('button');
+  browse.type = 'button';
+  browse.textContent = 'Sfoglia…';
+  browse.onclick = () => void invoke<string | null>('choose_folder').then(chosen => {
+    if (chosen) { folder.value = chosen; update(); }
+  }).catch(error => { message.textContent = String(error); });
+  const clone = document.createElement('button');
+  clone.type = 'button';
+  clone.className = 'primary';
+  clone.textContent = 'Clona per lavorarci in locale';
+  const update = () => { clone.disabled = !folder.value.trim(); };
+  folder.oninput = update;
+  update();
+  clone.onclick = async () => {
+    const target = folder.value.trim();
+    message.textContent = '';
+    for (const control of [clone, browse, folder, protocol]) control.disabled = true;
+    clone.textContent = 'Clonazione…';
+    try {
+      const [entries, found] = await invoke<[Project[], string]>('clone_remote_project', { path: project.path, folder: target, ssh: protocol.value === 'ssh' });
+      if (key) localStorage.setItem('provider-import:folder:' + key, target);
+      localStorage.setItem('provider-import:protocol', protocol.value);
+      projects = entries;
+      if (active === project.path) {
+        active = found;
+        localStorage.setItem('active-project', found);
+      }
+      showWorkspaceView(settings().openView);
+      renderProjects();
+    } catch (error) {
+      message.textContent = String(error);
+      for (const control of [browse, folder, protocol]) control.disabled = false;
+      clone.textContent = 'Clona per lavorarci in locale';
+      update();
+    }
+  };
+  const actions = document.createElement('div');
+  actions.className = 'remote-actions';
+  actions.append(folder, browse, protocol, clone);
+  host.append(text, account, actions, message);
+
+  void invoke<{ accounts: { provider: string; source: string | null }[] }>('read_accounts').then(({ accounts }) => {
+    if (!host.isConnected || active !== project.path) return;
+    if (accounts.some(entry => entry.provider === key && entry.source)) return;
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.textContent = 'Apri Impostazioni';
+    open.onclick = () => document.dispatchEvent(new CustomEvent('open-settings', { detail: 'account' }));
+    account.replaceChildren(`Account ${project.provider} non collegato: senza token non si leggono pull request e pipeline. `, open);
+    account.hidden = false;
+    host.classList.add('offline');
+  }).catch(() => {});
+}
+
 function showMissing(project: Project | undefined) {
   const host = byId('missing-folder');
   host.hidden = !project;
@@ -575,7 +678,7 @@ function renderProjects() {
     showMerge(byId('merge'), undefined, () => {});
     showTerminal(byId('terminal'));
     showCollaboration(byId('collaboration'), byId('pull-requests'));
-    showMinimal(minimalHost, projects, {
+    showMinimal(minimalHost, projects.filter(project => !isRemotePath(project.path)), {
       missing,
       clone: () => showDialog('clone'),
       import: () => showDialog('scan'),
@@ -641,13 +744,17 @@ function renderSidebar() {
       name.className = 'project-name';
       name.textContent = project.name;
       const gone = missing.has(project.path);
+      const cloud = isRemotePath(project.path);
       row.classList.toggle('missing', gone);
+      row.classList.toggle('remote', cloud);
+      if (cloud) row.dataset.provider = providerKey(project.provider) ?? '';
       const sync = document.createElement('span');
       sync.className = 'sync-badge';
-      if (!gone) sync.dataset.syncFor = project.path;
+      if (!gone && !cloud) sync.dataset.syncFor = project.path;
       sync.hidden = true;
-      button.append(gone ? missingMark() : providerIcon(project.provider), name);
-      button.title = project.name + '\n' + project.path + (gone ? '\nCartella non disponibile' : '');
+      button.append(gone ? missingMark() : cloud ? remoteIcon(project.provider) : providerIcon(project.provider), name);
+      button.title = cloud ? project.name + '\n' + remoteUrl(project.path) + '\nRemoto, non clonato'
+        : project.name + '\n' + project.path + (gone ? '\nCartella non disponibile' : '');
       button.onclick = () => {
         if (active !== project.path || submodulePath) showWorkspaceView(settings().openView);
         submodulePath = undefined;
@@ -676,7 +783,8 @@ function renderSidebar() {
       const remove = document.createElement('button');
       remove.textContent = 'Rimuovi dall’elenco…';
       remove.onclick = async () => {
-        if (!window.confirm('Rimuovere «' + project.name + '» dall’elenco?' + (gone ? '' : ' I file resteranno nella cartella.'))) return;
+        const kept = cloud ? ' Il repository resta sul provider.' : gone ? '' : ' I file resteranno nella cartella.';
+        if (!window.confirm('Rimuovere «' + project.name + '» dall’elenco?' + kept)) return;
         menu.open = false;
         remove.disabled = true;
         try {
@@ -688,6 +796,7 @@ function renderSidebar() {
         }
       };
       reveal.disabled = gone;
+      reveal.hidden = cloud;
       options.append(reveal, move, remove);
       menu.append(trigger, options);
       const badge = document.createElement('button');
@@ -710,7 +819,7 @@ function renderSidebar() {
       agentBadges.className = 'agent-badges';
       agentBadges.dataset.agentsFor = project.path;
       sync.onclick = () => button.click();
-      row.append(button, ...(gone ? [] : [agentBadges, sync, badge]), menu);
+      row.append(button, ...(gone || cloud ? [] : [agentBadges, sync, badge]), menu);
       const children = document.createElement('details');
       children.className = 'submodule-tree';
       children.dataset.submodulesFor = project.path;
@@ -733,17 +842,36 @@ function renderSidebar() {
         repoToggle.setAttribute('aria-label', (children.open ? 'Nascondi' : 'Mostra') + ' i submodule di ' + project.name);
       };
       const rootList = submoduleLists.get(savedTree);
-      if (rootList === undefined && !gone) loadNestedSubmodules(savedTree);
+      if (rootList === undefined && !gone && !cloud) loadNestedSubmodules(savedTree);
       details.append(row, children);
       row.dataset.path = project.path;
       dragToReorder(row, button, repositoryTargets, (target, after) =>
         void saveMove(project.path, target.closest<HTMLElement>('details[data-group]')!.dataset.group!, target.dataset.path, after));
-      if (!gone) renderSubmoduleTree(children, savedTree, rootList ?? []);
+      if (!gone && !cloud) renderSubmoduleTree(children, savedTree, rootList ?? []);
     }
     nav.append(details);
   }
   updateAgents();
   void refreshSyncBadges();
+  void markOfflineRemotes();
+}
+
+/** Dims the remote repositories whose provider account is not connected: without a token nothing can be read. */
+async function markOfflineRemotes() {
+  const rows = byId('projects').querySelectorAll<HTMLElement>('.project-row.remote');
+  if (!rows.length) return;
+  try {
+    const { accounts } = await invoke<{ accounts: { provider: string; source: string | null }[] }>('read_accounts');
+    const connected = new Set(accounts.filter(entry => entry.source).map(entry => entry.provider));
+    for (const row of rows) {
+      const offline = !connected.has(row.dataset.provider ?? '');
+      row.classList.toggle('offline', offline);
+      const button = row.querySelector<HTMLElement>('.project');
+      if (button && offline && !button.title.endsWith('Account non collegato')) button.title += '\nAccount non collegato';
+    }
+  } catch {
+    // The banner of the repository explains the problem when it is opened.
+  }
 }
 
 /** Opens the active project: worktrees and views, or the explanation if its folder is gone. */
@@ -755,7 +883,9 @@ function showRepository() {
   renderWorkspace();
   const gone = !!project && missing.has(project.path);
   showMissing(gone ? project : undefined);
-  if (!project || gone) return;
+  const cloud = !!project && isRemotePath(project.path);
+  showRemote(cloud ? project : undefined);
+  if (!project || gone || cloud) return;
   const root = project.path;
   if (submodulePath && submoduleParents.get(submodulePath)?.root !== root) submodulePath = undefined;
   const key = 'active-worktree:' + root;
@@ -887,6 +1017,8 @@ for (const change of ['remotes-changed', 'accounts-changed']) {
     if (JSON.stringify(result) !== JSON.stringify(projects)) {
       projects = result;
       renderProjects();
+    } else if (!minimal && isRemotePath(active)) {
+      showRepository();
     } else if (!minimal && activeWorktree) {
       showCollaboration(byId('collaboration'), byId('pull-requests'), activeWorktree, view => showWorkspaceView(view));
     }
@@ -912,6 +1044,7 @@ window.setInterval(() => { if (!document.hidden) void refreshSyncBadges(); }, 30
 
 function renderWorkspace(path?: string) {
   activeWorktree = path;
+  byId('workspace-views').classList.remove('remote');
   if (path) void refreshSyncBadges();
   showOutput(path);
   showRecovery(byId('recovery'), path, refreshWorkspace);
@@ -1192,7 +1325,7 @@ void invoke<Project[]>('list_projects').then(async result => {
   missing = await findMissing().catch(() => new Set<string>());
   renderProjects();
   for (const project of projects) {
-    if (project.path === active || missing.has(project.path)) continue;
+    if (project.path === active || missing.has(project.path) || isRemotePath(project.path)) continue;
     void invoke<{ status: string }>('read_merge_state', { path: project.path })
       .then(state => reflectPending(project.path, state.status !== 'idle'))
       .catch(() => {});

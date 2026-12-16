@@ -22,6 +22,8 @@ cp src-tauri/target/debug/progressive-delivery-desktop src-tauri/target/standalo
 
 Usa **Importa repository…** per aprire direttamente un repository oppure cercare i progetti dentro una cartella di lavoro. Nella lista, i repository già registrati rimangono spuntati. La scansione si ferma alla radice di ogni repository trovato. Il menu su ogni riga permette di spostare il progetto in un gruppo.
 
+Da **Importa da un provider…**, **Aggiungi come remoti** registra i repository selezionati senza clonarli. Nella lista hanno una piccola nuvola sul logo del provider. Aprendoli vedi solo pull request, pipeline e release, letti tramite le API del provider. La creazione di pull request, la cronologia e le modifiche locali richiedono un clone. **Clona per lavorarci in locale** lo crea e mantiene gruppo e posizione nella lista. Senza account collegato la riga appare attenuata. I repository remoti non compaiono nella vista minimal.
+
 Seleziona un progetto per aprire il grafo, il terminale o confrontare un branch con quello corrente. Il client ricorda il commit e il file selezionati per progetto. Un merge in sospeso è indicato nella lista progetti e nella vista del repository. L'editor risolve i conflitti nei file di testo. Per binari e collegamenti simbolici, usa il terminale.
 
 Il pannello **Output** nella barra in fondo alla finestra mostra le operazioni Git recenti per il repository attivo, con esito e messaggi del comando. Il riepilogo dell’ultima operazione resta visibile anche a pannello chiuso. Il log è disponibile per la durata della sessione dell’app.

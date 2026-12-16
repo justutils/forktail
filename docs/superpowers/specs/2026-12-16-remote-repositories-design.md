@@ -28,7 +28,8 @@ Serve per seguire repo che non si sviluppano in locale.
 
 ## Dettagli
 - Il prefisso `remote:` non è un percorso assoluto, quindi non collide con cartelle reali.
-- Le funzioni che usano Git locale su un repo remoto: la cancellazione del branch dopo il merge viene saltata,
+- Le funzioni che usano Git locale su un repo remoto: la cancellazione del branch dopo il merge passa dalle API
+  (GitHub: lettura del commit in cima e DELETE del ref; Bitbucket e GitLab: opzione del merge),
   il controllo del nome branch in Avvia pipeline usa `git check-ref-format` fuori da un repository,
   `demo_ci_commit` restituisce nessun commit.
 - `missing_folders` esclude i remoti. `refresh_providers` li lascia invariati.

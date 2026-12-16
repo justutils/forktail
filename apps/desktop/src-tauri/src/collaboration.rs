@@ -178,6 +178,8 @@ impl Repository {
         } else {
             if method == "POST" {
                 command.args(["--request", "POST", "--data", ""]);
+            } else if method != "GET" {
+                command.args(["--request", method]);
             }
             None
         };
@@ -188,7 +190,7 @@ impl Repository {
             command.args(["--header", "X-GitHub-Api-Version: 2022-11-28"]);
         }
         let auth = crate::accounts::resolve(self.provider);
-        if (method == "POST" || payload.is_some()) && auth.is_none() {
+        if (method != "GET" || payload.is_some()) && auth.is_none() {
             return Err("Serve un account con permessi di scrittura: collegalo in Impostazioni → Account.".into());
         }
         if self.provider == Provider::Bitbucket && auth.is_none() {
@@ -1238,10 +1240,6 @@ pub fn pull_merge_preview(
 }
 
 fn deletable_source(path: &Path, repo: &Repository, current: &Value) -> Option<String> {
-    // Without a clone there is no Git remote to delete the branch with.
-    if remote_project(path).is_some() {
-        return None;
-    }
     let (source_ref, source_repo, target_ref, default) = match repo.provider {
         Provider::GitHub => (
             "/head/ref",
@@ -1271,8 +1269,11 @@ fn deletable_source(path: &Path, repo: &Repository, current: &Value) -> Option<S
     if default_branch.is_empty() || source == default_branch {
         return None;
     }
-    run_git(path, &["check-ref-format", &format!("refs/heads/{source}")]).ok()?;
-    if repo.provider == Provider::GitHub {
+    if !valid_branch(&source) {
+        return None;
+    }
+    // Without a clone the branch is deleted through the API, so there is no push URL to check.
+    if repo.provider == Provider::GitHub && remote_project(path).is_none() {
         let urls = run_git(
             path,
             &["remote", "get-url", "--push", "--all", "--", &repo.remote],
@@ -1627,8 +1628,15 @@ pub fn review_pull(
     let mut message = message.to_owned();
     if let Some(branch) = delete_branch {
         if repo.provider == Provider::GitHub && merged {
-            if delete_merged_branch(path, &repo.remote, &branch, sha) {
+            let deleted = if remote_project(path).is_some() {
+                delete_merged_branch_api(repo, &branch, sha)
+            } else {
+                delete_merged_branch(path, &repo.remote, &branch, sha)
+            };
+            if deleted {
                 message.push_str(" Branch remoto eliminato.");
+            } else if remote_project(path).is_some() {
+                message.push_str(" GitHub non ha eliminato il branch: forse ha ricevuto nuovi commit. Verifica sul provider.");
             } else {
                 message.push_str(" Git non ha confermato l’eliminazione del branch remoto. Verifica sul provider.");
             }
@@ -1641,6 +1649,31 @@ pub fn review_pull(
         merged,
         comment_pending: None,
     })
+}
+
+/// API route of a branch reference: `ref` reads it, `refs` deletes it. Slashes in the name stay path separators.
+fn branch_route<'a>(kind: &'a str, branch: &'a str) -> Vec<&'a str> {
+    let mut route = vec!["git", kind, "heads"];
+    route.extend(branch.split('/'));
+    route
+}
+
+fn github_tip_matches(reference: &Value, expected: &str) -> bool {
+    reference.is_object() && reference["object"]["sha"].as_str() == Some(expected)
+}
+
+/// Deletes a merged GitHub branch without a clone, only while its tip is still the merged commit.
+/// Unlike a push with lease, a commit pushed between the check and the deletion is not detected.
+fn delete_merged_branch_api(repo: &Repository, branch: &str, expected: &str) -> bool {
+    if crate::history::check_sha(expected).is_err() {
+        return false;
+    }
+    match repo.json(&branch_route("ref", branch), &[]) {
+        Ok(reference) if github_tip_matches(&reference, expected) => {
+            repo.request("DELETE", &branch_route("refs", branch), &[], false).is_ok()
+        }
+        _ => false,
+    }
 }
 
 fn delete_merged_branch(path: &Path, remote: &str, branch: &str, expected: &str) -> bool {
@@ -1977,6 +2010,43 @@ mod tests {
         assert!(deletable_source(path, &repo, &serde_json::json!({})).is_none());
         assert_eq!(clone_url(&repo, true), "git@github.com:me/app.git");
         assert_eq!(clone_url(&nested, false), "https://gitlab.com/group/sub/tool.git");
+    }
+
+    #[test]
+    fn remote_projects_can_delete_a_merged_source_branch() {
+        let path = Path::new("remote:https://github.com/me/app");
+        let github = remote_project(path).unwrap();
+        let pull = serde_json::json!({ "head": { "ref": "feature/x", "repo": { "full_name": "me/app" } },
+            "base": { "ref": "main", "repo": { "default_branch": "main" } } });
+        assert_eq!(deletable_source(path, &github, &pull).as_deref(), Some("feature/x"));
+        let fork = serde_json::json!({ "head": { "ref": "feature/x", "repo": { "full_name": "other/app" } },
+            "base": { "ref": "main", "repo": { "default_branch": "main" } } });
+        assert!(deletable_source(path, &github, &fork).is_none());
+        let bad = serde_json::json!({ "head": { "ref": "bad..name", "repo": { "full_name": "me/app" } },
+            "base": { "ref": "main", "repo": { "default_branch": "main" } } });
+        assert!(deletable_source(path, &github, &bad).is_none());
+        let path = Path::new("remote:https://bitbucket.org/team/lib");
+        let bitbucket = remote_project(path).unwrap();
+        let pull = serde_json::json!({ "source": { "branch": { "name": "fix" }, "repository": { "full_name": "team/lib" } },
+            "destination": { "branch": { "name": "main" }, "repository": { "mainbranch": { "name": "main" } } } });
+        assert_eq!(deletable_source(path, &bitbucket, &pull).as_deref(), Some("fix"));
+    }
+
+    #[test]
+    fn github_branch_deletion_checks_the_tip_through_the_api() {
+        let repo = remote_project(Path::new("remote:https://github.com/me/app")).unwrap();
+        assert_eq!(
+            repo.api(&branch_route("refs", "feature/x"), &[]).as_str(),
+            "https://api.github.com/repos/me/app/git/refs/heads/feature/x"
+        );
+        assert_eq!(
+            repo.api(&branch_route("ref", "fix"), &[]).as_str(),
+            "https://api.github.com/repos/me/app/git/ref/heads/fix"
+        );
+        let tip = serde_json::json!({ "ref": "refs/heads/fix", "object": { "sha": "abc" } });
+        assert!(github_tip_matches(&tip, "abc"));
+        assert!(!github_tip_matches(&tip, "def"));
+        assert!(!github_tip_matches(&serde_json::json!([{ "object": { "sha": "abc" } }]), "abc"));
     }
 
     #[test]

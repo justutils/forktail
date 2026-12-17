@@ -8,7 +8,14 @@ import { settings } from './settings';
 import { fetchCommand, fetchValue, pullCommand, pullDescription, pullValue } from './git-options';
 
 type SyncStatus = { branch: string | null; upstream: string | null; ahead: number; behind: number };
-type SyncPreview = { branch: string; destination: string | null; commits: { sha: string; subject: string }[]; files: SheetFile[] };
+type SyncPreview = {
+  branch: string;
+  destination: string | null;
+  commits: { sha: string; subject: string }[];
+  files: SheetFile[];
+  /** Push of a branch with no remote branch: the remotes it can be published on. */
+  publish: { remotes: string[]; remote: string } | null;
+};
 type Op = 'fetch' | 'pull' | 'push';
 
 function command(op: Op) {
@@ -59,21 +66,36 @@ export function isDiverged(error: unknown) {
 export async function confirmSync(repo: string, op: 'push' | 'pull', done: () => void, diverged = false) {
   const preview = await invoke<SyncPreview>('read_sync_preview', { path: repo, action: op });
   const push = op === 'push';
+  const publish = push ? preview.publish : null;
+  let remote = publish?.remote ?? '';
   const target = preview.destination ?? 'il remoto';
   const sheet = syncSheet({
     kind: op,
-    title: push ? 'Invia modifiche' : 'Ricevi modifiche',
-    subtitle: push
+    title: publish ? 'Pubblica branch' : push ? 'Invia modifiche' : 'Ricevi modifiche',
+    subtitle: publish
+      ? `Il branch ${preview.branch} non ha un remote corrispondente. ${publish.remotes.length > 1 ? 'Scegli dove pubblicarlo.' : `Vuoi pubblicarlo su ${remote}?`}`
+      : push
       ? `Invia ${commitCount(preview.commits.length)} da ${preview.branch} a ${target}.`
       : `Integra ${commitCount(preview.commits.length)} da ${target} in ${preview.branch} (${pullDescription(settings().git)}).`,
-    listTitle: push ? 'File da inviare' : 'File in arrivo',
+    listTitle: publish ? 'File da pubblicare' : push ? 'File da inviare' : 'File in arrivo',
     files: preview.files,
-    empty: !preview.destination
+    empty: publish
+      ? preview.commits.length ? 'Nessun file da mostrare.' : 'Il branch verrà pubblicato senza commit nuovi.'
+      : !preview.destination
       ? 'Nessun branch remoto collegato a questo branch.'
       : push ? 'Nessuna modifica da inviare.' : 'Nessuna modifica in arrivo dall’ultimo Fetch.',
-    confirmLabel: push ? 'Push' : 'Pull',
+    confirmLabel: publish ? 'Pubblica' : push ? 'Push' : 'Pull',
   });
   if (!push) sheet.note.textContent = 'Anteprima basata sull’ultimo Fetch.';
+  if (publish && publish.remotes.length > 1) {
+    const label = element('label', '', 'Remote');
+    const choice = element('select');
+    choice.setAttribute('aria-label', 'Remote su cui pubblicare');
+    for (const name of publish.remotes) choice.append(new Option(name, name, false, name === remote));
+    choice.onchange = () => { remote = choice.value; };
+    label.append(choice);
+    sheet.body.append(label);
+  }
 
   /** Local and remote have both moved: offer to integrate with a merge or a rebase instead of showing git's hints. */
   function offerIntegration() {
@@ -124,9 +146,10 @@ export async function confirmSync(repo: string, op: 'push' | 'pull', done: () =>
     sheet.setBusy(true);
     sheet.confirm.disabled = true;
     sheet.note.classList.remove('error');
-    sheet.note.textContent = push ? 'Invio in corso…' : 'Ricezione in corso…';
+    sheet.note.textContent = publish ? 'Pubblicazione in corso…' : push ? 'Invio in corso…' : 'Ricezione in corso…';
     try {
-      await logGit(repo, command(op), 'git_action', { path: repo, action: op, value: actionValue(op) });
+      if (publish) await logGit(repo, `git push --set-upstream ${remote} ${preview.branch}`, 'git_action', { path: repo, action: 'publish', value: remote });
+      else await logGit(repo, command(op), 'git_action', { path: repo, action: op, value: actionValue(op) });
       sheet.setBusy(false);
       sheet.dialog.close();
       done();
@@ -173,6 +196,8 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
   pill.append(menu, element('span', 'pill-divider'), fetch, pull, push);
   host.append(pill);
 
+  /** `undefined` until the first status arrives; `null` for a branch with no remote branch. */
+  let upstream: string | null | undefined;
   let busy = false;
   const setBusy = (value: boolean, spinning?: HTMLElement) => {
     busy = value;
@@ -185,6 +210,7 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
     try {
       const status = await invoke<SyncStatus>('read_sync_status', { path: repo });
       if (current !== generation) return;
+      upstream = status.upstream;
       name.textContent = status.branch ?? 'HEAD scollegato';
       summary.title = status.upstream ? `${status.branch} → ${status.upstream}` : (status.branch ?? 'HEAD scollegato') + ' · nessun branch remoto collegato';
       pullCount.textContent = status.behind ? String(status.behind) : '';
@@ -214,7 +240,9 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
     button.onclick = async () => {
       if (busy) return;
       setBusy(true);
-      try { await (settings().git.confirmSync ? confirmSync(repo, op, refresh) : runSync(repo, op, refresh)); }
+      // A branch with no remote branch always asks first: publishing it is a choice, not a plain push.
+      const ask = settings().git.confirmSync || (op === 'push' && upstream === null);
+      try { await (ask ? confirmSync(repo, op, refresh) : runSync(repo, op, refresh)); }
       catch (error) {
         // Without the preview sheet a diverged pull lands here: reopen it with the merge/rebase choice.
         if (op === 'pull' && isDiverged(error)) await confirmSync(repo, op, refresh, true).catch(fail);

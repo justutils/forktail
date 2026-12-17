@@ -115,6 +115,9 @@ pub fn stage_hunk(path: &Path, file: &str, expected: &[u8; 32], hunk: usize) -> 
 }
 
 pub fn action(path: &Path, action: &str, value: &str) -> Result<String, String> {
+    if action == "publish" {
+        return publish(path, value);
+    }
     let args: &[&str] = match action {
         "stage" => &["add", "--", value],
         "unstage" => {
@@ -155,6 +158,37 @@ pub fn action(path: &Path, action: &str, value: &str) -> Result<String, String> 
         let target = run_git(path, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{push}"]).ok();
         explain_push_error(error, target.as_deref().map(str::trim))
     })
+}
+
+/// Pushes the current branch to `remote` under the same name and makes it follow the new remote branch.
+fn publish(path: &Path, remote: &str) -> Result<String, String> {
+    let branch = run_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .map(|name| name.trim().to_owned())
+        .map_err(|_| "HEAD scollegato: passa prima a un branch.".to_owned())?;
+    if !crate::remotes::names(path)?.iter().any(|known| known == remote) {
+        return Err(format!("Il remote «{remote}» non esiste."));
+    }
+    let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
+    run_git_write(
+        path,
+        &["push", "--recurse-submodules=check", "--set-upstream", "--", remote, &refspec],
+    )
+    .map_err(|error| explain_push_error(error, Some(&format!("{remote}/{branch}"))))
+}
+
+/// Remote a branch with no upstream is offered for publication on: the one it or the repository
+/// already pushes to, else `origin`, else the first one.
+fn default_publish_remote(path: &Path, branch: &str, remotes: &[String]) -> String {
+    [
+        format!("branch.{branch}.pushRemote"),
+        "remote.pushDefault".to_owned(),
+        format!("branch.{branch}.remote"),
+    ]
+    .iter()
+    .filter_map(|key| crate::remotes::config(path, key))
+    .chain(["origin".to_owned()])
+    .find(|name| remotes.contains(name))
+    .unwrap_or_else(|| remotes[0].clone())
 }
 
 /// Keep Git's diagnostic and prepend guidance only for recognizable failures.
@@ -241,6 +275,39 @@ pub struct SyncPreview {
     pub destination: Option<String>,
     pub commits: Vec<SyncCommit>,
     pub files: Vec<SyncFile>,
+    /// A push of a branch with no remote branch: where it can be published.
+    pub publish: Option<PublishPlan>,
+}
+
+#[derive(Serialize)]
+pub struct PublishPlan {
+    pub remotes: Vec<String>,
+    /// Remote proposed first.
+    pub remote: String,
+}
+
+/// Commits of the current branch that no remote has yet, newest first, and the files they change.
+fn unpublished(path: &Path) -> Result<(Vec<SyncCommit>, Vec<SyncFile>), String> {
+    let commits: Vec<SyncCommit> = run_git(
+        path,
+        &["log", "-n", "200", "--format=%H%x1f%s", "HEAD", "--not", "--remotes", "--"],
+    )?
+    .lines()
+    .filter_map(|line| line.split_once('\x1f'))
+    .map(|(sha, subject)| SyncCommit { sha: sha.to_owned(), subject: subject.to_owned() })
+    .collect();
+    let files = match commits.last() {
+        Some(oldest) if commits.len() < 200 => {
+            let parent = format!("{}^", oldest.sha);
+            if run_git(path, &["rev-parse", "--verify", "--quiet", &parent]).is_ok() {
+                file_changes(path, &[&format!("{parent}...HEAD")])?
+            } else {
+                Vec::new()
+            }
+        }
+        _ => Vec::new(),
+    };
+    Ok((commits, files))
 }
 
 /// Lists the commits and files a push or pull would move, from local references.
@@ -261,7 +328,14 @@ pub fn sync_preview(path: &Path, action: &str) -> Result<SyncPreview, String> {
     .map(|name| name.trim().to_owned())
     .filter(|name| !name.is_empty());
     let Some(target) = destination.as_deref() else {
-        return Ok(SyncPreview { branch, destination, commits: Vec::new(), files: Vec::new() });
+        let on_branch = run_git(path, &["symbolic-ref", "--quiet", "HEAD"]).is_ok();
+        let remotes = crate::remotes::names(path).unwrap_or_default();
+        if action == "push" && on_branch && !remotes.is_empty() {
+            let (commits, files) = unpublished(path)?;
+            let remote = default_publish_remote(path, &branch, &remotes);
+            return Ok(SyncPreview { branch, destination, commits, files, publish: Some(PublishPlan { remotes, remote }) });
+        }
+        return Ok(SyncPreview { branch, destination, commits: Vec::new(), files: Vec::new(), publish: None });
     };
     let (commit_range, diff_range) = if action == "push" {
         (format!("{target}..HEAD"), format!("{target}...HEAD"))
@@ -277,7 +351,7 @@ pub fn sync_preview(path: &Path, action: &str) -> Result<SyncPreview, String> {
     .map(|(sha, subject)| SyncCommit { sha: sha.to_owned(), subject: subject.to_owned() })
     .collect();
     let files = file_changes(path, &[&diff_range])?;
-    Ok(SyncPreview { branch, destination, commits, files })
+    Ok(SyncPreview { branch, destination, commits, files, publish: None })
 }
 
 #[derive(Serialize)]
@@ -432,5 +506,58 @@ mod push_feedback_tests {
     fn generic_hook_failure_does_not_claim_branch_protection() {
         let diagnostic = "remote rejected (pre-receive hook declined)";
         assert_eq!(explain_push_error(diagnostic.into(), None), diagnostic);
+    }
+}
+
+#[cfg(test)]
+mod publish_tests {
+    use super::{action, sync_preview};
+    use crate::history::run_git;
+    use std::path::Path;
+
+    fn commit(path: &Path, message: &str) {
+        run_git(
+            path,
+            &["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", message],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_branch_without_a_remote_branch_is_offered_for_publication_and_then_follows_it() {
+        let fixture = tempfile::tempdir().unwrap();
+        let working = fixture.path();
+        let remote = working.join("remote.git");
+        let remote = remote.to_str().unwrap();
+        run_git(working, &["init", "--bare", "--initial-branch=main", remote]).unwrap();
+        run_git(working, &["init", "--initial-branch=main", "."]).unwrap();
+        run_git(working, &["remote", "add", "origin", remote]).unwrap();
+        commit(working, "Initial");
+        run_git(working, &["push", "origin", "main"]).unwrap();
+        run_git(working, &["switch", "-c", "feature"]).unwrap();
+        commit(working, "Add feature");
+
+        let preview = sync_preview(working, "push").unwrap();
+        let plan = preview.publish.expect("publication is offered");
+        assert_eq!((plan.remote.as_str(), plan.remotes.len()), ("origin", 1));
+        assert!(preview.destination.is_none());
+        assert_eq!(preview.commits.iter().map(|commit| commit.subject.as_str()).collect::<Vec<_>>(), ["Add feature"]);
+
+        action(working, "publish", "origin").unwrap();
+        let upstream = run_git(working, &["rev-parse", "--abbrev-ref", "feature@{upstream}"]).unwrap();
+        assert_eq!(upstream.trim(), "origin/feature");
+        let preview = sync_preview(working, "push").unwrap();
+        assert!(preview.publish.is_none() && preview.commits.is_empty());
+        assert_eq!(action(working, "publish", "nowhere").unwrap_err(), "Il remote «nowhere» non esiste.");
+    }
+
+    #[test]
+    fn nothing_is_offered_without_a_remote() {
+        let fixture = tempfile::tempdir().unwrap();
+        let working = fixture.path();
+        run_git(working, &["init", "--initial-branch=main", "."]).unwrap();
+        commit(working, "Initial");
+        assert!(sync_preview(working, "push").unwrap().publish.is_none());
+        assert!(action(working, "publish", "origin").is_err());
     }
 }

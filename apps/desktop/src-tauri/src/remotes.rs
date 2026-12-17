@@ -30,14 +30,14 @@ pub struct RemoteFields {
     pub push_url: String,
 }
 
-fn config(path: &Path, key: &str) -> Option<String> {
+pub(crate) fn config(path: &Path, key: &str) -> Option<String> {
     run_git(path, &["config", "--get", key])
         .ok()
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
 }
 
-fn names(path: &Path) -> Result<Vec<String>, String> {
+pub(crate) fn names(path: &Path) -> Result<Vec<String>, String> {
     Ok(run_git(path, &["remote"])?.lines().map(str::to_owned).collect())
 }
 

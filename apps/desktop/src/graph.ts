@@ -274,7 +274,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
   }
 
   /** Menu for a branch or tag label: actions depend on the kind of reference. */
-  function refMenu(event: MouseEvent, chip: HTMLElement, line: Line) {
+  async function refMenu(event: MouseEvent, chip: HTMLElement, line: Line) {
     event.preventDefault();
     event.stopPropagation();
     const kind = chip.dataset.kind;
@@ -283,8 +283,10 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     const copyName: MenuItem = { label: 'Copia nome', icon: 'message', action: () => copy(name, 'Nome') };
     let items: MenuItem[];
     if (kind === 'head') {
+      // The checked-out branch has no remote branch yet: the same sheet offers to publish it.
+      const status = await invoke<{ upstream: string | null }>('read_sync_status', { path: repo }).catch(() => null);
       items = [
-        { label: `Push di ${name}…`, icon: 'push', action: () => void confirmSync(repo, 'push', done).catch(fail) },
+        { label: status?.upstream === null ? `Pubblica ${name}…` : `Push di ${name}…`, icon: 'push', action: () => void confirmSync(repo, 'push', done).catch(fail) },
         { label: `Pull in ${name}…`, icon: 'pull', action: () => void confirmSync(repo, 'pull', done).catch(fail) },
         { separator: true },
         createPullItem(name),
@@ -652,9 +654,9 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
         const chips = refChips(line.refs);
         for (const chip of chips) {
           if (chip.dataset.kind !== 'tag') chip.style.setProperty('--c', laneColor(layout.color));
-          chip.oncontextmenu = event => refMenu(event, chip, line);
+          chip.oncontextmenu = event => void refMenu(event, chip, line);
           // The folded remote part (`│ origin`) has the remote branch menu.
-          for (const part of chip.querySelectorAll<HTMLElement>('.ref-remote')) part.oncontextmenu = event => refMenu(event, part, line);
+          for (const part of chip.querySelectorAll<HTMLElement>('.ref-remote')) part.oncontextmenu = event => void refMenu(event, part, line);
           chip.prepend(icon(chip.dataset.kind === 'tag' ? 'tag' : 'branch'));
         }
         refs.append(...chips);

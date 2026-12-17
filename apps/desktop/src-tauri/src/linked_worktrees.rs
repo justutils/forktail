@@ -12,20 +12,27 @@ pub struct LinkedWorktree {
 }
 
 pub fn list(project: &Path) -> Result<Vec<LinkedWorktree>, String> {
+    Ok(entries(project)?.into_iter().map(|(_, tree)| tree).collect())
+}
+
+/// Each worktree with the path as Git reported it, which is the form Git accepts back.
+fn entries(project: &Path) -> Result<Vec<(String, LinkedWorktree)>, String> {
     let output = run_git(project, &["worktree", "list", "--porcelain", "-z"])?;
-    let mut trees = Vec::<LinkedWorktree>::new();
+    let mut trees = Vec::<(String, LinkedWorktree)>::new();
     for field in output.split('\0') {
         if let Some(path) = field.strip_prefix("worktree ") {
-            let path = PathBuf::from(path);
-            let available = path.is_dir() && path.join(".git").exists();
-            trees.push(LinkedWorktree {
-                missing_submodules: if available { missing_submodules(&path) } else { 0 },
+            // Same form as the registered projects. A missing folder keeps Git's path, in native form.
+            let reported = crate::paths::from_git(path);
+            let canonical = crate::paths::canonical(&reported).unwrap_or(reported);
+            let available = canonical.is_dir() && canonical.join(".git").exists();
+            trees.push((path.to_owned(), LinkedWorktree {
+                missing_submodules: if available { missing_submodules(&canonical) } else { 0 },
                 available,
-                path,
+                path: canonical,
                 branch: None,
-            });
+            }));
         } else if let Some(branch) = field.strip_prefix("branch refs/heads/")
-            && let Some(tree) = trees.last_mut()
+            && let Some((_, tree)) = trees.last_mut()
         {
             tree.branch = Some(branch.into());
         }
@@ -56,16 +63,16 @@ pub fn add(project: &Path, destination: &Path, branch: &str) -> Result<String, S
 /// Removes a linked worktree. The main one cannot be removed, and git itself refuses
 /// a worktree with changes or locked, so nothing is lost.
 pub fn remove(project: &Path, target: &Path) -> Result<String, String> {
-    let trees = list(project)?;
-    let main = trees.first().ok_or("Nessun worktree trovato.")?;
+    let trees = entries(project)?;
+    let (_, main) = trees.first().ok_or("Nessun worktree trovato.")?;
     if target == main.path {
         return Err("Il worktree principale non si può rimuovere.".into());
     }
-    if !trees.iter().any(|tree| tree.path == target) {
-        return Err("Worktree sconosciuto.".into());
-    }
-    let path = target.to_str().ok_or("Percorso del worktree non valido.")?;
-    run_git_write(project, &["worktree", "remove", "--", path])
+    let (reported, _) = trees
+        .iter()
+        .find(|(_, tree)| tree.path == target)
+        .ok_or("Worktree sconosciuto.")?;
+    run_git_write(project, &["worktree", "remove", "--", reported])
 }
 
 /// Top-level submodules that are not initialized (`git submodule status` marks them with `-`).

@@ -23,7 +23,7 @@ fn remote_projects_are_registered_without_a_folder() {
     fs::create_dir_all(&folder).unwrap();
     assert!(Command::new("git").args(["init", "-q"]).current_dir(&folder).status().unwrap().success());
     let (moved, found) = relocate_project(&store, &again[0].path, &folder).unwrap();
-    assert_eq!(found, folder.canonicalize().unwrap());
+    assert_eq!(found, progressive_delivery_desktop::paths::canonical(&folder).unwrap());
     assert_eq!(moved[0].path, found);
     assert_eq!(moved[0].group, "Seguiti");
     assert_eq!(list_projects(&store).unwrap().len(), 2);

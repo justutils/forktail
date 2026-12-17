@@ -10,6 +10,7 @@ pub mod identity;
 pub mod history_edit;
 pub mod linked_worktrees;
 pub mod merge;
+pub mod paths;
 pub mod minimal_sync;
 pub mod projects;
 pub mod provider_repos;
@@ -237,7 +238,7 @@ async fn clone_provider_repository(
 ) -> Result<(Vec<Project>, PathBuf), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let target = provider_repos::clone(&url, &folder)?;
-        let target = target.canonicalize().map_err(|error| error.to_string())?;
+        let target = paths::canonical(&target)?;
         let projects = import_repositories(app.state(), vec![target.clone()], group)?;
         Ok((projects, target))
     })

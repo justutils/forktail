@@ -3050,6 +3050,7 @@ dependencies = [
 name = "progressive-delivery-desktop"
 version = "0.1.0"
 dependencies = [
+ "dunce",
  "keyring",
  "portable-pty",
  "serde",

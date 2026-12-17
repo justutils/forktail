@@ -41,7 +41,7 @@ pub fn list(parent: &Path) -> Result<Vec<Submodule>, String> {
     links
         .into_iter()
         .map(|(path, (expected, conflicted))| {
-            let directory = parent.join(path);
+            let directory = crate::paths::join_git(parent, path);
             let initialized = directory.join(".git").exists();
             let current = initialized
                 .then(|| git_value(&directory, &["rev-parse", "--verify", "HEAD"]))
@@ -106,12 +106,9 @@ pub fn action(parent: &Path, relative: &str, action: &str) -> Result<String, Str
         );
     }
     if entry.initialized {
-        let base = parent.canonicalize().map_err(|error| error.to_string())?;
-        let directory = entry
-            .directory
-            .canonicalize()
-            .map_err(|error| error.to_string())?;
-        if directory != base.join(path) {
+        let base = crate::paths::canonical(parent)?;
+        let directory = crate::paths::canonical(&entry.directory)?;
+        if directory != crate::paths::join_git(&base, relative) {
             return Err("La cartella del submodule contiene un collegamento simbolico.".into());
         }
     }

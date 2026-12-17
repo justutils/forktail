@@ -5,6 +5,7 @@ import { planDrop, type Scan } from './drop-model';
 import { showProviderImport } from './provider-import';
 import { isRemotePath, providerKey, remoteUrl } from './remote-project';
 import { isInside, withoutVerbatimPrefix } from './paths';
+import { isFolderName, joinPath, repositoryName } from './clone-target';
 import { acceptDroppedFolders } from './drop-folder';
 import { showHistory } from './graph';
 import { agentSessions, selectAgent, showTerminal, type AgentSession } from './terminal';
@@ -47,6 +48,7 @@ function byId<T extends HTMLElement>(id: string): T {
 const dialog = byId<HTMLDialogElement>('import-dialog');
 const pathInput = byId<HTMLInputElement>('folder');
 const remote = byId<HTMLInputElement>('remote');
+const folderName = byId<HTMLInputElement>('name');
 const group = byId<HTMLInputElement>('group');
 const confirm = byId<HTMLButtonElement>('confirm');
 const choose = byId<HTMLButtonElement>('choose');
@@ -55,6 +57,7 @@ let candidates: Candidate[] = [];
 let checked = new Set<string>();
 let mode: Mode = 'scan';
 let scanned = false;
+let nameEdited = false;
 let busy = false;
 let active = withoutVerbatimPrefix(localStorage.getItem('active-project'));
 const pendingWorktrees = new Set<string>();
@@ -1096,10 +1099,11 @@ function renderDialog() {
   results.hidden = !scanned;
   byId('remote-label').hidden = mode !== 'clone';
   remote.required = mode === 'clone';
+  folderName.parentElement!.hidden = mode !== 'clone';
+  folderName.required = mode === 'clone';
   pathInput.parentElement!.parentElement!.hidden = mode === 'move';
   pathInput.required = mode !== 'move';
   byId('group-label').hidden = mode === 'scan' && !scanned;
-  choose.hidden = mode === 'clone';
   const list = byId('candidates');
   list.replaceChildren();
   if (scanned && candidates.length === 0) list.textContent = 'Nessun repository trovato.';
@@ -1156,9 +1160,11 @@ function showDialog(next: Mode, project?: Project) {
   pathInput.value = project?.path ?? '';
   group.value = project?.group ?? '';
   remote.value = '';
+  folderName.value = '';
+  nameEdited = false;
   byId('error').textContent = '';
   byId('dialog-title').textContent = ({ scan: 'Importa repository', clone: 'Clona repository', init: 'Nuovo repository', move: 'Sposta in un gruppo' })[mode];
-  byId('folder-label').textContent = mode === 'clone' ? 'Percorso della nuova cartella' : 'Cartella';
+  byId('folder-label').textContent = mode === 'clone' ? 'Cartella in cui clonare' : 'Cartella';
   byId('groups').replaceChildren(...[...new Set(projects.map(project => project.group).filter(Boolean))].map(name => {
     const option = document.createElement('option');
     option.value = name;
@@ -1255,6 +1261,8 @@ for (const id of ['cancel', 'dismiss']) byId(id).onclick = () => dialog.close();
 dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
 byId('select-all').onclick = () => { checked = selectAll(candidates, true); renderDialog(); };
 byId('clear-all').onclick = () => { checked = selectAll(candidates, false); renderDialog(); };
+remote.oninput = () => { if (!nameEdited) folderName.value = repositoryName(remote.value); };
+folderName.oninput = () => { nameEdited = folderName.value !== ''; if (!nameEdited) folderName.value = repositoryName(remote.value); };
 pathInput.oninput = () => { scanned = false; candidates = []; renderDialog(); };
 choose.onclick = () => void run(async () => {
   const folder = await invoke<string | null>('choose_folder');
@@ -1267,6 +1275,11 @@ byId('import-form').onsubmit = event => {
   void run(async () => {
     const folder = pathInput.value.trim();
     if (mode === 'scan' && !scanned) return scan(folder);
+    const name = folderName.value.trim();
+    if (mode === 'clone' && !isFolderName(name)) {
+      byId('error').textContent = 'Indica il nome della cartella, senza percorso.';
+      return;
+    }
     const args = { group: group.value };
     if (mode === 'init') {
       const [entries, created] = await invoke<[Project[], string]>('initialize_repository', { ...args, destination: folder });
@@ -1278,7 +1291,7 @@ byId('import-form').onsubmit = event => {
       return;
     }
     projects = mode === 'clone'
-      ? await invoke('clone_repository', { ...args, url: remote.value.trim(), destination: folder })
+      ? await invoke('clone_repository', { ...args, url: remote.value.trim(), destination: joinPath(folder, name) })
       : mode === 'move'
         ? await invoke('move_project', { ...args, path: pathInput.value })
         : await invoke('import_repositories', { ...args, paths: selectedPaths(candidates, checked) });

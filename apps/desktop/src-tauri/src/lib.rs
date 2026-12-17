@@ -81,6 +81,32 @@ fn import_repositories(
 }
 
 #[tauri::command]
+fn add_remote_repositories(
+    state: tauri::State<'_, Registry>,
+    urls: Vec<String>,
+    group: String,
+) -> Result<Vec<Project>, String> {
+    projects::add_remote_projects(&state.0.lock().map_err(|error| error.to_string())?, urls, &group)
+}
+
+/// Clones a repository registered without a clone into `folder`; the entry keeps its group and place.
+#[tauri::command]
+async fn clone_remote_project(
+    app: tauri::AppHandle,
+    path: PathBuf,
+    folder: PathBuf,
+    ssh: bool,
+) -> Result<(Vec<Project>, PathBuf), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = collaboration::remote_project(&path).ok_or("Il progetto non è un repository remoto.")?;
+        let target = provider_repos::clone(&collaboration::clone_url(&repo, ssh), &folder)?;
+        relocate_project(app.state(), path, target)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 fn relocate_project(
     state: tauri::State<'_, Registry>,
     path: PathBuf,
@@ -988,6 +1014,9 @@ fn remove_project(
 
 #[tauri::command]
 async fn demo_ci_commit(path: PathBuf) -> Result<Option<String>, String> {
+    if collaboration::remote_project(&path).is_some() {
+        return Ok(None);
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let output = Command::new("git")
             .args(["config", "--local", "--get", "progressive-delivery.demo-ci-commit"])
@@ -1263,6 +1292,8 @@ pub fn run() {
             import_repositories,
             move_project,
             relocate_project,
+            add_remote_repositories,
+            clone_remote_project,
             reorder_projects,
             clone_repository,
             list_provider_repositories,

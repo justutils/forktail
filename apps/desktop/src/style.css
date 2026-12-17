@@ -296,6 +296,21 @@ main { flex: 1; min-width: 0; }
 .repository-workspace.missing > :not(#missing-folder) { display: none !important; }
 #missing-folder { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .6rem; padding: 2rem; text-align: center; }
 #missing-folder[hidden] { display: none; }
+.provider.remote { position: relative; }
+.provider .cloud-badge { position: absolute; top: -6px; right: -7px; display: grid; place-items: center; width: 11px; height: 11px; color: var(--text-muted); }
+.provider .cloud-badge .ui-icon { width: 9px; height: 9px; stroke-width: 2.6; }
+.project-row.remote.offline .project { opacity: .55; }
+#workspace-views.remote [data-view="history"], #workspace-views.remote [data-view="work"],
+#workspace-views.remote [data-view="submodules"], #workspace-views.remote [data-view="worktrees"] { display: none; }
+#remote-project { display: flex; flex-direction: column; gap: .45rem; padding: .6rem .9rem; border-bottom: 1px solid var(--border); }
+#remote-project[hidden] { display: none; }
+#remote-project p { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; margin: 0; color: var(--text-muted); }
+#remote-project .remote-account { color: var(--warning, var(--text)); }
+#remote-project .remote-account[hidden], #remote-project .remote-error:empty { display: none; }
+#remote-project .remote-error { color: var(--danger); }
+#remote-project > p:first-child .provider { margin-right: .35rem; }
+#remote-project .remote-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+#remote-project .remote-actions input { flex: 1 1 16rem; min-width: 0; }
 #missing-folder h2 { margin: 0; font-size: calc(16 * var(--u)); }
 #missing-folder code { max-width: 100%; overflow-wrap: anywhere; color: var(--text-muted); }
 #missing-folder p { max-width: 34rem; margin: 0; color: var(--text-muted); line-height: 1.5; }

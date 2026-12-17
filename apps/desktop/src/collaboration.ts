@@ -10,6 +10,7 @@ import { askForm } from './context-menu';
 import { showStartPipeline } from './start-pipeline';
 import { showReleases } from './releases';
 import { providerRead } from './provider-read';
+import { isRemotePath } from './remote-project';
 import { pullTerms, type PullProvider } from './pull-model';
 import {
   duration, formatDuration, isActive, parseLog, stages, statusKind, statusLabels,
@@ -469,7 +470,7 @@ export function showCollaboration(
         pullRows(remoteName).catch(() => [] as Item[]),
       ]);
       if (disposed || generation !== remoteRevision) return;
-      const status = await providerRead<{ branch: string | null }>('read_sync_status', { path: repo });
+      const status = isRemotePath(repo) ? { branch: null } : await providerRead<{ branch: string | null }>('read_sync_status', { path: repo });
       if (disposed || generation !== remoteRevision) return;
       // Branches that matter: the current one and the open pull requests aimed at it.
       const branches = new Set<string>();
@@ -586,7 +587,8 @@ export function showCollaboration(
       remote.hidden = remote.options.length < 2;
       const provider = selectedProvider();
       const terms = pullTerms(provider);
-      create.hidden = mode !== 'pulls' || !provider;
+      // Without a clone the form has no local branches to start from.
+      create.hidden = mode !== 'pulls' || !provider || isRemotePath(repo);
       start.hidden = releases.hidden = mode !== 'runs' || !provider;
       releases.textContent = provider === 'bitbucket' ? 'Download…' : 'Release…';
       if (!remote.value) {

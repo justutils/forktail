@@ -97,9 +97,30 @@ fn get(url: &str, credential: &accounts::Credential) -> Result<Value, String> {
     let (status, body) = accounts::get(url, credential)?;
     match status {
         200 => serde_json::from_str(&body).map_err(|_| "Risposta del provider non valida.".into()),
+        401 | 403 if url.starts_with("https://gitlab.com/") => Err(gitlab_denied(status, &body)),
         401 => Err("Il provider rifiuta il token: controllalo in Impostazioni → Account.".into()),
         403 => Err("Il token non ha i permessi per leggere questo elenco.".into()),
         _ => Err(format!("Il provider ha risposto con l’errore {status}.")),
+    }
+}
+
+/// What a refused GitLab request means for the token, with GitLab's own explanation when it gives one.
+fn gitlab_denied(status: u16, body: &str) -> String {
+    let data: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let kind = data["error"].as_str().unwrap_or_default();
+    let detail = data["error_description"].as_str().or_else(|| data["message"].as_str()).map(str::trim).filter(|text| !text.is_empty());
+    let message = if status == 401 {
+        "GitLab rifiuta il token: potrebbe essere scaduto, revocato o copiato in modo incompleto. Creane uno in GitLab → Preferences → Access tokens e salvalo in Impostazioni → Account."
+    } else if kind == "insufficient_granular_scope" {
+        "Al token GitLab manca un permesso. Aggiungilo in GitLab → Preferences → Access tokens: l'elenco dei progetti è un'operazione dell'utente, quindi Projects → Project → Read va spuntato nella sezione «User», non solo in quelle di gruppo o progetto."
+    } else if kind.contains("insufficient_scope") {
+        "Il token GitLab non ha lo scope necessario: crea un token con lo scope api (read_api basta per la sola lettura)."
+    } else {
+        "GitLab non permette al token di leggere i tuoi progetti. Serve lo scope api o read_api su un token personale: i token di progetto o di gruppo non elencano i progetti. Con un token granulare serve Projects → Project → Read nella sezione «User»."
+    };
+    match detail {
+        Some(detail) if status == 403 => format!("{message}\n\n{detail}"),
+        _ => message.to_owned(),
     }
 }
 
@@ -260,6 +281,18 @@ pub fn clone(url: &str, parent: &Path) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn gitlab_refusals_say_which_token_to_create() {
+        let granular = gitlab_denied(403, r#"{"error":"insufficient_granular_scope","error_description":"Missing permission: Project Read"}"#);
+        assert!(granular.contains("sezione «User»") && granular.ends_with("Missing permission: Project Read"));
+        let classic = gitlab_denied(403, r#"{"error":"insufficient_scope","error_description":"requires api or read_api"}"#);
+        assert!(classic.contains("scope api") && classic.ends_with("requires api or read_api"));
+        let other = gitlab_denied(403, "{}");
+        assert!(other.contains("token di progetto o di gruppo") && !other.contains('\n'));
+        assert!(gitlab_denied(401, r#"{"message":"401 Unauthorized"}"#).contains("scaduto"));
+        assert!(gitlab_denied(403, "not json").contains("api o read_api"));
+    }
 
     #[test]
     fn provider_answers_become_entries_and_imported_ones_are_marked() {

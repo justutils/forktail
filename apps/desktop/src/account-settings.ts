@@ -9,7 +9,7 @@ type Accounts = { accounts: Account[]; keyring_error: string | null };
 const providers: Record<ProviderKey, { name: string; help: string }> = {
   github: { name: 'GitHub', help: 'GitHub → Settings → Developer settings → Personal access tokens. Se hai già fatto il login con gh non serve nulla.' },
   bitbucket: { name: 'Bitbucket', help: 'Atlassian account settings → Security → Create API token with scopes → Bitbucket. Lascia vuota l’email solo per un access token di repository o workspace. La chiave SSH vale per Git, non per pull request e pipeline.' },
-  gitlab: { name: 'GitLab', help: 'GitLab → Preferences → Access tokens, con lo scope api.' },
+  gitlab: { name: 'GitLab', help: 'GitLab → Preferences → Access tokens, con lo scope api. Con un token granulare servono Projects, Repository e CI/CD; Projects → Project → Read va dato nella sezione «User», per l’elenco dei progetti.' },
 };
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') {

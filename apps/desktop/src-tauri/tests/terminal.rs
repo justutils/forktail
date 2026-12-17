@@ -49,12 +49,19 @@ fn terminal_opens_cmd_and_runs_a_command() {
     session.write("echo %PD_PTY_TEST%OK\r").unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     let mut output = String::new();
+    let mut answered = false;
     while !output.contains("PTY_OK") {
         let bytes = receiver
             .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
-            .unwrap()
+            .unwrap_or_else(|_| panic!("no PTY_OK before the deadline, output so far: {output:?}"))
             .unwrap();
         output.push_str(&String::from_utf8_lossy(&bytes));
+        // ConPTY is created to inherit the cursor: it asks for the cursor position and shows
+        // nothing until the terminal answers, as xterm.js does in the app.
+        if !answered && output.contains("\x1b[6n") {
+            session.write("\x1b[1;1R").unwrap();
+            answered = true;
+        }
     }
     assert!(
         output

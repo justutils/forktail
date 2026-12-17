@@ -407,7 +407,7 @@ pub fn change_counts(path: &Path) -> Result<ChangeCounts, String> {
         if relative.is_empty() {
             continue;
         }
-        let directory = path.join(relative);
+        let directory = crate::paths::join_git(path, relative);
         if let Ok(count) = changed_files(&directory) {
             submodules.push(SubmoduleChanges { directory: directory.display().to_string(), changed: count });
         }

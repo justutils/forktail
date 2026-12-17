@@ -24,7 +24,15 @@ pub struct Candidate {
 
 pub fn list_projects(store: &Path) -> Result<Vec<Project>, String> {
     match fs::read(store) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| error.to_string()),
+        // Lists saved by earlier versions hold Windows paths as `\\?\C:\dir`.
+        Ok(bytes) => serde_json::from_slice::<Vec<Project>>(&bytes)
+            .map(|projects| {
+                projects
+                    .into_iter()
+                    .map(|project| Project { path: crate::paths::simplified(&project.path), ..project })
+                    .collect()
+            })
+            .map_err(|error| error.to_string()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error.to_string()),
     }
@@ -90,7 +98,7 @@ pub fn refresh_providers(mut projects: Vec<Project>) -> Vec<Project> {
 }
 
 fn project(path: &Path, group: &str) -> Result<Project, String> {
-    let path = path.canonicalize().map_err(|error| error.to_string())?;
+    let path = crate::paths::canonical(path)?;
     let valid = path.join(".git").exists()
         && Command::new("git")
             .current_dir(&path)
@@ -115,7 +123,7 @@ fn project(path: &Path, group: &str) -> Result<Project, String> {
 }
 
 pub fn scan_repositories(store: &Path, folder: &Path) -> Result<Vec<Candidate>, String> {
-    let root = folder.canonicalize().map_err(|error| error.to_string())?;
+    let root = crate::paths::canonical(folder)?;
     let mut pending = vec![root.clone()];
     fs::read_dir(&pending[0]).map_err(|error| error.to_string())?;
     let imported: HashSet<_> = list_projects(store)?
@@ -245,9 +253,7 @@ pub fn initialize(destination: &Path) -> Result<PathBuf, String> {
     }
     let target = destination.to_str().ok_or("Percorso non valido.")?;
     crate::history::run_git_write(probe, &["init", "-b", "main", "--", target])?;
-    destination
-        .canonicalize()
-        .map_err(|error| error.to_string())
+    crate::paths::canonical(destination)
 }
 
 pub fn remove_project(store: &Path, path: &Path) -> Result<Vec<Project>, String> {

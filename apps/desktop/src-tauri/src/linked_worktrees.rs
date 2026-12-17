@@ -21,10 +21,9 @@ fn entries(project: &Path) -> Result<Vec<(String, LinkedWorktree)>, String> {
     let mut trees = Vec::<(String, LinkedWorktree)>::new();
     for field in output.split('\0') {
         if let Some(path) = field.strip_prefix("worktree ") {
-            // Same form as the registered projects, which are canonical: on Windows Git reports
-            // `C:/dir` while canonical paths are `\\?\C:\dir`. A missing folder keeps Git's form.
-            let reported = PathBuf::from(path);
-            let canonical = reported.canonicalize().unwrap_or(reported);
+            // Same form as the registered projects. A missing folder keeps Git's path, in native form.
+            let reported = crate::paths::from_git(path);
+            let canonical = crate::paths::canonical(&reported).unwrap_or(reported);
             let available = canonical.is_dir() && canonical.join(".git").exists();
             trees.push((path.to_owned(), LinkedWorktree {
                 missing_submodules: if available { missing_submodules(&canonical) } else { 0 },

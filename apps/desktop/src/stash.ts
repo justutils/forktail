@@ -1,6 +1,7 @@
 import { refreshButton } from './refresh-button';
 import { invoke } from '@tauri-apps/api/core';
 import { logGit } from './output';
+import { errorText, t } from './i18n';
 
 type Entry = { sha: string; reference: string; message: string };
 
@@ -14,26 +15,26 @@ export function stashPanel(path: string, refresh: () => void, refreshChanges: ()
   const form = document.createElement('form');
   form.className = 'actions';
   const name = document.createElement('input');
-  name.placeholder = 'Messaggio facoltativo';
-  name.setAttribute('aria-label', 'Messaggio dello stash');
+  name.placeholder = t('stash.messagePlaceholder');
+  name.setAttribute('aria-label', t('stash.messageLabel'));
   const include = document.createElement('input');
   include.type = 'checkbox';
   const label = document.createElement('label');
-  label.append(include, ' Includi file non tracciati');
+  label.append(include, ' ' + t('stash.includeUntracked'));
   const save = document.createElement('button');
-  save.textContent = 'Salva nello stash';
+  save.textContent = t('stash.save');
   const picker = document.createElement('select');
-  picker.setAttribute('aria-label', 'Stash salvati');
+  picker.setAttribute('aria-label', t('stash.saved'));
   const apply = document.createElement('button');
   apply.type = 'button';
-  apply.textContent = 'Applica al worktree';
+  apply.textContent = t('stash.apply');
   const patch = document.createElement('pre');
   patch.hidden = true;
   const message = document.createElement('p');
   message.setAttribute('role', 'status');
   const list = document.createElement('div');
   list.className = 'actions';
-  const reload = refreshButton('Aggiorna l’elenco degli stash');
+  const reload = refreshButton(t('stash.refresh'));
   form.append(name, label, save);
   list.append(picker, apply, reload);
   panel.append(summary, form, list, patch, message);
@@ -57,7 +58,7 @@ export function stashPanel(path: string, refresh: () => void, refreshChanges: ()
     try {
       await task();
     } catch (error) {
-      if (!signal.aborted) message.textContent = String(error);
+      if (!signal.aborted) message.textContent = errorText(error);
     } finally {
       busy = false;
       if (!signal.aborted) update();
@@ -70,7 +71,7 @@ export function stashPanel(path: string, refresh: () => void, refreshChanges: ()
     const previous = picker.value;
     const entries = await invoke<Entry[]>('list_stashes', { path });
     if (signal.aborted || current !== revision) return;
-    picker.replaceChildren(new Option(entries.length ? 'Seleziona uno stash per vedere il diff' : 'Nessuno stash salvato', ''));
+    picker.replaceChildren(new Option(t(entries.length ? 'stash.choose' : 'stash.none'), ''));
     for (const entry of entries) picker.append(new Option(entry.reference + ' · ' + entry.message, entry.sha));
     picker.value = entries.some(entry => entry.sha === previous) ? previous : '';
     await preview();
@@ -81,13 +82,13 @@ export function stashPanel(path: string, refresh: () => void, refreshChanges: ()
     const current = ++revision;
     const sha = picker.value;
     patch.hidden = !sha;
-    patch.textContent = sha ? 'Caricamento del diff…' : '';
+    patch.textContent = sha ? t('stash.loadingDiff') : '';
     if (!sha) return;
     try {
       const diff = await invoke<string>('preview_stash', { path, sha });
-      if (!signal.aborted && current === revision) patch.textContent = diff || 'Diff vuoto.';
+      if (!signal.aborted && current === revision) patch.textContent = diff || t('stash.emptyDiff');
     } catch (error) {
-      if (!signal.aborted && current === revision) patch.textContent = String(error);
+      if (!signal.aborted && current === revision) patch.textContent = errorText(error);
     }
   }
 

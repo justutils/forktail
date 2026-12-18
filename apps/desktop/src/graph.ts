@@ -14,12 +14,13 @@ import { openHistoryEditor } from './history-editor';
 import { askChoice, askForm, askText, showContextMenu, type MenuItem } from './context-menu';
 import { confirmSync } from './sync-bar';
 import { backendFilter, forgetCatalog, hasFilter, historyToolbar } from './history-filter';
+import { backendText, errorText, locale, t } from './i18n';
 
 type Line = { sha: string; parents: string[]; refs: string; subject: string; author: string; date: number };
 type Page = { lines: Line[]; branch: string; head: string | null; dirty: boolean; snapshot: string; next: number | null; total: number | null; incoming: string[]; outgoing: string[] };
 type PullRemote = { remote: string; provider: PullProvider };
 
-const dateFormat = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const dateFormat = new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 function cell(className: string, text: string) {
   const span = document.createElement('span');
@@ -51,7 +52,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
 
   const summary = document.createElement('p');
   summary.className = 'history-status';
-  summary.textContent = 'Caricamento del grafo…';
+  summary.textContent = t('graph.loading');
   const layout = document.createElement('div');
   layout.className = 'history-layout';
   const graph = document.createElement('div');
@@ -59,7 +60,8 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
   graph.setAttribute('role', 'list');
   const header = document.createElement('div');
   header.className = 'graph-header';
-  header.append(cell('', 'Grafo'), cell('', 'Descrizione'), cell('', 'Data'), cell('', 'Autore'), cell('', 'Commit'));
+  header.append(cell('', t('graph.column.graph')), cell('', t('graph.column.description')), cell('', t('graph.column.date')),
+    cell('', t('graph.column.author')), cell('', t('graph.column.commit')));
   graph.append(header);
   const detail = document.createElement('section');
   detail.className = 'commit-detail';
@@ -84,39 +86,41 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
   }
 
   const commitOperations = {
-    'cherry-pick': { action: 'start_cherry_pick', verb: 'Applicare' },
-    revert: { action: 'start_revert', verb: 'Annullare le modifiche del' },
+    'cherry-pick': { action: 'start_cherry_pick', confirm: 'graph.confirm.cherryPick', confirmParent: 'graph.confirm.cherryPickParent' },
+    revert: { action: 'start_revert', confirm: 'graph.confirm.revert', confirmParent: 'graph.confirm.revertParent' },
   } as const;
 
   /** Runs cherry-pick or revert of `sha` on the current branch after confirmation. */
   async function applyCommit(command: keyof typeof commitOperations, sha: string, parent?: number) {
     const operation = commitOperations[command];
     const short = sha.slice(0, 12);
-    const base = parent ? ' usando il genitore ' + parent : '';
-    if (!window.confirm(operation.verb + ' commit ' + short + ' sul branch ' + targetBranch + base + '?')) return;
+    if (!window.confirm(t(parent ? operation.confirmParent : operation.confirm, { sha: short, branch: backendText(targetBranch), parent: parent ?? '' }))) return;
     const outcome = await logGit<{ status: string }>(repo, 'git ' + command + ' ' + short + ' → ' + targetBranch,
       operation.action, { path: repo, sha, target: targetBranch, mainline: parent });
     if (current === generation) onCommitOperation(outcome.status !== 'idle');
   }
 
   /** Opens the commit detail and expands one of its sections (tag, squash…). */
-  function openSection(sha: string, subject: string, prefix: string) {
+  function openSection(sha: string, subject: string, name: 'tag' | 'squash') {
     void selectCommit({ sha }, subject);
-    const section = [...detail.querySelectorAll<HTMLDetailsElement>(':scope > details')]
-      .find(item => item.querySelector('summary')?.textContent?.startsWith(prefix));
+    const section = detail.querySelector<HTMLDetailsElement>(`:scope > details[data-section="${name}"]`);
     if (!section) return;
     section.open = true;
     section.querySelector<HTMLInputElement>('input')?.focus();
     section.scrollIntoView({ block: 'nearest' });
   }
 
-  function copy(text: string, what: string) {
+  function copy(text: string, what: 'hash' | 'message' | 'name') {
     void navigator.clipboard.writeText(text)
-      .then(() => { summary.textContent = what + ' copiato negli appunti.'; window.setTimeout(() => { if (summary.textContent?.endsWith('appunti.')) summary.textContent = ''; }, 2500); })
-      .catch(error => { summary.textContent = String(error); });
+      .then(() => {
+        const copied = t(`graph.copied.${what}`);
+        summary.textContent = copied;
+        window.setTimeout(() => { if (summary.textContent === copied) summary.textContent = ''; }, 2500);
+      })
+      .catch(error => { summary.textContent = errorText(error); });
   }
 
-  const fail = (error: unknown) => { summary.textContent = String(error); };
+  const fail = (error: unknown) => { summary.textContent = errorText(error); };
   const done = () => { if (current === generation) onCommitOperation(false); };
   const compare = (source: string) => document.dispatchEvent(new CustomEvent('open-comparison', { detail: source }));
 
@@ -131,9 +135,9 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
   async function dropCommit(sha: string, subject: string) {
     try {
       const preview = await invoke<{ branch: string; head: string; base: { sha: string }; commits: { sha: string }[] }>('preview_history_edit', { path: repo, first: sha });
-      if (!window.confirm(`Rimuovere il commit «${subject}» da ${targetBranch}? La versione originale resta in Recupero della cronologia.`)) return;
+      if (!window.confirm(t('graph.confirm.drop', { subject, branch: backendText(targetBranch) }))) return;
       const steps = [...preview.commits].reverse().filter(commit => commit.sha !== sha).map(commit => ({ sha: commit.sha, combined: [] }));
-      const result = await logGit<{ status: string }>(repo, 'Rimuovi commit ' + sha.slice(0, 12), 'apply_history_edit', {
+      const result = await logGit<{ status: string }>(repo, t('graph.log.drop', { sha: sha.slice(0, 12) }), 'apply_history_edit', {
         path: repo, plan: { branch: preview.branch, head: preview.head, base: preview.base.sha, steps },
       });
       if (current === generation) onCommitOperation(result.status !== 'idle');
@@ -141,25 +145,26 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
   }
 
   async function resetTo(sha: string) {
-    const mode = await askChoice('Reset del branch corrente', `Sposta ${targetBranch} al commit ${sha.slice(0, 8)}. I commit successivi restano in Recupero della cronologia e nessun file viene cancellato.`, [
-      { value: 'mixed', label: 'Mantieni le modifiche nei file', detail: 'mixed · le modifiche dei commit successivi restano da salvare', primary: true },
-      { value: 'soft', label: 'Mantieni le modifiche nello staging', detail: 'soft · pronte per un nuovo commit' },
+    const mode = await askChoice(t('graph.reset.title'), t('graph.reset.text', { branch: backendText(targetBranch), sha: sha.slice(0, 8) }), [
+      { value: 'mixed', label: t('graph.reset.mixed'), detail: t('graph.reset.mixedDetail'), primary: true },
+      { value: 'soft', label: t('graph.reset.soft'), detail: t('graph.reset.softDetail') },
     ]);
     if (mode) await refAction(`git reset --${mode} ${sha.slice(0, 12)}`, 'reset_branch', sha, mode);
   }
 
-  /** New branch starting at `sha` (a commit, or the tip of `from`), optionally switching to it. */
-  async function createBranchFrom(sha: string, from: string) {
+  /** New branch starting at `sha` (a commit, or the tip of the reference `from`), optionally switching to it. */
+  async function createBranchFrom(sha: string, from?: string) {
+    const origin = from ?? sha.slice(0, 8);
     const answer = await askForm({
-      title: 'Crea branch',
-      text: `Il nuovo branch parte da ${from}.`,
-      input: { label: 'Nome del nuovo branch', placeholder: 'feature/nome' },
-      checks: [{ key: 'switch', label: 'Passa al nuovo branch', detail: 'Altrimenti resti sul branch attuale.', checked: true }],
-      confirm: 'Crea branch',
+      title: t('graph.createBranch.title'),
+      text: t(from ? 'graph.createBranch.fromRef' : 'graph.createBranch.fromCommit', { name: origin }),
+      input: { label: t('graph.createBranch.name'), placeholder: t('graph.createBranch.placeholder') },
+      checks: [{ key: 'switch', label: t('graph.createBranch.switch'), detail: t('graph.createBranch.switchDetail'), checked: true }],
+      confirm: t('graph.createBranch.confirm'),
     });
     if (!answer) return;
     try {
-      await logGit(repo, `git branch ${answer.value} ${from}`, 'create_branch_at', { path: repo, name: answer.value, sha });
+      await logGit(repo, `git branch ${answer.value} ${origin}`, 'create_branch_at', { path: repo, name: answer.value, sha });
       if (answer.checks.switch) await logGit(repo, 'git switch ' + answer.value, 'git_action', { path: repo, action: 'switch_branch', value: answer.value });
       done();
     } catch (error) { fail(error); }
@@ -171,17 +176,17 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     try {
       info = await invoke('read_branch_info', { path: repo, name });
     } catch (error) { fail(error); return; }
-    if (info.current) { fail(`«${name}» è il branch corrente: passa a un altro branch prima di eliminarlo.`); return; }
+    if (info.current) { fail(t('graph.deleteBranch.current', { name })); return; }
     const lost = info.unique_commits;
     const answer = await askForm({
-      title: `Elimina il branch «${name}»`,
-      text: 'Il punto attuale del branch resta in Recupero della cronologia, da cui puoi ricrearlo.',
-      warning: lost ? (lost === 1 ? '1 commit di questo branch non è in nessun altro branch o tag.' : `${lost} commit di questo branch non sono in nessun altro branch o tag.`) : undefined,
+      title: t('graph.deleteBranch.title', { name }),
+      text: t('graph.deleteBranch.text'),
+      warning: lost ? t('graph.deleteBranch.unique', { count: lost }) : undefined,
       checks: [
-        ...(lost ? [{ key: 'force', label: 'Elimina comunque', detail: 'I commit non uniti restano recuperabili solo da Recupero della cronologia.', required: true }] : []),
-        ...(info.remote ? [{ key: 'remote', label: `Elimina anche dal remoto (${info.remote.name})`, detail: `Il branch sparisce dal server per tutti se punta ancora a ${info.remote.sha.slice(0, 12)}.` }] : []),
+        ...(lost ? [{ key: 'force', label: t('graph.deleteBranch.force'), detail: t('graph.deleteBranch.forceDetail'), required: true }] : []),
+        ...(info.remote ? [{ key: 'remote', label: t('graph.deleteBranch.alsoRemote', { name: info.remote.name }), detail: t('graph.deleteBranch.alsoRemoteDetail', { sha: info.remote.sha.slice(0, 12) }) }] : []),
       ],
-      confirm: 'Elimina branch',
+      confirm: t('graph.deleteBranch.confirm'),
       danger: true,
     });
     if (!answer) return;
@@ -189,23 +194,23 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     const remote = answer.checks.remote ? info.remote : null;
     try {
       const result = await logGit<{ status: string; output: string }>(repo,
-        `git branch ${force ? '-D' : '-d'} ${name}` + (remote ? ` · Elimina ${remote.name} dal remoto` : ''),
+        remote ? t('graph.log.deleteBranchRemote', { command: `git branch ${force ? '-D' : '-d'} ${name}`, name: remote.name }) : `git branch ${force ? '-D' : '-d'} ${name}`,
         'delete_branch', { path: repo, name, force, remote });
       if (current !== generation) return;
       done();
-      if (result.status === 'partial') document.dispatchEvent(new CustomEvent('app-error', { detail: result.output }));
+      if (result.status === 'partial') document.dispatchEvent(new CustomEvent('app-error', { detail: backendText(result.output) }));
     } catch (error) { fail(error); }
   }
 
   async function deleteRemoteBranch(remoteBranch: string, sha: string) {
     const answer = await askForm({
-      title: `Elimina il branch remoto «${remoteBranch}»`,
-      text: `Il branch sparisce dal server per tutti se punta ancora a ${sha.slice(0, 12)}. Il commit resta in Recupero della cronologia su questo computer.`,
-      checks: [{ key: 'sure', label: 'Ho capito: eliminalo dal server', required: true }],
-      confirm: 'Elimina dal remoto',
+      title: t('graph.deleteRemote.title', { name: remoteBranch }),
+      text: t('graph.deleteRemote.text', { sha: sha.slice(0, 12) }),
+      checks: [{ key: 'sure', label: t('graph.deleteRemote.sure'), required: true }],
+      confirm: t('graph.deleteRemote.confirm'),
       danger: true,
     });
-    if (answer) await refAction('Elimina dal remoto ' + remoteBranch, 'delete_remote_branch', remoteBranch, sha);
+    if (answer) await refAction(t('graph.log.deleteRemote', { name: remoteBranch }), 'delete_remote_branch', remoteBranch, sha);
   }
 
   function commitMenu(event: MouseEvent, line: Line, head: string | null) {
@@ -213,35 +218,35 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     const sha = line.sha;
     const merge = line.parents.length > 1;
     const onHead = sha === head;
-    const pickHint = merge ? 'scegli il genitore' : undefined;
+    const pickHint = merge ? t('graph.menu.pickParent') : undefined;
     const items: MenuItem[] = [
-      { label: 'Mostra dettagli', icon: 'commit', action: () => void selectCommit({ sha }, line.subject) },
+      { label: t('graph.menu.details'), icon: 'commit', action: () => void selectCommit({ sha }, line.subject) },
       { separator: true },
-      { label: 'Aggiungi tag…', icon: 'tag', action: () => openSection(sha, line.subject, 'Tag') },
-      { label: 'Crea branch…', icon: 'branch', action: () => void createBranchFrom(sha, 'il commit ' + sha.slice(0, 8)) },
+      { label: t('graph.menu.addTag'), icon: 'tag', action: () => openSection(sha, line.subject, 'tag') },
+      { label: t('graph.menu.createBranch'), icon: 'branch', action: () => void createBranchFrom(sha) },
       { separator: true },
-      { label: 'Checkout…', icon: 'commit', hint: 'HEAD scollegato', disabled: onHead, action: () => {
-        if (window.confirm(`Passare al commit ${sha.slice(0, 8)} senza branch (HEAD scollegato)?`)) void refAction('git switch --detach ' + sha.slice(0, 12), 'checkout_detached', sha);
+      { label: t('graph.menu.checkout'), icon: 'commit', hint: t('graph.menu.detached'), disabled: onHead, action: () => {
+        if (window.confirm(t('graph.confirm.checkoutCommit', { sha: sha.slice(0, 8) }))) void refAction('git switch --detach ' + sha.slice(0, 12), 'checkout_detached', sha);
       } },
       { label: 'Cherry-pick…', icon: 'commit', hint: pickHint, disabled: onHead,
         action: () => merge ? void selectCommit({ sha }, line.subject) : void applyCommit('cherry-pick', sha).catch(fail) },
       { label: 'Revert…', icon: 'restore', hint: pickHint,
         action: () => merge ? void selectCommit({ sha }, line.subject) : void applyCommit('revert', sha).catch(fail) },
-      { label: 'Rimuovi commit…', icon: 'remove', danger: true, disabled: merge, action: () => void dropCommit(sha, line.subject) },
+      { label: t('graph.menu.drop'), icon: 'remove', danger: true, disabled: merge, action: () => void dropCommit(sha, line.subject) },
       { separator: true },
-      { label: `Merge nel branch corrente…`, icon: 'combine', disabled: onHead, action: () => compare(sha) },
-      { label: `Ribasa ${targetBranch} su questo commit…`, icon: 'up', disabled: onHead, action: () => compare(sha) },
-      { label: `Reset di ${targetBranch} a questo commit…`, icon: 'restore', disabled: onHead, action: () => void resetTo(sha) },
+      { label: t('graph.menu.mergeInto'), icon: 'combine', disabled: onHead, action: () => compare(sha) },
+      { label: t('graph.menu.rebaseOnCommit', { branch: backendText(targetBranch) }), icon: 'up', disabled: onHead, action: () => compare(sha) },
+      { label: t('graph.menu.resetTo', { branch: backendText(targetBranch) }), icon: 'restore', disabled: onHead, action: () => void resetTo(sha) },
       { separator: true },
-      { label: 'Modifica cronologia da qui…', icon: 'edit', action: () => void openHistoryEditor(repo, sha, conflict => {
+      { label: t('graph.menu.editHistory'), icon: 'edit', action: () => void openHistoryEditor(repo, sha, conflict => {
         if (current === generation) onCommitOperation(conflict);
       }).catch(fail) },
-      { label: 'Squash fino a HEAD…', icon: 'combine', disabled: onHead, action: () => openSection(sha, line.subject, 'Squash') },
+      { label: t('graph.menu.squash'), icon: 'combine', disabled: onHead, action: () => openSection(sha, line.subject, 'squash') },
       { separator: true },
-      { label: 'Copia hash', icon: 'commit', hint: sha.slice(0, 8), action: () => copy(sha, 'Hash') },
-      { label: 'Copia messaggio', icon: 'message', action: () => copy(line.subject, 'Messaggio') },
+      { label: t('graph.menu.copyHash'), icon: 'commit', hint: sha.slice(0, 8), action: () => copy(sha, 'hash') },
+      { label: t('graph.menu.copyMessage'), icon: 'message', action: () => copy(line.subject, 'message') },
       { separator: true },
-      { label: 'Pipeline del commit', icon: 'delivery', action: () => {
+      { label: t('graph.menu.pipelines'), icon: 'delivery', action: () => {
         document.dispatchEvent(new Event('show-commit-pipelines'));
         showCommitRuns(sha);
       } },
@@ -261,16 +266,16 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     try {
       const remote = choosePullRemote(await readPullRemotes(), preferred);
       if (current !== generation) return;
-      if (!remote) throw new Error('Nessun remoto con GitHub, GitLab o Bitbucket: non posso aprire una pull request.');
+      if (!remote) throw new Error(t('graph.pull.noRemote'));
       showCreatePull(repo, remote.remote, remote.provider, created => {
         document.dispatchEvent(new CustomEvent('pull-requests-changed', { detail: { path: repo, remote: remote.remote, created } }));
       }, source);
-    } catch (error) { document.dispatchEvent(new CustomEvent('app-error', { detail: String(error) })); }
+    } catch (error) { document.dispatchEvent(new CustomEvent('app-error', { detail: errorText(error) })); }
   }
 
   function createPullItem(source: string, remote?: string): MenuItem {
     const request = pullTerms(choosePullRemote(pullRemotes, remote)?.provider);
-    return { label: `Apri ${request.name} da ${source}…`, icon: 'pullRequest', action: () => void openPullRequest(source, remote) };
+    return { label: t('graph.menu.openPull', { name: request.name, source }), icon: 'pullRequest', action: () => void openPullRequest(source, remote) };
   }
 
   /** Menu for a branch or tag label: actions depend on the kind of reference. */
@@ -280,63 +285,63 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     const kind = chip.dataset.kind;
     const name = chip.dataset.name ?? chip.textContent ?? '';
     if (!name || name === 'HEAD') return commitMenu(event, line, null);
-    const copyName: MenuItem = { label: 'Copia nome', icon: 'message', action: () => copy(name, 'Nome') };
+    const copyName: MenuItem = { label: t('graph.menu.copyName'), icon: 'message', action: () => copy(name, 'name') };
     let items: MenuItem[];
     if (kind === 'head') {
       // The checked-out branch has no remote branch yet: the same sheet offers to publish it.
       const status = await invoke<{ upstream: string | null }>('read_sync_status', { path: repo }).catch(() => null);
       items = [
-        { label: status?.upstream === null ? `Pubblica ${name}…` : `Push di ${name}…`, icon: 'push', action: () => void confirmSync(repo, 'push', done).catch(fail) },
-        { label: `Pull in ${name}…`, icon: 'pull', action: () => void confirmSync(repo, 'pull', done).catch(fail) },
+        { label: t(status?.upstream === null ? 'graph.menu.publish' : 'graph.menu.push', { name }), icon: 'push', action: () => void confirmSync(repo, 'push', done).catch(fail) },
+        { label: t('graph.menu.pull', { name }), icon: 'pull', action: () => void confirmSync(repo, 'pull', done).catch(fail) },
         { separator: true },
         createPullItem(name),
         { separator: true },
-        { label: 'Crea branch da qui…', icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
-        { label: 'Rinomina branch…', icon: 'edit', action: () => void rename(name) },
-        { label: 'Elimina branch…', icon: 'remove', hint: 'è il branch corrente', disabled: true, action: () => {} },
+        { label: t('graph.menu.branchFromHere'), icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
+        { label: t('graph.menu.rename'), icon: 'edit', action: () => void rename(name) },
+        { label: t('graph.menu.deleteBranch'), icon: 'remove', hint: t('graph.menu.isCurrent'), disabled: true, action: () => {} },
         { separator: true },
         copyName,
       ];
     } else if (kind === 'local') {
       items = [
-        { label: `Checkout di ${name}`, icon: 'branch', action: () => void (async () => {
+        { label: t('graph.menu.checkoutRef', { name }), icon: 'branch', action: () => void (async () => {
           try { await logGit(repo, 'git switch ' + name, 'git_action', { path: repo, action: 'switch_branch', value: name }); done(); }
           catch (error) { fail(error); }
         })() },
         { separator: true },
-        { label: `Merge di ${name} in ${targetBranch}…`, icon: 'combine', action: () => compare('refs/heads/' + name) },
-        { label: `Ribasa ${targetBranch} su ${name}…`, icon: 'up', action: () => compare('refs/heads/' + name) },
+        { label: t('graph.menu.mergeRef', { name, branch: backendText(targetBranch) }), icon: 'combine', action: () => compare('refs/heads/' + name) },
+        { label: t('graph.menu.rebaseOnRef', { name, branch: backendText(targetBranch) }), icon: 'up', action: () => compare('refs/heads/' + name) },
         createPullItem(name),
         { separator: true },
-        { label: 'Crea branch da qui…', icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
-        { label: 'Rinomina branch…', icon: 'edit', action: () => void rename(name) },
-        { label: 'Elimina branch…', icon: 'remove', danger: true, action: () => void deleteBranch(name) },
+        { label: t('graph.menu.branchFromHere'), icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
+        { label: t('graph.menu.rename'), icon: 'edit', action: () => void rename(name) },
+        { label: t('graph.menu.deleteBranch'), icon: 'remove', danger: true, action: () => void deleteBranch(name) },
         { separator: true },
         copyName,
       ];
     } else if (kind === 'remote') {
       const local = name.slice(name.indexOf('/') + 1);
       items = [
-        { label: `Checkout come ${local}`, icon: 'branch', hint: 'nuovo branch locale', action: () => void refAction('git switch --track ' + name, 'checkout_remote', name) },
+        { label: t('graph.menu.checkoutAs', { name: local }), icon: 'branch', hint: t('graph.menu.newLocal'), action: () => void refAction('git switch --track ' + name, 'checkout_remote', name) },
         { separator: true },
-        { label: `Merge di ${name} in ${targetBranch}…`, icon: 'combine', action: () => compare('refs/remotes/' + name) },
-        { label: `Ribasa ${targetBranch} su ${name}…`, icon: 'up', action: () => compare('refs/remotes/' + name) },
+        { label: t('graph.menu.mergeRef', { name, branch: backendText(targetBranch) }), icon: 'combine', action: () => compare('refs/remotes/' + name) },
+        { label: t('graph.menu.rebaseOnRef', { name, branch: backendText(targetBranch) }), icon: 'up', action: () => compare('refs/remotes/' + name) },
         createPullItem(local, name.slice(0, name.indexOf('/'))),
         { separator: true },
-        { label: 'Crea branch da qui…', icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
-        { label: 'Elimina branch remoto…', icon: 'remove', danger: true, action: () => void deleteRemoteBranch(name, line.sha) },
+        { label: t('graph.menu.branchFromHere'), icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
+        { label: t('graph.menu.deleteRemote'), icon: 'remove', danger: true, action: () => void deleteRemoteBranch(name, line.sha) },
         { separator: true },
         copyName,
       ];
     } else {
       items = [
-        { label: 'Checkout…', icon: 'commit', hint: 'HEAD scollegato', action: () => {
-          if (window.confirm(`Passare al tag ${name} senza branch (HEAD scollegato)?`)) void refAction('git switch --detach ' + name, 'checkout_detached', line.sha);
+        { label: t('graph.menu.checkout'), icon: 'commit', hint: t('graph.menu.detached'), action: () => {
+          if (window.confirm(t('graph.confirm.checkoutTag', { name }))) void refAction('git switch --detach ' + name, 'checkout_detached', line.sha);
         } },
-        { label: 'Crea branch da qui…', icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
+        { label: t('graph.menu.branchFromHere'), icon: 'branch', action: () => void createBranchFrom(line.sha, name) },
         { separator: true },
-        { label: 'Elimina tag…', icon: 'remove', danger: true, action: () => {
-          if (window.confirm(`Eliminare il tag locale «${name}»?`)) void refAction('git tag -d ' + name, 'delete_tag', name);
+        { label: t('graph.menu.deleteTag'), icon: 'remove', danger: true, action: () => {
+          if (window.confirm(t('graph.confirm.deleteTag', { name }))) void refAction('git tag -d ' + name, 'delete_tag', name);
         } },
         { separator: true },
         copyName,
@@ -346,7 +351,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
   }
 
   async function rename(name: string) {
-    const next = await askText('Rinomina branch', `Nuovo nome per «${name}»`, { value: name, confirm: 'Rinomina' });
+    const next = await askText(t('graph.rename.title'), t('graph.rename.text', { name }), { value: name, confirm: t('graph.rename.confirm') });
     if (next && next !== name) await refAction(`git branch -m ${name} ${next}`, 'rename_branch', name, next);
   }
 
@@ -357,7 +362,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     const close = document.createElement('button');
     close.append(icon('close'));
     close.className = 'close-detail';
-    close.setAttribute('aria-label', 'Chiudi dettaglio');
+    close.setAttribute('aria-label', t('graph.detail.close'));
     close.onclick = () => {
       detailGeneration++;
       choose(null);
@@ -365,7 +370,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
       graph.querySelector<HTMLButtonElement>('[data-sha="' + selection.sha + '"]')?.focus();
     };
     const title = document.createElement('h2');
-    title.textContent = subject ?? graph.querySelector<HTMLElement>('[data-sha="' + selection.sha + '"] .commit-subject')?.textContent ?? 'Dettaglio commit';
+    title.textContent = subject ?? graph.querySelector<HTMLElement>('[data-sha="' + selection.sha + '"] .commit-subject')?.textContent ?? t('graph.detail.title');
     const hash = document.createElement('code');
     hash.className = 'commit-hash';
     hash.textContent = selection.sha.slice(0, 12);
@@ -381,7 +386,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     header.append(heading, close);
     const filesTitle = document.createElement('h3');
     filesTitle.className = 'section-title';
-    filesTitle.textContent = 'File modificati';
+    filesTitle.textContent = t('graph.detail.files');
     const files = document.createElement('div');
     files.className = 'files';
     const diff = document.createElement('pre');
@@ -390,19 +395,19 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     const actions = document.createElement('div');
     actions.className = 'actions';
     const pipelines = document.createElement('button');
-    pipelines.append(icon('delivery'), 'Pipeline del commit');
+    pipelines.append(icon('delivery'), t('graph.menu.pipelines'));
     pipelines.onclick = () => {
       document.dispatchEvent(new Event('show-commit-pipelines'));
       showCommitRuns(selection.sha);
     };
     const rewrite = document.createElement('button');
-    rewrite.append(icon('edit'), 'Modifica cronologia…');
-    rewrite.title = 'Riordina, combina, rimuovi o rinomina i commit da qui fino a HEAD';
+    rewrite.append(icon('edit'), t('graph.detail.editHistory'));
+    rewrite.title = t('graph.detail.editHistoryHint');
     rewrite.onclick = () => {
       message.textContent = '';
       void openHistoryEditor(repo, selection.sha, conflict => {
         if (current === generation) onCommitOperation(conflict);
-      }).catch(error => { message.textContent = String(error); });
+      }).catch(error => { message.textContent = errorText(error); });
     };
     actions.append(pipelines, rewrite);
     const operations = [
@@ -418,7 +423,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
         try {
           await applyCommit(operation.command, selection.sha, selection.parent);
         } catch (error) {
-          message.textContent = String(error);
+          message.textContent = errorText(error);
         } finally {
           for (const control of buttons) control.disabled = false;
         }
@@ -437,14 +442,14 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     async function selectFile(file: string) {
       choose({ ...selection, file });
       for (const item of files.querySelectorAll<HTMLButtonElement>('button')) item.setAttribute('aria-pressed', String(item.dataset.file === file));
-      diff.textContent = 'Caricamento del diff…';
+      diff.textContent = t('graph.detail.loadingDiff');
       try {
         const patch = await invoke<string>('read_patch', { path: repo, sha: selection.sha, file, parent: selection.parent });
         if (current === generation && request === detailGeneration && selected?.file === file) {
           renderPatch(diff, patch);
         }
       } catch (error) {
-        if (current === generation && request === detailGeneration && selected?.file === file) diff.textContent = String(error);
+        if (current === generation && request === detailGeneration && selected?.file === file) diff.textContent = errorText(error);
       }
     }
 
@@ -453,11 +458,11 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
       if (current !== generation || request !== detailGeneration) return;
       if (parents.length > 1) {
         const label = document.createElement('label');
-        label.textContent = 'Genitore di riferimento ';
+        label.textContent = t('graph.detail.referenceParent') + ' ';
         const picker = document.createElement('select');
-        picker.append(new Option('Scegli il genitore', ''));
+        picker.append(new Option(t('graph.detail.chooseParent'), ''));
         for (const [index, sha] of parents.entries()) {
-          picker.append(new Option('Genitore ' + (index + 1) + ' · ' + sha.slice(0, 12), String(index + 1)));
+          picker.append(new Option(t('graph.detail.parent', { number: index + 1, sha: sha.slice(0, 12) }), String(index + 1)));
         }
         picker.value = selection.parent ? String(selection.parent) : '';
         picker.onchange = () => void selectCommit({ sha: selection.sha, parent: Number(picker.value) || undefined });
@@ -467,7 +472,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
       for (const button of buttons) button.disabled = parents.length > 1 && !selection.parent;
       const names = await invoke<string[]>('read_commit_files', { path: repo, sha: selection.sha, parent: selection.parent });
       if (current !== generation || request !== detailGeneration) return;
-      if (!names.length) files.textContent = 'Nessun file modificato.';
+      if (!names.length) files.textContent = t('graph.detail.noFiles');
       for (const file of names) {
         const button = document.createElement('button');
         button.className = 'file-item';
@@ -509,7 +514,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
   function reload() {
     loadToken++;
     clear();
-    summary.textContent = 'Caricamento…';
+    summary.textContent = t('graph.loadingShort');
     void load(0);
   }
 
@@ -546,7 +551,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
       graph.scrollTop = scroll;
       if (first && selected) void selectCommit(selected);
     } catch (error) {
-      if (current === generation && token === loadToken) summary.textContent = String(error);
+      if (current === generation && token === loadToken) summary.textContent = errorText(error);
     } finally {
       refreshing = false;
       toolbar.refresh.disabled = false;
@@ -602,7 +607,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
       draw(page);
       if (!offset && selected) void selectCommit(selected);
     } catch (error) {
-      if (current === generation && token === loadToken) summary.textContent = String(error);
+      if (current === generation && token === loadToken) summary.textContent = errorText(error);
     }
   }
 
@@ -617,7 +622,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     summary.textContent = '';
     toolbar.showCount(page.total);
     if (first && !page.lines.length) {
-      graph.append(cell('empty-state', hasFilter(filter) ? 'Nessun commit corrisponde ai filtri.' : 'Nessun commit.'));
+      graph.append(cell('empty-state', t(hasFilter(filter) ? 'graph.empty.filtered' : 'graph.empty')));
       return;
     }
     const rows: HTMLElement[] = [];
@@ -625,13 +630,13 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
       const layout = place({ sha: '', parents: [page.head] });
       const row = document.createElement('button');
       row.className = 'graph-row graph-uncommitted';
-      row.append(renderRow(layout, { virtual: true }), cell('commit-subject', 'Modifiche non salvate'), cell('commit-date', ''), cell('commit-author', ''), cell('commit-hash', '*'));
-      row.title = 'Apri le modifiche locali';
+      row.append(renderRow(layout, { virtual: true }), cell('commit-subject', t('graph.uncommitted')), cell('commit-date', ''), cell('commit-author', ''), cell('commit-hash', '*'));
+      row.title = t('graph.openChanges');
       row.onclick = () => document.dispatchEvent(new Event('show-working-copy'));
       row.oncontextmenu = event => {
         event.preventDefault();
         showContextMenu(event.clientX, event.clientY, [
-          { label: 'Apri modifiche locali', icon: 'work', action: () => document.dispatchEvent(new Event('show-working-copy')) },
+          { label: t('graph.menu.openChanges'), icon: 'work', action: () => document.dispatchEvent(new Event('show-working-copy')) },
         ]);
       };
       lanes = Math.max(lanes, layout.width);
@@ -666,14 +671,14 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
       if (line.parents.length > 1) row.classList.add('graph-merge');
       const date = new Date(line.date * 1000);
       const when = cell('commit-date', line.date ? dateFormat.format(date) : '');
-      when.title = date.toLocaleString('it-IT');
+      when.title = date.toLocaleString(locale());
       row.append(
         renderRow(layout, { head: sha === page.head, merge: line.parents.length > 1 }),
         description, when, cell('commit-author', line.author), cell('commit-hash', sha.slice(0, 8)),
       );
       const sync = page.incoming.includes(sha) ? 'incoming' : page.outgoing.includes(sha) ? 'outgoing' : '';
       if (sync) row.dataset.sync = sync;
-      row.title = line.subject + (sync === 'incoming' ? '\nSul remoto, non ancora scaricato' : sync === 'outgoing' ? '\nSolo in locale, non ancora pushato' : '');
+      row.title = line.subject + (sync === 'incoming' ? '\n' + t('graph.sync.incoming') : sync === 'outgoing' ? '\n' + t('graph.sync.outgoing') : '');
       row.onclick = () => void selectCommit({ sha }, line.subject);
       row.oncontextmenu = event => commitMenu(event, line, page.head);
       rows.push(row);
@@ -683,7 +688,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     if (page.next !== null) {
       const next = page.next;
       const more = document.createElement('button');
-      more.textContent = 'Carica altri commit';
+      more.textContent = t('graph.loadMore');
       more.className = 'load-more';
       more.onclick = () => {
         more.remove();

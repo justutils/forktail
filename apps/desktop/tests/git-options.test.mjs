@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gitDefaults, fetchValue, pullValue, fetchCommand, pullCommand, pullDescription } from '../src/git-options.ts';
+// The sentence for the pull sheet is checked in Italian, whatever the language of the machine.
+globalThis.localStorage = { getItem: () => '{"language":"it"}' };
+const { gitDefaults, fetchValue, pullValue, fetchCommand, pullCommand, pullDescription } = await import('../src/git-options.ts');
 
 test('defaults reproduce the previous behaviour', () => {
   assert.equal(fetchValue(gitDefaults), '');

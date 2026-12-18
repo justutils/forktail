@@ -9,6 +9,7 @@ import { suggestCommitMessage } from './commit-ai';
 import { assistantButton } from './assistant-picker';
 import { settings } from './settings';
 import { pullCommand } from './git-options';
+import { errorText, t } from './i18n';
 
 
 type Changes = { unstaged: string[]; staged: string[]; untracked: string[]; conflicted: string[]; codes: Record<string, string> };
@@ -34,12 +35,12 @@ let stopWatching = () => {};
 
 /** Letter, colour kind and description for a `git status` code. */
 function describe(code: string): [string, string, string] {
-  if (code === '??') return ['U', 'added', 'Non tracciato'];
+  if (code === '??') return ['U', 'added', t('changes.status.untracked')];
   const letter = [code[0], code[1]].find(value => value && value !== ' ' && value !== '?') ?? 'M';
-  if (letter === 'A') return ['A', 'added', 'Nuovo'];
-  if (letter === 'D') return ['D', 'deleted', 'Eliminato'];
-  if (letter === 'R') return ['R', 'modified', 'Rinominato'];
-  return ['M', 'modified', 'Modificato'];
+  if (letter === 'A') return ['A', 'added', t('changes.status.added')];
+  if (letter === 'D') return ['D', 'deleted', t('changes.status.deleted')];
+  if (letter === 'R') return ['R', 'modified', t('changes.status.renamed')];
+  return ['M', 'modified', t('changes.status.modified')];
 }
 
 export function showChanges(host: HTMLElement, path: string | undefined, refresh: () => void) {
@@ -66,8 +67,8 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
   makeResizable(diff, { edge: 'left', key: 'detail', min: 280, max: () => body.clientWidth - 260, signal });
   const message = node('p');
   message.setAttribute('role', 'status');
-  const summary = node('summary', 'Modifiche locali');
-  const reload = refreshButton('Aggiorna le modifiche locali', event => {
+  const summary = node('summary', t('changes.title'));
+  const reload = refreshButton(t('changes.refresh'), event => {
     // Inside the summary: do not collapse the panel.
     event?.preventDefault();
     event?.stopPropagation();
@@ -86,7 +87,7 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     busy = true;
     message.textContent = '';
     try { await work(); }
-    catch (error) { if (!signal.aborted) message.textContent = String(error); }
+    catch (error) { if (!signal.aborted) message.textContent = errorText(error); }
     finally { busy = false; }
   }
 
@@ -94,7 +95,7 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     const argument = JSON.stringify(value);
     return ({
       stage: 'git add -- ' + argument,
-      unstage: 'Rimuovi dallo staging ' + argument,
+      unstage: t('changes.log.unstage', { file: argument }),
       commit: 'git commit',
       commit_signed: 'git commit -S',
       create_branch: 'git switch -c ' + argument,
@@ -134,7 +135,7 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
           await logGit(repo, 'git push', 'git_action', { path: repo, action: 'push', value: '' });
         } catch (error) {
           await finish();
-          throw new Error('Commit creato, ma il push non è riuscito.\n' + error);
+          throw new Error(t('changes.pushFailed', { error: errorText(error) }));
         }
       }
       await finish();
@@ -157,7 +158,7 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     header.className = 'detail-header';
     const close = actionButton('', closeDiff, 'close');
     close.className = 'close-detail';
-    close.setAttribute('aria-label', 'Chiudi diff');
+    close.setAttribute('aria-label', t('changes.diff.close'));
     header.append(node('h3', file), close);
     const pre = node('pre');
     renderPatch(pre, patch);
@@ -166,8 +167,8 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     diff.hidden = false;
     diff.replaceChildren(header, hunks, pre);
     for (let hunk = 0; hunk < count; hunk++) {
-      hunks.append(actionButton('Aggiungi blocco ' + (hunk + 1), () => void run(async () => {
-        await logGit(repo, 'git apply --cached · ' + file + ' · blocco ' + (hunk + 1), 'stage_hunk', { path: repo, file, expected: snapshot, hunk });
+      hunks.append(actionButton(t('changes.hunk.add', { number: hunk + 1 }), () => void run(async () => {
+        await logGit(repo, t('changes.log.stageHunk', { file, number: hunk + 1 }), 'stage_hunk', { path: repo, file, expected: snapshot, hunk });
         await reloadChanges();
       })));
     }
@@ -185,16 +186,16 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     if (conflicted.length) {
       const notice = node('div');
       notice.className = 'conflict-notice';
-      notice.append(node('strong', conflicted.length === 1 ? '1 file in conflitto' : conflicted.length + ' file in conflitto'),
-        node('span', 'Risolvili per completare l’operazione in corso.'));
-      const open = actionButton('Risolvi conflitti', () => {
+      notice.append(node('strong', t('changes.conflicts.count', { count: conflicted.length })),
+        node('span', t('changes.conflicts.hint')));
+      const open = actionButton(t('changes.conflicts.resolveAll'), () => {
         document.dispatchEvent(new Event('show-merge'));
         document.dispatchEvent(new CustomEvent('resolve-conflicts'));
       });
       open.classList.add('primary');
       notice.append(open);
       files.append(notice);
-      const title = node('h3', 'In conflitto');
+      const title = node('h3', t('changes.conflicts.title'));
       title.className = 'section-title';
       title.append(node('span', String(conflicted.length)));
       files.append(title);
@@ -204,11 +205,11 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
         const badge = node('span', '!');
         badge.className = 'file-status';
         badge.dataset.kind = 'conflict';
-        badge.title = 'In conflitto';
+        badge.title = t('changes.conflicts.title');
         const name = node('span', file);
         name.className = 'file-name';
         name.title = file;
-        const resolve = actionButton('Risolvi', () => document.dispatchEvent(new CustomEvent('resolve-conflicts', { detail: file })));
+        const resolve = actionButton(t('changes.conflicts.resolve'), () => document.dispatchEvent(new CustomEvent('resolve-conflicts', { detail: file })));
         resolve.className = 'conflict-resolve';
         row.append(badge, name, resolve);
         files.append(row);
@@ -228,12 +229,12 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
 
     const toolbar = node('div');
     toolbar.className = 'changes-toolbar';
-    const total = node('strong', all.length === 1 ? '1 file cambiato' : all.length + ' file cambiati');
+    const total = node('strong', t('changes.total', { count: all.length }));
     const treeKey = 'changes-tree';
     const tree = localStorage.getItem(treeKey) !== 'list';
     const views = node('div');
     views.className = 'segmented changes-view';
-    for (const [value, label] of [['tree', 'Cartelle'], ['list', 'Elenco']] as const) {
+    for (const [value, label] of [['tree', t('changes.view.tree')], ['list', t('changes.view.list')]] as const) {
       const option = actionButton(label, () => { localStorage.setItem(treeKey, value); void run(load); });
       option.setAttribute('aria-checked', String((value === 'tree') === tree));
       views.append(option);
@@ -250,14 +251,14 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
       }
       await reloadChanges();
     });
-    const stageCircle = (items: Entry[], label: string) => {
+    const stageCircle = (items: Entry[], kind: 'file' | 'folder' | 'root', name = '') => {
       const full = items.every(entry => entry.staged && !entry.unstaged);
       const none = items.every(entry => !entry.staged);
       const circle = actionButton('', () => void toggleMany(items, !full));
       circle.className = 'stage-toggle';
       circle.dataset.state = full ? 'staged' : none ? 'none' : 'partial';
       if (full) circle.append(icon('check'));
-      const text = full ? 'Rimuovi dallo staging ' + label : 'Aggiungi allo staging ' + label;
+      const text = t(`changes.${full ? 'unstage' : 'stage'}.${kind}`, { name });
       circle.title = text;
       circle.setAttribute('aria-label', text);
       return circle;
@@ -265,9 +266,9 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     // Stage or unstage everything at once, from the toolbar.
     if (all.length) {
       const everything = all.every(entry => entry.staged && !entry.unstaged);
-      const bulk = actionButton(everything ? 'Rimuovi tutti' : 'Aggiungi tutti', () => void toggleMany(all, !everything));
+      const bulk = actionButton(t(everything ? 'changes.bulk.unstage' : 'changes.bulk.stage'), () => void toggleMany(all, !everything));
       bulk.className = 'stage-all';
-      bulk.title = everything ? 'Rimuovi tutti i file dallo staging' : 'Aggiungi tutti i file allo staging';
+      bulk.title = t(everything ? 'changes.bulk.unstageHint' : 'changes.bulk.stageHint');
       toolbar.insertBefore(bulk, views);
     }
     const fileRow = (entry: Entry, showFolder: boolean) => {
@@ -279,7 +280,7 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
       const badge = node('span', letter);
       badge.className = 'file-status';
       badge.dataset.kind = kind;
-      badge.title = description + (entry.staged && entry.unstaged ? ' · in parte nello staging' : entry.staged ? ' · nello staging' : '');
+      badge.title = entry.staged && entry.unstaged ? t('changes.badge.partial', { description }) : entry.staged ? t('changes.badge.staged', { description }) : description;
       const slash = entry.path.lastIndexOf('/');
       const name = actionButton('', () => void run(() => readDiff(entry.path, entry.staged && !entry.unstaged)));
       name.className = 'file-name';
@@ -289,7 +290,7 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
         const folder = node('small', entry.path.slice(0, slash));
         name.append(folder);
       }
-      row.append(badge, name, stageCircle([entry], entry.path));
+      row.append(badge, name, stageCircle([entry], 'file', entry.path));
       return row;
     };
     if (tree) {
@@ -314,8 +315,8 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
         });
         toggle.className = 'file-group-toggle';
         toggle.setAttribute('aria-expanded', String(!collapsed.has(folder)));
-        toggle.append(icon('folder'), node('span', folder ? folder.split('/').join(' / ') : 'Radice del repository'), node('small', String(items.length)));
-        head.append(toggle, stageCircle(items, 'la cartella ' + (folder || 'radice')));
+        toggle.append(icon('folder'), node('span', folder ? folder.split('/').join(' / ') : t('changes.folder.root')), node('small', String(items.length)));
+        head.append(toggle, folder ? stageCircle(items, 'folder', folder) : stageCircle(items, 'root'));
         group.classList.toggle('collapsed', collapsed.has(folder));
         group.append(head, ...items.map(entry => fileRow(entry, false)));
         files.append(group);
@@ -327,7 +328,7 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
       files.append(flat);
     }
     if (!all.length && !conflicted.length) {
-      const empty = node('p', 'Nessuna modifica locale.');
+      const empty = node('p', t('changes.empty'));
       empty.className = 'empty-state';
       files.append(empty);
     }
@@ -337,16 +338,16 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     box.className = 'commit-box';
     const head = node('div');
     head.className = 'commit-head';
-    const staged = node('span', stagedCount ? (stagedCount === 1 ? '1 file nello staging' : stagedCount + ' file nello staging') : 'Nessun file nello staging');
+    const staged = node('span', t(stagedCount ? 'changes.staged' : 'changes.stagedNone', { count: stagedCount }));
     staged.className = 'commit-count';
     staged.dataset.ready = String(stagedCount > 0);
     if (stagedCount) staged.prepend(icon('check'));
-    head.append(node('h3', 'Commit'), staged);
+    head.append(node('h3', t('changes.commit.title')), staged);
     const field = node('div');
     field.className = 'commit-field';
     const commit = node('textarea');
-    commit.placeholder = conflicted.length ? 'Risolvi i conflitti prima di fare commit' : 'Messaggio del commit · Ctrl+Invio per confermare';
-    commit.setAttribute('aria-label', 'Messaggio di commit');
+    commit.placeholder = t(conflicted.length ? 'changes.commit.placeholderConflicts' : 'changes.commit.placeholder');
+    commit.setAttribute('aria-label', t('changes.commit.label'));
     commit.rows = 4;
     commit.value = drafts.get(repo) ?? '';
     commit.disabled = !!conflicted.length;
@@ -356,19 +357,19 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
       className: 'commit-suggest',
       run: async assistant => {
         if (signal.aborted) return;
-        if (commit.value.trim() && !window.confirm('Sostituire il messaggio scritto con quello suggerito?')) return;
-        message.textContent = `${assistant.name} (${suggest.profile()?.label ?? ''}) sta leggendo le modifiche…`;
+        if (commit.value.trim() && !window.confirm(t('changes.commit.replaceConfirm'))) return;
+        message.textContent = t('changes.commit.reading', { name: assistant.name, profile: suggest.profile()?.label ?? '' });
         try {
           const text = await suggestCommitMessage(repo, assistant);
           if (signal.aborted) return;
           if (text) { commit.value = text; drafts.set(repo, text); update(); }
           message.textContent = '';
         } catch (error) {
-          if (!signal.aborted) message.textContent = String(error instanceof Error ? error.message : error);
+          if (!signal.aborted) message.textContent = errorText(error);
         }
       },
     });
-    suggest.setBlocked(!stagedCount || !!conflicted.length, 'Aggiungi file allo staging per chiedere un suggerimento');
+    suggest.setBlocked(!stagedCount || !!conflicted.length, t('changes.commit.suggestBlocked'));
     field.append(commit, suggest.element);
     const foot = node('div');
     foot.className = 'commit-foot';
@@ -378,8 +379,8 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     sign.type = 'checkbox';
     sign.checked = localStorage.getItem('commit-sign') === 'true';
     sign.onchange = () => localStorage.setItem('commit-sign', String(sign.checked));
-    signLabel.append(sign, 'Firma commit');
-    signLabel.title = 'Firma con la chiave GPG o SSH configurata in Git (git commit -S)';
+    signLabel.append(sign, t('changes.commit.sign'));
+    signLabel.title = t('changes.commit.signHint');
     const record = (push: boolean) => {
       const button = actionButton(push ? 'Commit & Push' : 'Commit', () => {
         if (!button.disabled) void git(sign.checked ? 'commit_signed' : 'commit', commit.value, push);

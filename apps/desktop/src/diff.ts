@@ -1,3 +1,5 @@
+import { t } from './i18n';
+
 export function renderPatch(target: HTMLElement, patch: string) {
   target.classList.add('diff');
   target.replaceChildren(...patch.split('\n').map(line => {
@@ -38,7 +40,7 @@ export function refChips(refs: string) {
       part.dataset.kind = 'remote';
       part.dataset.name = remote;
       part.textContent = remote.slice(0, remote.indexOf('/'));
-      part.title = remote + ' · allineato al locale';
+      part.title = t('diff.alignedWithLocal', { remote });
       chip.append(part);
       chip.title += ' · ' + remote;
     }

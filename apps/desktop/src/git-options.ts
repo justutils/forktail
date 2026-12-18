@@ -1,5 +1,7 @@
 // Git preferences and how they translate into the actions understood by the backend.
 
+import { t } from './i18n/index.ts';
+
 export type PullStrategy = 'ff' | 'rebase' | 'merge';
 
 export type GitSettings = {
@@ -50,6 +52,7 @@ export function pullCommand(git: GitSettings) {
 
 /** Sentence for the pull preview sheet. */
 export function pullDescription(git: GitSettings) {
-  const how = { ff: 'solo fast-forward', rebase: 'con rebase', merge: 'con merge' }[git.pullStrategy];
-  return how + (git.autoStash ? ', con stash automatico' : '');
+  const plain = { ff: 'gitOptions.pull.ff', rebase: 'gitOptions.pull.rebase', merge: 'gitOptions.pull.merge' } as const;
+  const stashed = { ff: 'gitOptions.pull.ffStash', rebase: 'gitOptions.pull.rebaseStash', merge: 'gitOptions.pull.mergeStash' } as const;
+  return t((git.autoStash ? stashed : plain)[git.pullStrategy]);
 }

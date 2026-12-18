@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { icon, type Icon } from './icons';
 import { logGit } from './output';
+import { errorText, locale, t } from './i18n';
 import type { SheetFile } from './sync-sheet';
 import {
   combine, combineTarget, initialState, messageOf, move, moveTo, separate, setMessage, summarize, toSteps, toggleRemoved,
@@ -10,8 +11,8 @@ import {
 type Preview = { branch: string; name: string; head: string; base: EditCommit; commits: EditCommit[]; dirty: boolean };
 type State = { operation: string | null; status: string };
 
-const dateFormat = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-const fullDate = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const dateFormat = new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const fullDate = new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') {
   const node = document.createElement(tag);
@@ -28,10 +29,6 @@ function iconButton(glyph: Icon, label: string, action: () => void) {
   button.setAttribute('aria-label', label);
   button.onclick = event => { event.stopPropagation(); action(); };
   return button;
-}
-
-function plural(count: number, one: string, many: string) {
-  return count + ' ' + (count === 1 ? one : many);
 }
 
 /**
@@ -56,24 +53,24 @@ export async function openHistoryEditor(repo: string, first: string, done: (conf
   const heading = element('div');
   const branch = element('span', 'editor-branch');
   branch.append(icon('branch'), preview.name);
-  heading.append(element('h2', '', 'Modifica cronologia'), branch);
-  const undo = iconButton('undo', 'Annulla ultima modifica', () => restore(past, future));
-  const redo = iconButton('redo', 'Ripeti', () => restore(future, past));
+  heading.append(element('h2', '', t('editor.title')), branch);
+  const undo = iconButton('undo', t('editor.undo'), () => restore(past, future));
+  const redo = iconButton('redo', t('editor.redo'), () => restore(future, past));
   header.append(heading, undo, redo);
 
   const list = element('div', 'editor-list');
   list.setAttribute('role', 'listbox');
-  list.setAttribute('aria-label', 'Commit da modificare, dal più recente');
+  list.setAttribute('aria-label', t('editor.listLabel'));
   const side = element('aside', 'editor-side');
   const body = element('div', 'editor-body');
   body.append(list, side);
 
   const footer = element('footer', 'editor-footer');
   const summary = element('div', 'editor-summary');
-  const cancel = element('button', '', 'Annulla');
+  const cancel = element('button', '', t('editor.cancel'));
   cancel.type = 'button';
   cancel.onclick = () => dialog.close();
-  const apply = element('button', 'primary', 'Applica');
+  const apply = element('button', 'primary', t('editor.apply'));
   apply.type = 'button';
   footer.append(summary, cancel, apply);
   dialog.append(header, body, footer);
@@ -105,7 +102,7 @@ export async function openHistoryEditor(repo: string, first: string, done: (conf
     node.dataset.index = String(index);
     const grip = element('span', 'editor-grip');
     grip.append(icon('grip'));
-    grip.title = 'Trascina per spostare';
+    grip.title = t('editor.drag');
     const lane = element('span', 'editor-lane');
     const text = element('div', 'editor-text');
     const subject = element('span', 'editor-subject', messageOf(item, commits).split('\n')[0]);
@@ -113,23 +110,23 @@ export async function openHistoryEditor(repo: string, first: string, done: (conf
     meta.append(element('code', '', commit.sha.slice(0, 8)), element('span', '', commit.author), element('span', '', dateFormat.format(new Date(commit.date * 1000))));
     text.append(subject, meta);
     const badges = element('span', 'editor-badges');
-    if (item.removed) badges.append(element('span', 'editor-tag', 'Rimosso'));
+    if (item.removed) badges.append(element('span', 'editor-tag', t('editor.removed')));
     else {
       if (item.edited) badges.append(element('span', 'editor-mark', '✎'));
       if (item.combined.length) badges.append(element('span', 'editor-count', String(item.combined.length + 1)));
     }
     const actions = element('span', 'editor-actions');
-    const up = iconButton('up', 'Sposta sopra', () => { update(move(state, index, -1)); });
+    const up = iconButton('up', t('editor.moveUp'), () => { update(move(state, index, -1)); });
     up.disabled = index === 0;
-    const down = iconButton('down', 'Sposta sotto', () => { update(move(state, index, 1)); });
+    const down = iconButton('down', t('editor.moveDown'), () => { update(move(state, index, 1)); });
     down.disabled = index === state.length - 1;
-    const merge = iconButton('combine', 'Combina con il commit sotto', () => {
+    const merge = iconButton('combine', t('editor.combine'), () => {
       const target = combineTarget(state, index);
       selected = state[target].sha;
       update(combine(state, index, commits));
     });
     merge.disabled = combineTarget(state, index) < 0;
-    const toggle = iconButton(item.removed ? 'restore' : 'remove', item.removed ? 'Ripristina' : 'Rimuovi', () => update(toggleRemoved(state, index)));
+    const toggle = iconButton(item.removed ? 'restore' : 'remove', t(item.removed ? 'editor.restore' : 'editor.remove'), () => update(toggleRemoved(state, index)));
     actions.append(up, down, merge, toggle);
     node.append(grip, lane, text, badges, actions);
     node.onclick = () => { selected = item.sha; render(); };
@@ -144,7 +141,7 @@ export async function openHistoryEditor(repo: string, first: string, done: (conf
     text.append(element('span', 'editor-subject', preview.base.subject));
     const meta = element('span', 'editor-meta');
     const lock = element('span', 'editor-locked');
-    lock.append(icon('lock'), 'Base · tutto ciò che sta sotto resta com’è');
+    lock.append(icon('lock'), t('editor.base'));
     meta.append(element('code', '', preview.base.sha.slice(0, 8)), lock);
     text.append(meta);
     base.append(element('span', 'editor-grip'), element('span', 'editor-lane'), text);
@@ -155,12 +152,12 @@ export async function openHistoryEditor(repo: string, first: string, done: (conf
   function renderSide() {
     const index = state.findIndex(item => item.sha === selected);
     const item = state[index];
-    if (!item) { side.replaceChildren(element('p', 'empty-state', 'Seleziona un commit.')); return; }
+    if (!item) { side.replaceChildren(element('p', 'empty-state', t('editor.select'))); return; }
     const commit = bySha.get(item.sha)!;
     const message = element('textarea', 'editor-message');
     message.value = messageOf(item, commits);
     message.disabled = item.removed;
-    message.setAttribute('aria-label', 'Messaggio del commit');
+    message.setAttribute('aria-label', t('editor.messageLabel'));
     let snapshot: EditState | null = null;
     message.onfocus = () => { snapshot = state; };
     message.oninput = () => {
@@ -171,10 +168,10 @@ export async function openHistoryEditor(repo: string, first: string, done: (conf
       renderSummary();
     };
     const author = element('p', 'editor-author', commit.author + ' · ' + fullDate.format(new Date(commit.date * 1000)));
-    side.replaceChildren(element('h3', 'section-title', 'Messaggio'), message, author);
+    side.replaceChildren(element('h3', 'section-title', t('editor.message')), message, author);
     const shas = [item.sha, ...item.combined];
     if (item.combined.length) {
-      const title = element('h3', 'section-title', 'Commit combinati');
+      const title = element('h3', 'section-title', t('editor.combined'));
       title.append(element('span', '', String(shas.length)));
       const combined = element('div', 'editor-combined');
       for (const sha of [...shas].reverse()) {
@@ -182,14 +179,14 @@ export async function openHistoryEditor(repo: string, first: string, done: (conf
         entry.append(element('code', '', sha.slice(0, 8)), element('span', '', bySha.get(sha)!.subject));
         combined.append(entry);
       }
-      const split = element('button', '', 'Separa');
+      const split = element('button', '', t('editor.separate'));
       split.type = 'button';
       split.onclick = () => update(separate(state, index));
       side.append(title, combined, split);
     }
-    const filesTitle = element('h3', 'section-title', 'File modificati');
+    const filesTitle = element('h3', 'section-title', t('editor.files'));
     const files = element('div', 'editor-files');
-    files.append(element('p', 'editor-loading', 'Caricamento…'));
+    files.append(element('p', 'editor-loading', t('editor.loading')));
     side.append(filesTitle, files);
     const request = ++filesRequest;
     void Promise.all(shas.map(sha => invoke<SheetFile[]>('read_commit_changes', { path: repo, sha }))).then(groups => {
@@ -218,21 +215,19 @@ export async function openHistoryEditor(repo: string, first: string, done: (conf
         entry.append(mark, name, numbers);
         return entry;
       }));
-      if (!merged.size) files.replaceChildren(element('p', 'editor-loading', 'Nessun file modificato.'));
-    }).catch(error => { if (request === filesRequest) files.replaceChildren(element('p', 'editor-loading', String(error))); });
+      if (!merged.size) files.replaceChildren(element('p', 'editor-loading', t('editor.noFiles')));
+    }).catch(error => { if (request === filesRequest) files.replaceChildren(element('p', 'editor-loading', errorText(error))); });
   }
 
   function renderSummary() {
     const info = summarize(state, commits);
-    const parts = [`${info.before} → ${plural(info.after, 'commit', 'commit')}`];
-    if (info.edited) parts.push(plural(info.edited, 'messaggio modificato', 'messaggi modificati'));
-    if (info.combined) parts.push(plural(info.combined, 'combinato', 'combinati'));
-    if (info.removed) parts.push(plural(info.removed, 'rimosso', 'rimossi'));
-    if (info.moved) parts.push(plural(info.moved, 'spostato', 'spostati'));
-    const line = element('strong', '', info.changed ? parts.join(' · ') : 'Nessuna modifica');
-    const note = element('small', '', preview.dirty
-      ? 'Ci sono modifiche locali non salvate: salvale o mettile da parte prima di applicare.'
-      : 'La versione originale resta disponibile in Recupero della cronologia.');
+    const parts = [t('editor.summary.commits', { before: info.before, count: info.after })];
+    if (info.edited) parts.push(t('editor.summary.edited', { count: info.edited }));
+    if (info.combined) parts.push(t('editor.summary.combined', { count: info.combined }));
+    if (info.removed) parts.push(t('editor.summary.removed', { count: info.removed }));
+    if (info.moved) parts.push(t('editor.summary.moved', { count: info.moved }));
+    const line = element('strong', '', info.changed ? parts.join(' · ') : t('editor.summary.none'));
+    const note = element('small', '', t(preview.dirty ? 'editor.note.dirty' : 'editor.note.recovery'));
     note.classList.toggle('warning', preview.dirty);
     summary.replaceChildren(line, note);
     apply.disabled = busy || !info.changed || preview.dirty;
@@ -283,9 +278,9 @@ export async function openHistoryEditor(repo: string, first: string, done: (conf
     busy = true;
     cancel.disabled = true;
     renderSummary();
-    apply.textContent = 'Applicazione…';
+    apply.textContent = t('editor.applying');
     try {
-      const result = await logGit<State>(repo, 'Modifica cronologia · ' + preview.name, 'apply_history_edit', {
+      const result = await logGit<State>(repo, t('editor.log', { name: preview.name }), 'apply_history_edit', {
         path: repo,
         plan: { branch: preview.branch, head: preview.head, base: preview.base.sha, steps: toSteps(state) },
       });
@@ -295,9 +290,9 @@ export async function openHistoryEditor(repo: string, first: string, done: (conf
     } catch (error) {
       busy = false;
       cancel.disabled = false;
-      apply.textContent = 'Applica';
+      apply.textContent = t('editor.apply');
       renderSummary();
-      const message = element('small', 'warning', String(error));
+      const message = element('small', 'warning', errorText(error));
       summary.append(message);
     }
   };

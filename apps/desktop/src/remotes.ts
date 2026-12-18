@@ -5,6 +5,7 @@ import { askForm } from './context-menu';
 import { showProviderRepositorySettings, canManageProvider } from './provider-repository-settings';
 import { showPublishRepository } from './publish-repository';
 import { maskedUrl } from './remotes-model';
+import { errorText, t } from './i18n';
 
 type Remote = { name: string; url: string; push_url: string | null };
 type State = { remotes: Remote[]; branch: string | null; upstream: string | null };
@@ -35,7 +36,7 @@ function iconButton(glyph: Icon, label: string, onClick: () => void) {
 /** Dialog to administer the remotes of the repository (or submodule) at `repo`. */
 export function showRemotes(repo: string) {
   const dialog = element('dialog', 'prompt-dialog form-dialog remotes-dialog');
-  const heading = element('h2', '', 'Remote di ' + (repo.split(/[\\/]/).filter(Boolean).pop() ?? repo));
+  const heading = element('h2', '', t('remotes.title', { name: repo.split(/[\\/]/).filter(Boolean).pop() ?? repo }));
   const body = element('div', 'remotes-body');
   const message = element('p', 'branch-error');
   message.setAttribute('role', 'alert');
@@ -54,7 +55,7 @@ export function showRemotes(repo: string) {
       await logGit(repo, command, 'remote_action', { path: repo, action, name, fields });
       return true;
     } catch (error) {
-      message.textContent = String(error);
+      message.textContent = errorText(error);
       return false;
     } finally {
       busy = false;
@@ -77,12 +78,12 @@ export function showRemotes(repo: string) {
       form.append(row);
       return input;
     };
-    const name = field('Nome', remote?.name ?? '', 'origin');
-    const url = field('URL', remote?.url ?? '', 'git@host:gruppo/progetto.git');
-    const push = remote ? field('URL per il push, se diverso', remote.push_url ?? '', 'Come sopra') : undefined;
+    const name = field(t('remotes.name'), remote?.name ?? '', 'origin');
+    const url = field('URL', remote?.url ?? '', t('remotes.urlPlaceholder'));
+    const push = remote ? field(t('remotes.pushUrl'), remote.push_url ?? '', t('remotes.pushUrlPlaceholder')) : undefined;
     const footer = element('div', 'dialog-footer');
-    const save = element('button', 'primary', remote ? 'Salva' : 'Aggiungi');
-    footer.append(button('Annulla', () => void render()), save);
+    const save = element('button', 'primary', t(remote ? 'remotes.save' : 'remotes.add'));
+    footer.append(button(t('remotes.cancel'), () => void render()), save);
     form.append(footer);
     const update = () => { save.disabled = !name.value.trim() || !url.value.trim(); };
     form.oninput = update;
@@ -105,9 +106,9 @@ export function showRemotes(repo: string) {
 
   async function remove(remote: Remote) {
     const answer = await askForm({
-      title: `Rimuovi il remote «${remote.name}»`,
-      text: `Spariscono anche i branch «${remote.name}/…» e il collegamento dei branch locali che lo seguono. Sul server non cambia nulla.`,
-      confirm: 'Rimuovi remote',
+      title: t('remotes.removeTitle', { name: remote.name }),
+      text: t('remotes.removeText', { name: remote.name }),
+      confirm: t('remotes.removeConfirm'),
       danger: true,
     });
     if (answer && await change('git remote remove ' + remote.name, 'remove', remote.name)) await render();
@@ -118,7 +119,7 @@ export function showRemotes(repo: string) {
     try {
       state = await invoke<State>('read_remotes', { path: repo });
     } catch (error) {
-      message.textContent = String(error);
+      message.textContent = errorText(error);
       return;
     }
     const list = element('div', 'remote-list');
@@ -127,12 +128,12 @@ export function showRemotes(repo: string) {
       const title = element('div', 'remote-title');
       title.append(element('strong', '', remote.name));
       if (state.branch && state.upstream === remote.name) {
-        title.append(element('span', 'remote-used', 'seguito da ' + state.branch));
+        title.append(element('span', 'remote-used', t('remotes.usedBy', { branch: state.branch })));
       } else if (state.branch) {
-        const follow = button('Segui con ' + state.branch, () => void (async () => {
+        const follow = button(t('remotes.follow', { branch: state.branch }), () => void (async () => {
           if (await change(`git branch --set-upstream-to=${remote.name}/…`, 'set_upstream', remote.name)) await render();
         })(), 'remote-follow');
-        follow.title = `Pull e push di ${state.branch} useranno ${remote.name}`;
+        follow.title = t('remotes.followHint', { branch: state.branch, remote: remote.name });
         title.append(follow);
       }
       const address = element('code', 'remote-url', maskedUrl(remote.url));
@@ -140,25 +141,25 @@ export function showRemotes(repo: string) {
       const text = element('div', 'remote-text');
       text.append(title, address);
       if (remote.push_url) text.append(element('code', 'remote-url', 'push: ' + maskedUrl(remote.push_url)));
-      row.append(text, iconButton('edit', 'Modifica ' + remote.name, () => edit(remote)),
-        iconButton('remove', 'Rimuovi ' + remote.name, () => void remove(remote)));
+      row.append(text, iconButton('edit', t('remotes.edit', { name: remote.name }), () => edit(remote)),
+        iconButton('remove', t('remotes.remove', { name: remote.name }), () => void remove(remote)));
       if (canManageProvider(remote.url)) {
-        const settings = iconButton('settings', 'Impostazioni sul provider', () => showProviderRepositorySettings(repo, remote.name, render));
+        const settings = iconButton('settings', t('remotes.providerSettings'), () => showProviderRepositorySettings(repo, remote.name, render));
         row.insertBefore(settings, row.lastElementChild);
       }
       list.append(row);
     }
-    if (!state.remotes.length) list.append(element('p', 'form-text', 'Nessun remote: questo repository esiste solo su questo computer.'));
-    const add = button('Aggiungi remote', () => edit());
+    if (!state.remotes.length) list.append(element('p', 'form-text', t('remotes.none')));
+    const add = button(t('remotes.addRemote'), () => edit());
     add.prepend(icon('plus'));
     const footer = element('div', 'dialog-footer');
     if (!state.remotes.length) {
-      footer.append(button('Pubblica repository', () => {
+      footer.append(button(t('remotes.publish'), () => {
         dialog.close();
         showPublishRepository(repo);
       }));
     }
-    footer.append(add, button('Chiudi', () => dialog.close(), 'primary'));
+    footer.append(add, button(t('remotes.close'), () => dialog.close(), 'primary'));
     body.replaceChildren(list, footer);
   }
 

@@ -2,6 +2,7 @@ import { refreshButton } from './refresh-button';
 import { invoke } from '@tauri-apps/api/core';
 import { icon } from './icons';
 import { logGit } from './output';
+import { errorText, t } from './i18n';
 
 export type Submodule = {
   path: string;
@@ -49,7 +50,7 @@ export function showSubmodules(
   const path = parent;
   const header = element('div');
   header.className = 'submodules-header';
-  header.append(element('h2', 'Submodule'), refreshButton('Aggiorna l’elenco dei submodule', () => void load()));
+  header.append(element('h2', t('submodules.title')), refreshButton(t('submodules.refresh'), () => void load()));
   const status = element('p');
   status.setAttribute('role', 'status');
   const list = element('div');
@@ -72,10 +73,10 @@ export function showSubmodules(
       drawn = signature;
       const cards = entries.map(render);
       list.replaceChildren(...cards);
-      if (!entries.length) status.textContent = 'Nessun submodule in questo worktree.';
+      if (!entries.length) status.textContent = t('submodules.none');
       report(entries);
     } catch (error) {
-      if (request === serial) status.textContent = String(error);
+      if (request === serial) status.textContent = errorText(error);
     }
   }
 
@@ -84,34 +85,34 @@ export function showSubmodules(
     row.className = 'submodule-row';
     const title = element('h3', entry.path);
     title.prepend(icon('git'));
-    const state = entry.conflicted ? 'Riferimento in conflitto'
-      : !entry.initialized ? 'Da inizializzare'
-      : entry.current === entry.expected ? 'Allineato' : 'Commit diverso';
-    const label = element('span', state + (entry.dirty ? ' · Modifiche locali' : ''));
+    const state = entry.conflicted ? 'conflicted'
+      : !entry.initialized ? 'uninitialized'
+      : entry.current === entry.expected ? 'aligned' : 'different';
+    const label = element('span', t(`submodules.state.${state}${entry.dirty ? 'Dirty' : ''}`));
     label.className = 'submodule-state';
     label.dataset.attention = String(entry.conflicted || entry.dirty || entry.current !== entry.expected);
     const refs = element('div');
     refs.className = 'submodule-refs';
-    refs.append(element('span', 'Riferimento nell’indice del padre'), commit(entry.expected),
-      element('span', 'Nel submodule'), commit(entry.current));
-    if (entry.initialized) refs.append(element('span', 'Branch'), element('span', entry.branch ?? 'HEAD scollegato'));
+    refs.append(element('span', t('submodules.parentRef')), commit(entry.expected),
+      element('span', t('submodules.inside')), commit(entry.current));
+    if (entry.initialized) refs.append(element('span', t('submodules.branch')), element('span', entry.branch ?? t('submodules.detached')));
     const actions = element('div');
     actions.className = 'actions';
     if (entry.initialized) {
-      actions.append(control('Apri submodule', () => open(entry)));
+      actions.append(control(t('submodules.open'), () => open(entry)));
       if (entry.current !== entry.expected && !entry.conflicted) {
-        const align = control('Allinea al commit del padre…', () => {
-          if (window.confirm('Allineare «' + entry.path + '» al commit ' + entry.expected?.slice(0, 12) + '?')) {
+        const align = control(t('submodules.align'), () => {
+          if (window.confirm(t('submodules.alignConfirm', { path: entry.path, sha: entry.expected?.slice(0, 12) ?? '' }))) {
             void run(entry, 'align');
           }
         });
         align.disabled = entry.dirty || !entry.expected;
-        if (entry.dirty) align.title = 'Salva prima le modifiche locali nel submodule';
+        if (entry.dirty) align.title = t('submodules.alignDirty');
         actions.append(align);
-        if (entry.current) actions.append(control('Metti il riferimento nello staging', () => void run(entry, 'stage')));
+        if (entry.current) actions.append(control(t('submodules.stage'), () => void run(entry, 'stage')));
       }
     } else if (!entry.conflicted) {
-      actions.append(control('Inizializza', () => void run(entry, 'init')));
+      actions.append(control(t('submodules.init'), () => void run(entry, 'init')));
     }
     row.append(title, label, refs, actions);
     return row;
@@ -128,16 +129,16 @@ export function showSubmodules(
     busy = true;
     const buttons = Array.from(host.querySelectorAll('button')).filter(button => !button.disabled);
     for (const button of buttons) button.disabled = true;
-    status.textContent = 'Operazione in corso…';
+    status.textContent = t('submodules.running');
     try {
       await logGit(path, commands[action] + ' -- ' + JSON.stringify(entry.path), 'submodule_action',
         { path, relative: entry.path, action });
       if (request !== serial) return;
-      status.textContent = action === 'stage' ? 'Riferimento in staging. Puoi registrarlo con un commit nel padre.' : 'Operazione completata.';
+      status.textContent = t(action === 'stage' ? 'submodules.staged' : 'submodules.done');
       await load();
       refresh();
     } catch (error) {
-      if (request === serial) status.textContent = String(error);
+      if (request === serial) status.textContent = errorText(error);
     } finally {
       busy = false;
       for (const button of buttons) button.disabled = false;

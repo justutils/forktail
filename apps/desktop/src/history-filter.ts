@@ -1,14 +1,15 @@
 import { refreshButton } from './refresh-button';
 import { invoke } from '@tauri-apps/api/core';
 import { icon, type Icon } from './icons';
+import { locale, t } from './i18n';
 
 export type HistoryFilter = { message?: string; author?: string; file?: string; reference?: string; month?: string };
 type Field = keyof HistoryFilter;
 type Suggestion = { icon: Icon; label: string; detail?: string; apply: () => void };
 
 const fieldIcons: Record<Field, Icon> = { message: 'message', author: 'user', file: 'file', reference: 'branch', month: 'calendar' };
-const fieldNames: Record<Field, string> = { message: 'Messaggio', author: 'Autore', file: 'File', reference: 'Riferimento', month: 'Data' };
-const monthFormat = new Intl.DateTimeFormat('it-IT', { month: 'long', year: 'numeric' });
+const fieldNames: Record<Field, string> = { message: t('filter.field.message'), author: t('filter.field.author'), file: t('filter.field.file'), reference: t('filter.field.reference'), month: t('filter.field.date') };
+const monthFormat = new Intl.DateTimeFormat(locale(), { month: 'long', year: 'numeric' });
 const filters = new Map<string, HistoryFilter>();
 const catalogs = new Map<string, Promise<{ authors: string[]; files: string[]; references: string[] }>>();
 
@@ -98,15 +99,15 @@ export function historyToolbar(repo: string, changed: (filter: HistoryFilter) =>
   const chips = element('span', 'filter-chips');
   const input = element('input');
   input.type = 'search';
-  input.placeholder = 'Cerca commit';
-  input.setAttribute('aria-label', 'Cerca commit');
+  input.placeholder = t('filter.search');
+  input.setAttribute('aria-label', t('filter.search'));
   input.setAttribute('role', 'combobox');
   input.setAttribute('aria-expanded', 'false');
   input.setAttribute('aria-autocomplete', 'list');
   const clear = element('button', 'icon-button search-clear');
   clear.type = 'button';
   clear.append(icon('close'));
-  clear.setAttribute('aria-label', 'Rimuovi tutti i filtri');
+  clear.setAttribute('aria-label', t('filter.clearAll'));
   const list = element('div', 'search-suggestions');
   list.setAttribute('role', 'listbox');
   list.hidden = true;
@@ -115,9 +116,9 @@ export function historyToolbar(repo: string, changed: (filter: HistoryFilter) =>
   const toggle = element('button', 'icon-button filter-toggle');
   toggle.type = 'button';
   toggle.append(icon('filter'));
-  toggle.setAttribute('aria-label', 'Filtri');
-  toggle.title = 'Filtri';
-  const refresh = refreshButton('Aggiorna la cronologia (rilegge commit, branch e tag locali)');
+  toggle.setAttribute('aria-label', t('filter.title'));
+  toggle.title = t('filter.title');
+  const refresh = refreshButton(t('filter.refresh'));
   refresh.classList.add('filter-toggle', 'history-refresh');
   const count = element('span', 'history-count');
   count.setAttribute('role', 'status');
@@ -143,7 +144,7 @@ export function historyToolbar(repo: string, changed: (filter: HistoryFilter) =>
       const remove = element('button');
       remove.type = 'button';
       remove.append(icon('close'));
-      remove.setAttribute('aria-label', 'Rimuovi filtro ' + fieldNames[field].toLowerCase());
+      remove.setAttribute('aria-label', t('filter.remove', { field: fieldNames[field].toLowerCase() }));
       remove.onclick = () => set(field, undefined);
       chip.append(icon(fieldIcons[field]), element('span', '', value), remove);
       return chip;
@@ -151,7 +152,7 @@ export function historyToolbar(repo: string, changed: (filter: HistoryFilter) =>
     const active = hasFilter(filter);
     clear.hidden = !active && !input.value;
     toggle.setAttribute('aria-pressed', String(active));
-    input.placeholder = active ? '' : 'Cerca commit';
+    input.placeholder = active ? '' : t('filter.search');
     if (!popover.hidden) renderPopover();
   }
 
@@ -176,10 +177,10 @@ export function historyToolbar(repo: string, changed: (filter: HistoryFilter) =>
     const lower = query.toLowerCase();
     const matching = (items: string[], limit: number) => items.filter(item => item.toLowerCase().includes(lower)).slice(0, limit);
     suggestions = [
-      { icon: 'message', label: `Messaggio contiene “${query}”`, apply: () => set('message', query) },
-      { icon: 'file', label: `Nome file contiene “${query}”`, apply: () => set('file', query) },
-      ...matching(data.authors, 3).map((author): Suggestion => ({ icon: 'user', label: author, detail: 'Autore', apply: () => set('author', author) })),
-      ...matching(data.references, 3).map((reference): Suggestion => ({ icon: 'branch', label: reference, detail: 'Riferimento', apply: () => set('reference', reference) })),
+      { icon: 'message', label: t('filter.suggest.message', { query }), apply: () => set('message', query) },
+      { icon: 'file', label: t('filter.suggest.file', { query }), apply: () => set('file', query) },
+      ...matching(data.authors, 3).map((author): Suggestion => ({ icon: 'user', label: author, detail: t('filter.field.author'), apply: () => set('author', author) })),
+      ...matching(data.references, 3).map((reference): Suggestion => ({ icon: 'branch', label: reference, detail: t('filter.field.reference'), apply: () => set('reference', reference) })),
     ];
     const files = matching(data.files, 6);
     list.replaceChildren();
@@ -197,7 +198,7 @@ export function historyToolbar(repo: string, changed: (filter: HistoryFilter) =>
       option(suggestion, index, suggestion.detail ? [label, element('small', '', suggestion.detail)] : [label]);
     });
     if (files.length) {
-      list.append(element('div', 'suggestion-separator'), element('div', 'suggestion-heading', 'File'));
+      list.append(element('div', 'suggestion-separator'), element('div', 'suggestion-heading', t('filter.field.file')));
       for (const file of files) {
         const slash = file.lastIndexOf('/');
         const suggestion: Suggestion = { icon: 'file', label: file, apply: () => set('file', file) };
@@ -256,23 +257,23 @@ export function historyToolbar(repo: string, changed: (filter: HistoryFilter) =>
   async function renderPopover() {
     const data = await catalog(repo);
     const message = element('input');
-    message.placeholder = 'Parole nel messaggio del commit';
+    message.placeholder = t('filter.messageWords');
     message.value = filter.message ?? '';
     message.onchange = () => set('message', message.value.trim());
     message.onkeydown = event => { if (event.key === 'Enter') message.blur(); };
     const messageField = element('label', 'filter-field');
-    messageField.append(element('span', 'filter-label', 'Messaggio'), message);
+    messageField.append(element('span', 'filter-label', t('filter.field.message')), message);
     const pairs = (items: string[]) => items.map((item): [string, string] => [item, item]);
-    const reset = element('button', '', 'Cancella');
+    const reset = element('button', '', t('filter.reset'));
     reset.type = 'button';
     reset.disabled = !hasFilter(filter);
     reset.onclick = () => apply({});
     popover.replaceChildren(
-      element('h3', '', 'Filtri'),
+      element('h3', '', t('filter.title')),
       messageField,
-      select('Autore', 'user', 'Tutti gli autori', pairs(data.authors), filter.author, value => set('author', value)),
-      select('Riferimento', 'branch', 'Tutti i riferimenti', pairs(data.references), filter.reference, value => set('reference', value)),
-      select('Data', 'calendar', 'Qualsiasi data', months(), filter.month, value => set('month', value)),
+      select(t('filter.field.author'), 'user', t('filter.allAuthors'), pairs(data.authors), filter.author, value => set('author', value)),
+      select(t('filter.field.reference'), 'branch', t('filter.allReferences'), pairs(data.references), filter.reference, value => set('reference', value)),
+      select(t('filter.field.date'), 'calendar', t('filter.anyDate'), months(), filter.month, value => set('month', value)),
       reset,
     );
   }
@@ -297,7 +298,7 @@ export function historyToolbar(repo: string, changed: (filter: HistoryFilter) =>
     refresh,
     filter: () => filter,
     showCount(total: number | null) {
-      count.textContent = total === null ? '' : total === 1 ? '1 risultato' : total + ' risultati';
+      count.textContent = total === null ? '' : t('filter.results', { count: total });
     },
   };
 }

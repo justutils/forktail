@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::minimal_sync;
+use forktail_lib::minimal_sync;
 use std::{fs, path::Path, process::Command};
 
 fn git(path: &Path, args: &[&str]) -> String {

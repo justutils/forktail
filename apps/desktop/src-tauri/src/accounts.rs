@@ -10,7 +10,7 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 
-const SERVICE: &str = "app.progressivedelivery.desktop";
+const SERVICE: &str = "io.github.justutils.forktail";
 const PROVIDERS: [Provider; 3] = [Provider::GitHub, Provider::Bitbucket, Provider::GitLab];
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]

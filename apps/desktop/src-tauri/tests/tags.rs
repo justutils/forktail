@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::history::{create_tag, tags_at};
+use forktail_lib::history::{create_tag, tags_at};
 use std::process::Command;
 
 #[test]

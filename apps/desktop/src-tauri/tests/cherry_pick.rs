@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::merge::{self, MergeStatus, Operation};
+use forktail_lib::merge::{self, MergeStatus, Operation};
 use std::{fs, process::Command};
 
 #[test]

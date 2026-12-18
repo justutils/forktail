@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::history::{GraphFilter, commit_files, graph, patch};
+use forktail_lib::history::{GraphFilter, commit_files, graph, patch};
 use std::{fs, path::Path, process::Command};
 
 fn git(path: &Path, args: &[&str]) {

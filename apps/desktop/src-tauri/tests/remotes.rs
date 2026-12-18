@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::remotes::{self, RemoteFields};
+use forktail_lib::remotes::{self, RemoteFields};
 use std::{fs, path::Path, process::Command};
 
 fn git(path: &Path, args: &[&str]) -> String {

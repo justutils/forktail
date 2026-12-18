@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    progressive_delivery_desktop::run()
+    forktail_lib::run()
 }

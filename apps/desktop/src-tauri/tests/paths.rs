@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::paths::{canonical, from_git, join_git, simplified};
+use forktail_lib::paths::{canonical, from_git, join_git, simplified};
 use std::path::{Path, PathBuf};
 
 #[test]

@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::worktree::change_counts;
+use forktail_lib::worktree::change_counts;
 use std::{fs, path::Path, process::Command};
 
 fn git(path: &Path, args: &[&str]) {

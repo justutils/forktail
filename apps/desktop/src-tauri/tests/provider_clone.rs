@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::provider_repos::prepare;
+use forktail_lib::provider_repos::prepare;
 use std::{fs, path::Path, process::Command};
 
 fn git(path: &Path, args: &[&str]) {

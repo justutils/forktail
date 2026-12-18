@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::{submodules, worktree};
+use forktail_lib::{submodules, worktree};
 use std::{fs, path::Path, process::Command};
 
 fn git(path: &Path, args: &[&str]) -> String {

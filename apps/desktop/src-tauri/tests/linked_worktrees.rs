@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::linked_worktrees::{add, init_submodules, list, remove};
+use forktail_lib::linked_worktrees::{add, init_submodules, list, remove};
 use std::{fs, process::Command};
 
 #[test]
@@ -33,7 +33,7 @@ fn creates_and_lists_worktree_with_spaces() {
     add(&project, &linked, "agent/example").unwrap();
     let trees = list(&project).unwrap();
     assert_eq!(trees.len(), 2);
-    assert_eq!(trees[1].path, progressive_delivery_desktop::paths::canonical(&linked).unwrap());
+    assert_eq!(trees[1].path, forktail_lib::paths::canonical(&linked).unwrap());
     assert_eq!(trees[1].branch.as_deref(), Some("agent/example"));
     assert!(add(&project, &linked, "another").is_err());
     // The main worktree and unknown folders are refused; a linked one is removed.

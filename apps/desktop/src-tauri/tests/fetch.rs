@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::worktree::action;
+use forktail_lib::worktree::action;
 use std::{fs, path::Path, process::Command};
 
 fn git(dir: &Path, args: &[&str]) -> String {

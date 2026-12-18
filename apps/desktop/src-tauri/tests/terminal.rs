@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::terminal::Session;
+use forktail_lib::terminal::Session;
 use std::sync::mpsc;
 use std::time::Duration;
 

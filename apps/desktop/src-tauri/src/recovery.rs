@@ -5,7 +5,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const PREFIX: &str = "refs/progressive-delivery/recovery/";
+const PREFIX: &str = "refs/forktail/recovery/";
+/// Recovery points saved before the rename stay listed and restorable.
+const LEGACY_PREFIX: &str = "refs/progressive-delivery/recovery/";
 
 #[derive(Serialize)]
 pub struct Checkpoint {
@@ -29,16 +31,18 @@ pub fn list(path: &Path) -> Result<Vec<Checkpoint>, String> {
         path,
         &[
             "for-each-ref",
-            "--sort=-refname",
+            // Names start with the save time, so this keeps the newest first across both prefixes.
+            "--sort=-refname:lstrip=3",
             "--format=%(refname)%09%(objectname)",
             PREFIX,
+            LEGACY_PREFIX,
         ],
     )?;
     Ok(result
         .lines()
         .filter_map(|line| line.split_once('\t'))
         .map(|(reference, sha)| Checkpoint {
-            reference: reference.trim_start_matches(PREFIX).into(),
+            reference: reference.trim_start_matches(PREFIX).trim_start_matches(LEGACY_PREFIX).into(),
             sha: sha.into(),
         })
         .collect())
@@ -150,7 +154,7 @@ pub fn squash(
         &[
             "update-ref",
             "-m",
-            "Progressive Delivery: squash",
+            "Forktail: squash",
             &live.branch,
             created,
             &live.head,

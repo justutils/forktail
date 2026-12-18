@@ -33,7 +33,7 @@ pub struct Monitor {
 impl Monitor {
     pub fn create(command: &mut CommandBuilder, codex: bool) -> Result<Self, String> {
         let file = tempfile::NamedTempFile::new().map_err(|error| error.to_string())?;
-        command.env("PROGRESSIVE_DELIVERY_AGENT_STATUS", file.path());
+        command.env("FORKTAIL_AGENT_STATUS", file.path());
         let mut events = vec![
             ("SessionStart", None, "ready"),
             ("UserPromptSubmit", None, "working"),
@@ -59,7 +59,7 @@ impl Monitor {
         let mut hooks = serde_json::Map::new();
         for (event, matcher, status) in events {
             let script =
-                format!("printf '%s\\n' {status} > \"$PROGRESSIVE_DELIVERY_AGENT_STATUS\" || :");
+                format!("printf '%s\\n' {status} > \"$FORKTAIL_AGENT_STATUS\" || :");
             if codex {
                 let quoted = serde_json::to_string(&script).map_err(|error| error.to_string())?;
                 command.arg("-c");

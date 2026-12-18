@@ -148,7 +148,7 @@ pub fn apply(path: &Path, plan: &EditPlan) -> Result<MergeState, String> {
         return Err(message("history_edit_no_changes").into());
     }
 
-    let folder = run_git(path, &["rev-parse", "--path-format=absolute", "--git-path", "progressive-delivery-edit"])?;
+    let folder = run_git(path, &["rev-parse", "--path-format=absolute", "--git-path", "forktail-edit"])?;
     let folder = Path::new(folder.trim_end_matches('\n'));
     let _ = fs::remove_dir_all(folder);
     fs::create_dir_all(folder).map_err(|error| error.to_string())?;

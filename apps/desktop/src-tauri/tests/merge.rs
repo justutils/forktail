@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::merge::{self, MergeStatus};
+use forktail_lib::merge::{self, MergeStatus};
 use std::{fs, path::Path, process::Command};
 
 fn git(path: &Path, args: &[&str]) {
@@ -45,7 +45,7 @@ fn rejects_stale_preview_and_resumes_an_existing_conflict() {
     assert!(outcome.output.contains("CONFLICT"));
     let state = merge::state(&path).unwrap();
     assert_eq!(state.status, MergeStatus::Conflict);
-    let changes = progressive_delivery_desktop::worktree::changes(&path).unwrap();
+    let changes = forktail_lib::worktree::changes(&path).unwrap();
     assert_eq!(changes.conflicted, ["conflict.txt"]);
     assert!(changes.unstaged.is_empty() && changes.staged.is_empty());
     let versions = merge::versions(&path, "conflict.txt").unwrap();
@@ -218,7 +218,7 @@ fn configured_markers_must_be_removed_before_saving_crlf_resolution() {
     )
     .err()
     .unwrap();
-    assert_eq!(progressive_delivery_desktop::i18n::code_of(&error).as_deref(), Some("conflict_markers_remain"));
+    assert_eq!(forktail_lib::i18n::code_of(&error).as_deref(), Some("conflict_markers_remain"));
     assert_eq!(fs::read(path.join("file")).unwrap(), original.as_bytes());
     assert_eq!(merge::state(path).unwrap().status, MergeStatus::Conflict);
 

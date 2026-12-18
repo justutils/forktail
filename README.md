@@ -15,3 +15,9 @@ Istruzioni per lo sviluppo e i pacchetti nel [README del client](apps/desktop/RE
 ## Logo e mascotte
 
 Stanno in [justutils/brand](https://github.com/justutils/brand), con licenza CC BY-ND 4.0. La stessa licenza, e non quella del codice, copre le icone in `apps/desktop/src-tauri/icons/`.
+
+## Licenza
+
+Il codice è distribuito con licenza [AGPL-3.0-or-later](LICENSE). Copyright (c) 2026 swolley. Le licenze delle
+dipendenze sono elencate in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Per contribuire vedi
+[CONTRIBUTING.md](CONTRIBUTING.md) e per le vulnerabilità [SECURITY.md](SECURITY.md).

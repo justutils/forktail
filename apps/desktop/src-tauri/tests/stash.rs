@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::stash;
+use forktail_lib::stash;
 use std::{fs, process::Command};
 
 #[test]

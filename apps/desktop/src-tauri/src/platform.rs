@@ -112,8 +112,8 @@ pub fn open_url(url: &str) -> Result<(), String> {
     let mut command = {
         let mut command = powershell();
         command
-            .env("PD_PROVIDER_URL", url)
-            .args(["-Command", "Start-Process -FilePath $env:PD_PROVIDER_URL"]);
+            .env("FORKTAIL_PROVIDER_URL", url)
+            .args(["-Command", "Start-Process -FilePath $env:FORKTAIL_PROVIDER_URL"]);
         command
     };
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]

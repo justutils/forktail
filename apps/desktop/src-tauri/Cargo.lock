@@ -1171,6 +1171,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
+name = "forktail"
+version = "0.1.0"
+dependencies = [
+ "dunce",
+ "keyring",
+ "portable-pty",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "tauri",
+ "tauri-build",
+ "tempfile",
+ "url",
+]
+
+[[package]]
 name = "form_urlencoded"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3044,22 +3060,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "progressive-delivery-desktop"
-version = "0.1.0"
-dependencies = [
- "dunce",
- "keyring",
- "portable-pty",
- "serde",
- "serde_json",
- "sha2 0.11.2",
- "tauri",
- "tauri-build",
- "tempfile",
- "url",
 ]
 
 [[package]]

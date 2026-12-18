@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::projects::{import_projects, missing, relocate_project, reorder_projects, scan_repositories};
+use forktail_lib::projects::{import_projects, missing, relocate_project, reorder_projects, scan_repositories};
 use std::{fs, process::Command};
 
 #[test]
@@ -47,15 +47,15 @@ fn initializes_a_repository_and_preserves_existing_files() {
     let path = fixture.path().join("project");
     fs::create_dir(&path).unwrap();
     fs::write(path.join("notes.txt"), "hello").unwrap();
-    let created = progressive_delivery_desktop::projects::initialize(&path).unwrap();
+    let created = forktail_lib::projects::initialize(&path).unwrap();
     assert!(created.join(".git").is_dir());
     assert_eq!(fs::read_to_string(path.join("notes.txt")).unwrap(), "hello");
-    assert!(progressive_delivery_desktop::projects::initialize(&path.join("nested")).is_err());
+    assert!(forktail_lib::projects::initialize(&path.join("nested")).is_err());
 }
 
 #[test]
 fn refreshes_imported_provider_from_named_and_ssh_remotes() {
-    use progressive_delivery_desktop::projects::{list_projects, refresh_providers};
+    use forktail_lib::projects::{list_projects, refresh_providers};
 
     let fixture = tempfile::tempdir().unwrap();
     let repo = fixture.path().join("repo");
@@ -118,7 +118,7 @@ fn projects_can_be_reordered_but_not_changed() {
         let repo = base.join(name);
         fs::create_dir_all(&repo).unwrap();
         assert!(Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
-        paths.push(progressive_delivery_desktop::paths::canonical(&repo).unwrap());
+        paths.push(forktail_lib::paths::canonical(&repo).unwrap());
     }
     import_projects(&store, paths.clone(), "Lavoro").unwrap();
     let order = vec![paths[1].clone(), paths[2].clone(), paths[0].clone()];
@@ -154,7 +154,7 @@ fn a_moved_repository_keeps_its_group_and_place() {
         let repo = base.join(name);
         fs::create_dir_all(&repo).unwrap();
         assert!(Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
-        paths.push(progressive_delivery_desktop::paths::canonical(&repo).unwrap());
+        paths.push(forktail_lib::paths::canonical(&repo).unwrap());
     }
     import_projects(&store, paths.clone(), "Lavoro").unwrap();
     let moved = base.join("renamed");
@@ -164,7 +164,7 @@ fn a_moved_repository_keeps_its_group_and_place() {
     assert!(relocate_project(&store, &paths[0], &base).is_err());
     assert!(relocate_project(&store, &paths[0], &paths[1]).is_err());
     let (projects, found) = relocate_project(&store, &paths[0], &moved).unwrap();
-    assert_eq!(found, progressive_delivery_desktop::paths::canonical(&moved).unwrap());
+    assert_eq!(found, forktail_lib::paths::canonical(&moved).unwrap());
     assert_eq!((projects[0].path.clone(), projects[0].name.as_str(), projects[0].group.as_str()), (found, "renamed", "Lavoro"));
     assert_eq!(projects[1].path, paths[1]);
     fs::remove_dir_all(base).unwrap();

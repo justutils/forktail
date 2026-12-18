@@ -1,5 +1,5 @@
-use progressive_delivery_desktop::history_edit::{EditPlan, EditStep, apply, preview};
-use progressive_delivery_desktop::recovery;
+use forktail_lib::history_edit::{EditPlan, EditStep, apply, preview};
+use forktail_lib::recovery;
 use std::{fs, path::Path, process::Command};
 
 fn git(path: &Path, args: &[&str]) -> String {
@@ -81,10 +81,10 @@ fn refuses_published_commits_and_unchanged_plans() {
     git(&path, &["push", "-q", "-u", "origin", "main"]);
     let local = commit(&path, "c.txt", "Local");
 
-    assert_eq!(progressive_delivery_desktop::i18n::code_of(&preview(&path, &pushed).err().unwrap()).as_deref(), Some("history_edit_already_pushed"));
+    assert_eq!(forktail_lib::i18n::code_of(&preview(&path, &pushed).err().unwrap()).as_deref(), Some("history_edit_already_pushed"));
     let edit = preview(&path, &local).unwrap();
     let unchanged = EditPlan { branch: edit.branch.clone(), head: edit.head.clone(), base: pushed.clone(), steps: vec![step(&local, &[], None)] };
-    assert_eq!(progressive_delivery_desktop::i18n::code_of(&apply(&path, &unchanged).err().unwrap()).as_deref(), Some("history_edit_no_changes"));
+    assert_eq!(forktail_lib::i18n::code_of(&apply(&path, &unchanged).err().unwrap()).as_deref(), Some("history_edit_no_changes"));
 
     fs::write(path.join("c.txt"), "dirty").unwrap();
     assert!(preview(&path, &local).unwrap().dirty);
@@ -97,7 +97,7 @@ fn refuses_published_commits_and_unchanged_plans() {
 
 #[test]
 fn a_conflicting_order_pauses_the_rebase_for_the_conflict_editor() {
-    use progressive_delivery_desktop::merge::{self, MergeStatus, Operation};
+    use forktail_lib::merge::{self, MergeStatus, Operation};
     let path = repository("conflict");
     let base = commit(&path, "f.txt", "zero\n");
     let one = commit(&path, "f.txt", "one\n");

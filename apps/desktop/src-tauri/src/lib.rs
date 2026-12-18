@@ -1021,7 +1021,7 @@ async fn demo_ci_commit(path: PathBuf) -> Result<Option<String>, String> {
     }
     tauri::async_runtime::spawn_blocking(move || {
         let output = Command::new("git")
-            .args(["config", "--local", "--get", "progressive-delivery.demo-ci-commit"])
+            .args(["config", "--local", "--get", "forktail.demo-ci-commit"])
             .current_dir(path)
             .output()
             .map_err(|error| error.to_string())?;

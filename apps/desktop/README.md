@@ -17,7 +17,7 @@ npm run build
 cargo test --manifest-path src-tauri/Cargo.toml
 npm run tauri build -- --debug --no-bundle
 mkdir -p src-tauri/target/standalone
-cp src-tauri/target/debug/progressive-delivery-desktop src-tauri/target/standalone/
+cp src-tauri/target/debug/forktail src-tauri/target/standalone/
 ```
 
 Usa **Importa repository…** per aprire direttamente un repository oppure cercare i progetti dentro una cartella di lavoro. Nella lista, i repository già registrati rimangono spuntati. La scansione si ferma alla radice di ogni repository trovato. Il menu su ogni riga permette di spostare il progetto in un gruppo.

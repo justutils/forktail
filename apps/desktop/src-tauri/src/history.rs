@@ -325,6 +325,7 @@ fn graph_once(
         revs.extend(
             [
                 "--exclude=refs/stash",
+                "--exclude=refs/forktail/recovery/*",
                 "--exclude=refs/progressive-delivery/recovery/*",
                 "--all",
             ]

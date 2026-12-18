@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::recovery;
+use forktail_lib::recovery;
 use std::{fs, process::Command};
 
 #[test]
@@ -40,4 +40,18 @@ fn squash_preserves_tree_and_can_recover_original_commit() {
     let checkpoints = recovery::list(path).unwrap();
     recovery::restore_branch(path, &checkpoints[0].reference, "recovered").unwrap();
     assert_eq!(git(&["rev-parse", "recovered"]), preview.head);
+}
+
+#[test]
+fn recovery_points_saved_before_the_rename_stay_listed_newest_first() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path();
+    let git = |args: &[&str]| forktail_lib::history::run_git(path, args).unwrap();
+    git(&["init", "--initial-branch=main", "."]);
+    git(&["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "Initial"]);
+    let sha = git(&["rev-parse", "HEAD"]).trim().to_owned();
+    git(&["update-ref", "refs/progressive-delivery/recovery/100-squash", &sha]);
+    git(&["update-ref", "refs/forktail/recovery/200-delete", &sha]);
+    let names: Vec<String> = recovery::list(path).unwrap().into_iter().map(|entry| entry.reference).collect();
+    assert_eq!(names, ["200-delete", "100-squash"]);
 }

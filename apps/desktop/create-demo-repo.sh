@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-fixture=$(mktemp -d "${TMPDIR:-/tmp}/progressive-delivery-demo.XXXXXX")
+fixture=$(mktemp -d "${TMPDIR:-/tmp}/forktail-demo.XXXXXX")
 repo="$fixture/demo"
 linked="$fixture/worktree-demo"
 origin="$fixture/origin.git"
@@ -63,6 +63,6 @@ git init -q --bare -b main "$origin"
 git -C "$repo" remote add origin "$origin"
 git -C "$repo" push -qu origin main
 git -C "$repo" push -q origin feature/docs feature/timeout
-git -C "$repo" config --local progressive-delivery.demo-ci-commit "$(git -C "$repo" rev-parse HEAD)"
+git -C "$repo" config --local forktail.demo-ci-commit "$(git -C "$repo" rev-parse HEAD)"
 
 printf 'Repository: %s\nWorktree di prova: %s\nRemote locale: %s\n' "$repo" "$linked" "$origin"

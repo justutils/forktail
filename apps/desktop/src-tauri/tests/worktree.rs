@@ -1,4 +1,4 @@
-use progressive_delivery_desktop::worktree::{self, action, changes, stage_hunk};
+use forktail_lib::worktree::{self, action, changes, stage_hunk};
 use std::{fs, path::Path, process::Command};
 
 fn git(path: &Path, args: &[&str]) {

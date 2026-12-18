@@ -10,5 +10,8 @@ Istruzioni per lo sviluppo e i pacchetti nel [README del client](apps/desktop/RE
 | Percorso | Contenuto |
 | --- | --- |
 | `apps/desktop/` | Il client. |
-| `design/` | Logo e mascotte. |
 | `docs/superpowers/` | Specifiche e piani di sviluppo. |
+
+## Logo e mascotte
+
+Stanno in [justutils/brand](https://github.com/justutils/brand), con licenza CC BY-ND 4.0. La stessa licenza, e non quella del codice, copre le icone in `apps/desktop/src-tauri/icons/`.

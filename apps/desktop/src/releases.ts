@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { errorText, locale, t } from './i18n';
 
 type Asset = { name: string; size: number | null; key: string | null; link: string | null };
 type Release = { title: string; tag: string; date: string; notes: string; prerelease: boolean; assets: Asset[] };
@@ -7,16 +8,16 @@ type Page = { releases: Release[]; more: boolean; next: string | null };
 export function showReleases(path: string, remote: string, bitbucket: boolean) {
   const dialog = node('dialog');
   dialog.className = 'prompt-dialog form-dialog remotes-dialog';
-  const heading = node('h2', bitbucket ? 'Download del repository' : 'Release del repository');
+  const heading = node('h2', bitbucket ? t('release.title.downloads') : t('release.title.releases'));
   const list = node('div');
   list.className = 'remote-list';
   const status = node('p');
   status.setAttribute('role', 'status');
   const footer = node('div');
   footer.className = 'dialog-footer';
-  const more = button('Carica altre', () => void load());
+  const more = button(t('release.more'), () => void load());
   more.hidden = true;
-  footer.append(more, button('Chiudi', () => dialog.close()));
+  footer.append(more, button(t('release.close'), () => dialog.close()));
   dialog.append(heading, list, status, footer);
   document.body.append(dialog);
 
@@ -31,7 +32,7 @@ export function showReleases(path: string, remote: string, bitbucket: boolean) {
   async function load() {
     if (loading) return;
     loading = more.disabled = true;
-    status.textContent = 'Caricamento…';
+    status.textContent = t('release.loading');
     try {
       const result = await invoke<Page>('collaboration_releases', { path, remote, page, continuation });
       if (!dialog.open) return;
@@ -45,14 +46,14 @@ export function showReleases(path: string, remote: string, bitbucket: boolean) {
         }
       }
       more.hidden = !result.more || page >= 100;
-      more.textContent = 'Carica altre';
-      status.textContent = count ? '' : bitbucket ? 'Nessun file pubblicato.' : 'Nessuna release pubblicata.';
+      more.textContent = t('release.more');
+      status.textContent = count ? '' : bitbucket ? t('release.empty.downloads') : t('release.empty.releases');
       continuation = result.next;
       page++;
     } catch (error) {
-      status.textContent = String(error);
+      status.textContent = errorText(error);
       more.hidden = false;
-      more.textContent = 'Riprova';
+      more.textContent = t('release.retry');
     } finally {
       loading = more.disabled = false;
     }
@@ -64,8 +65,8 @@ export function showReleases(path: string, remote: string, bitbucket: boolean) {
     const date = release.date ? new Date(release.date) : undefined;
     const metadata = [
       release.tag === release.title ? '' : release.tag,
-      release.prerelease ? 'Pre-release' : '',
-      date && !Number.isNaN(date.valueOf()) ? date.toLocaleDateString('it-IT') : '',
+      release.prerelease ? t('release.prerelease') : '',
+      date && !Number.isNaN(date.valueOf()) ? date.toLocaleDateString(locale()) : '',
     ].filter(Boolean);
     const summary = node('summary', [release.title, ...metadata].join(' · '));
     group.append(summary);
@@ -75,7 +76,7 @@ export function showReleases(path: string, remote: string, bitbucket: boolean) {
       group.append(notes);
     }
     if (release.assets.length) group.append(...release.assets.map(assetRow));
-    else group.append(node('p', 'Nessun file allegato.'));
+    else group.append(node('p', t('release.noAssets')));
     return group;
   }
 
@@ -93,19 +94,19 @@ export function showReleases(path: string, remote: string, bitbucket: boolean) {
     const progress = node('small');
     progress.setAttribute('role', 'status');
     text.append(progress);
-    const action = button(asset.key ? 'Scarica' : 'Apri nel browser', () => void (async () => {
+    const action = button(asset.key ? t('release.download') : t('release.openBrowser'), () => void (async () => {
       action.disabled = true;
       progress.textContent = '';
       try {
         if (asset.key) {
-          progress.textContent = ' · Download in corso…';
+          progress.textContent = ' · ' + t('release.downloading');
           const location = await invoke<string>('collaboration_download_release', { path, remote, key: asset.key, name: asset.name });
-          progress.textContent = ' · Salvato in ' + location;
+          progress.textContent = ' · ' + t('release.saved', { location });
         } else if (asset.link) {
           await invoke('open_release_asset', { link: asset.link });
         }
       } catch (error) {
-        progress.textContent = ' · ' + String(error);
+        progress.textContent = ' · ' + errorText(error);
       } finally {
         action.disabled = false;
       }

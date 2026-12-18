@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { backendText, errorText, t } from './i18n';
 import { statusKind, statusLabels } from './ci-model';
 import { renderPatch } from './diff';
 import { pullReview } from './pull-review';
@@ -19,7 +20,7 @@ type Entry = {
   web_url?: string | null;
 };
 type Page = { rows: Entry[]; more: boolean; next: string | null; warning?: string | null };
-const tabs: Record<Section, string> = { commits: 'Commit', files: 'File modificati', checks: 'Check' };
+const tabs: Record<Section, string> = { commits: t('pull.tab.commits'), files: t('pull.tab.files'), checks: t('pull.tab.checks') };
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = '') {
   const element = document.createElement(tag);
@@ -38,10 +39,10 @@ function control(label: string, handler: () => void) {
 function demo(section: Section, sha: string): Page {
   const entry: Entry = { id: '', name: '', status: '', author: '', previous_path: '', additions: null, deletions: null, patch: null };
   const rows = {
-    commits: [{ ...entry, id: sha, name: 'Imposta il timeout a 60 secondi', author: 'Demo' }],
+    commits: [{ ...entry, id: sha, name: t('pull.demo.commit'), author: 'Demo' }],
     files: [{ ...entry, name: 'settings.conf', status: 'modified', additions: 1, deletions: 1,
       patch: '@@ -1 +1 @@\n-timeout=30\n+timeout=60' }],
-    checks: [{ ...entry, id: '1', name: 'Build e test', status: 'success', author: 'Demo runner' }],
+    checks: [{ ...entry, id: '1', name: t('pull.demo.check'), status: 'success', author: 'Demo runner' }],
   };
   return { rows: rows[section], more: false, next: null };
 }
@@ -57,7 +58,7 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
   status.setAttribute('role', 'status');
   const patch = node('pre', '', 'pull-patch');
   patch.hidden = true;
-  const more = control('Carica altri risultati', () => void load());
+  const more = control(t('pull.more'), () => void load());
   more.hidden = true;
   const buttons = new Map<Section, HTMLButtonElement>();
   let section: Section = 'commits';
@@ -72,7 +73,7 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
   const args = { path: context.path, remote: context.remote, pull: context.pull };
 
   for (const [key, label] of Object.entries(tabs) as [Section, string][]) {
-    const button = control(key === 'checks' && context.provider === 'git_lab' ? 'Pipeline' : label, () => select(key));
+    const button = control(key === 'checks' && context.provider === 'git_lab' ? t('pull.tab.pipeline') : label, () => select(key));
     buttons.set(key, button);
     nav.append(button);
   }
@@ -80,7 +81,7 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
   review.host.hidden = true;
   const overview = pullOverview(context, review);
   host.append(overview.host, nav, scope, status, list, more, patch, review.host);
-  const discussion = control('Discussione', () => {
+  const discussion = control(t('pull.tab.discussion'), () => {
     revision++;
     patchRevision++;
     loading = false;
@@ -115,7 +116,7 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
     commit = sha;
     rawDiff = undefined;
     scope.hidden = !sha;
-    if (sha) scope.replaceChildren(node('code', sha.slice(0, 12)), control('Tutti i file della ' + terms.short, () => select('files')));
+    if (sha) scope.replaceChildren(node('code', sha.slice(0, 12)), control(t('pull.scope.all', { short: terms.short }), () => select('files')));
     page = 1;
     continuation = null;
     pageWarning = null;
@@ -136,29 +137,29 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
     const request = ++revision;
     const selected = section;
     more.disabled = true;
-    status.textContent = 'Caricamento…';
+    status.textContent = t('pull.loading.list');
     try {
       const result = await (context.provider === 'demo'
         ? Promise.resolve(demo(selected, context.sha))
         : providerRead<Page>('collaboration_pull_details', { ...args, sha: context.sha, section: selected, page, continuation, commit }));
       if (request !== revision || !host.isConnected) return;
       list.append(...result.rows.map(row => render(row, selected)));
-      if (context.provider === 'git_lab' && result.warning) pageWarning = result.warning;
-      status.textContent = (result.warning ?? pageWarning) ?? (list.childElementCount ? '' : 'Nessun risultato in questa sezione.');
+      if (context.provider === 'git_lab' && result.warning) pageWarning = backendText(result.warning);
+      status.textContent = (result.warning ? backendText(result.warning) : pageWarning) ?? (list.childElementCount ? '' : t('pull.empty'));
       more.hidden = !result.more || page >= 100;
-      if (page >= 100 && result.more) status.textContent = [status.textContent, 'Altri risultati disponibili sul provider.'].filter(Boolean).join(' ');
+      if (page >= 100 && result.more) status.textContent = [status.textContent, t('pull.moreOnProvider')].filter(Boolean).join(' ');
       page++;
       continuation = result.next;
     } catch (error) {
       if (request !== revision || !host.isConnected) return;
-      status.textContent = String(error);
-      more.textContent = 'Riprova';
+      status.textContent = errorText(error);
+      more.textContent = t('pull.retry');
       more.hidden = false;
       return;
     } finally {
       if (request === revision) loading = more.disabled = false;
     }
-    more.textContent = 'Carica altri risultati';
+    more.textContent = t('pull.more');
   }
 
   function render(row: Entry, kind: Section) {
@@ -167,7 +168,7 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
     const element = kind === 'files' ? control(label, () => void showPatch(row))
       : kind === 'commits' ? control(label, () => select('files', row.id))
       : row.web_url && context.provider === 'git_lab' ? control(label, () => {
-        void invoke('open_collaboration_link', { link: row.web_url }).catch(error => { status.textContent = String(error); });
+        void invoke('open_collaboration_link', { link: row.web_url }).catch(error => { status.textContent = errorText(error); });
       }) : node('div', label);
     element.className = 'pull-entry';
     if (kind === 'files') {
@@ -190,7 +191,7 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
   async function showPatch(row: Entry) {
     const request = ++patchRevision;
     patch.hidden = false;
-    patch.textContent = 'Caricamento del diff…';
+    patch.textContent = t('pull.diff.loading');
     try {
       let content = row.patch;
       if (!content && context.provider === 'bitbucket') {
@@ -204,15 +205,15 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
       }
       if (request !== patchRevision || !host.isConnected) return;
       if (!content) {
-        patch.textContent = 'Il provider non ha restituito un diff testuale per questo file.';
+        patch.textContent = t('pull.diff.unavailable');
         return;
       }
       const lines = content.split('\n');
       renderPatch(patch, lines.slice(0, 8000).join('\n'));
-      if (lines.length > 8000) patch.append(node('span', `\nDiff parziale. Apri la ${terms.short} sul provider per vedere il resto.`));
+      if (lines.length > 8000) patch.append(node('span', '\n' + t('pull.diff.partial', { short: terms.short })));
       patch.scrollIntoView({ block: 'nearest' });
     } catch (error) {
-      if (request === patchRevision && host.isConnected) patch.textContent = String(error);
+      if (request === patchRevision && host.isConnected) patch.textContent = errorText(error);
     }
   }
 }

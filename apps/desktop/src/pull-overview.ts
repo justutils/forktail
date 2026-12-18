@@ -1,10 +1,14 @@
 import { icon } from './icons';
+import { errorText, locale, t } from './i18n';
 import { providerRead } from './provider-read';
 
 import { pullTerms, requirements, type Overview, type MergePreview, type PullAction, type PullContext, type PullPermissions, type Requirement } from './pull-model';
 import { askForm, askText, showContextMenu } from './context-menu';
-const stateNames = { open: 'Aperta', draft: 'Bozza', merged: 'Unita', closed: 'Chiusa' } as const;
-const reviewerStates = { APPROVED: 'ha approvato', CHANGES_REQUESTED: 'ha chiesto modifiche', REVIEWED: 'ha effettuato la revisione', PENDING: 'in attesa' } as const;
+const stateNames = { open: t('pull.state.open'), draft: t('pull.state.draft'), merged: t('pull.state.merged'), closed: t('pull.state.closed') } as const;
+const reviewerStates = {
+  APPROVED: t('pull.reviewer.approved'), CHANGES_REQUESTED: t('pull.reviewer.changes'),
+  REVIEWED: t('pull.reviewer.reviewed'), PENDING: t('pull.reviewer.pending'),
+} as const;
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = '') {
   const element = document.createElement(tag);
@@ -13,10 +17,15 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', classNam
   return element;
 }
 
+/** Splits a translated sentence at its `{name}` slots and puts the nodes in their place. */
+function slots(text: string, values: Record<string, Node | string>) {
+  return text.replace(/ {2,}/g, ' ').split(/(\{\w+\})/).filter(Boolean).map(part => values[/^\{(\w+)\}$/.exec(part)?.[1] ?? ''] ?? part);
+}
+
 function relative(date: string) {
   const time = Date.parse(date);
   if (Number.isNaN(time)) return '';
-  return new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(time));
+  return new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(time));
 }
 
 /** Header, description, merge status and people/labels of a pull request, like the top of GitHub's page. */
@@ -39,7 +48,7 @@ export function pullOverview(context: PullContext, review: ReviewActions) {
   const args = { path: context.path, remote: context.remote, pull: context.pull };
   let revision = 0;
   let stopOutcomeListener: (() => void) | undefined;
-  const loading = () => node('p', `Caricamento della ${terms.name}…`, 'ci-message');
+  const loading = () => node('p', t('pull.loading', { name: terms.name }), 'ci-message');
   if (!host.hidden) host.append(loading());
 
   async function load() {
@@ -50,7 +59,7 @@ export function pullOverview(context: PullContext, review: ReviewActions) {
         providerRead<Overview>('collaboration_pull_overview', args),
         providerRead<MergePreview>('collaboration_merge_preview', { ...args, sha: context.sha, target: context.target || null })
           .catch(error => {
-            const message = 'Requisiti di merge non verificabili. ' + String(error);
+            const message = t('pull.merge.unverifiable', { error: errorText(error) });
             return { blockers: gitlab ? [message] : [], warning: gitlab ? null : message, checks: [] } satisfies MergePreview;
           }),
       ]);
@@ -59,7 +68,7 @@ export function pullOverview(context: PullContext, review: ReviewActions) {
       const active = overview.state === 'open' || overview.state === 'draft';
       const { blocked, items } = requirements(overview, preview, context.provider);
       const blockingReason = items.find(item => item.kind === 'bad')?.title;
-      review.setState(overview.permissions, active ? blockingReason : `La ${terms.name} è ${stateNames[overview.state].toLowerCase()}.`);
+      review.setState(overview.permissions, active ? blockingReason : t(overview.state === 'merged' ? 'pull.notActive.merged' : 'pull.notActive.closed', { name: terms.name }));
       const restriction = review.restriction('merge');
       const card = active ? [mergeCard(overview.permissions, preview, blocked || !!restriction, items, restriction ?? blockingReason)] : [];
       host.replaceChildren(header(overview), description(overview), ...card, people(overview));
@@ -67,7 +76,7 @@ export function pullOverview(context: PullContext, review: ReviewActions) {
       if (request === revision && host.isConnected) {
         stopOutcomeListener?.();
         review.setState();
-        host.replaceChildren(node('p', String(error), 'ci-message'));
+        host.replaceChildren(node('p', errorText(error), 'ci-message'));
       }
     }
   }
@@ -77,9 +86,13 @@ export function pullOverview(context: PullContext, review: ReviewActions) {
     const state = node('span', stateNames[overview.state], 'pull-state');
     state.dataset.state = overview.state;
     const text = node('span', '', 'pull-head-text');
-    const verb = overview.state === 'merged' ? 'ha unito' : overview.state === 'closed' ? 'voleva unire' : 'vuole unire';
-    const commits = overview.commits === null ? '' : overview.commits === 1 ? ' 1 commit' : ` ${overview.commits} commit`;
-    text.append(node('strong', overview.author || 'Qualcuno'), ` ${verb}${commits} in `, node('code', overview.target), ' da ', node('code', overview.source));
+    const sentence = t(overview.state === 'merged' ? 'pull.head.merged' : overview.state === 'closed' ? 'pull.head.closed' : 'pull.head.open', {
+      author: '{author}', target: '{target}', source: '{source}',
+      commits: overview.commits === null ? '' : t('pull.head.commits', { count: overview.commits }),
+    });
+    text.append(...slots(sentence, {
+      author: node('strong', overview.author || t('pull.head.someone')), target: node('code', overview.target), source: node('code', overview.source),
+    }));
     const when = relative(overview.created_at);
     if (when) text.append(node('span', ' · ' + when, 'pull-meta'));
     line.append(state, text);
@@ -94,14 +107,14 @@ export function pullOverview(context: PullContext, review: ReviewActions) {
   function description(overview: Overview) {
     const box = node('div', '', 'pull-description');
     const text = overview.description.trim();
-    if (!text) { box.classList.add('empty'); box.textContent = 'Nessuna descrizione.'; return box; }
+    if (!text) { box.classList.add('empty'); box.textContent = t('pull.description.none'); return box; }
     const body = node('div', text, 'pull-description-body');
     box.append(body);
     if (text.split('\n').length > 8 || text.length > 700) {
       body.classList.add('clamped');
-      const toggle = node('button', 'Mostra tutto', 'link-button');
+      const toggle = node('button', t('pull.description.more'), 'link-button');
       toggle.type = 'button';
-      toggle.onclick = () => { const open = body.classList.toggle('clamped'); toggle.textContent = open ? 'Mostra tutto' : 'Riduci'; };
+      toggle.onclick = () => { const open = body.classList.toggle('clamped'); toggle.textContent = open ? t('pull.description.more') : t('pull.description.less'); };
       box.append(toggle);
     }
     return box;
@@ -111,7 +124,7 @@ export function pullOverview(context: PullContext, review: ReviewActions) {
     const card = node('div', '', 'pull-merge');
     const pending = !blocked && (gitlab ? !!preview.warning : items.some(item => item.kind === 'warn'));
     card.dataset.state = blocked ? 'blocked' : pending ? 'pending' : 'ready';
-    const title = blocked ? 'Merge bloccato' : pending ? 'Verifica in corso' : 'Pronta al merge';
+    const title = blocked ? t('pull.merge.blocked') : pending ? t('pull.merge.checking') : t('pull.merge.ready');
     card.append(node('strong', title, 'pull-merge-title'));
     for (const item of items) {
       const row = node('div', '', 'pull-requirement');
@@ -133,7 +146,7 @@ export function pullOverview(context: PullContext, review: ReviewActions) {
       const help = node('p', reasons.join(' '), 'pull-meta pull-action-restrictions');
       help.id = 'pull-overview-restrictions';
       card.append(help);
-    } else if (!items.length) card.append(node('p', 'Nessun requisito da verificare.', 'pull-meta'));
+    } else if (!items.length) card.append(node('p', t('pull.merge.noRequirements'), 'pull-meta'));
     card.append(cardActions(permissions, blocked, reason, approveReason, changeReason, mergeReason));
     return card;
   }
@@ -143,16 +156,16 @@ export function pullOverview(context: PullContext, review: ReviewActions) {
     const bar = node('div', '', 'pull-merge-actions');
     const message = node('span', '', 'pull-merge-message');
     message.setAttribute('role', 'status');
-    const approve = node('button', 'Approva');
+    const approve = node('button', t('pull.action.approve'));
     approve.type = 'button';
     const more = node('button', '', 'icon-button');
     more.type = 'button';
     more.append(icon('more'));
-    more.setAttribute('aria-label', gitlab ? 'Richiedi modifiche' : 'Altre azioni di revisione');
-    more.title = 'Altre azioni di revisione';
-    const merge = node('button', 'Merge…', 'primary');
+    more.setAttribute('aria-label', gitlab ? t('pull.action.requestChanges') : t('pull.action.moreReview'));
+    more.title = t('pull.action.moreReview');
+    const merge = node('button', t('pull.action.merge'), 'primary');
     merge.type = 'button';
-    merge.title = blocked ? 'Merge non disponibile. ' + (reason ?? 'Requisiti non soddisfatti') : 'Unisci la ' + terms.name;
+    merge.title = blocked ? t('pull.merge.unavailable', { reason: reason ?? t('pull.merge.unmet') }) : t('pull.merge.title', { name: terms.name });
     for (const [button, restriction] of [[approve, approveReason], [more, changeReason], [merge, mergeReason]] as const) {
       if (restriction) {
         button.title = restriction;
@@ -170,17 +183,17 @@ export function pullOverview(context: PullContext, review: ReviewActions) {
     more.onclick = () => {
       const box = more.getBoundingClientRect();
       showContextMenu(box.left, box.bottom + 4, [{
-        label: 'Richiedi modifiche…', icon: 'edit',
+        label: t('pull.action.requestChangesMenu'), icon: 'edit',
         action: () => void (async () => {
           const { sha, target } = context;
           const reason = gitlab && permissions?.can_comment === false
-            ? (await askForm({ title: 'Richiedi modifiche', text: `Richiedere modifiche alla ${terms.short} ${terms.marker}${context.pull}?`, confirm: 'Richiedi modifiche' }))?.value ?? null
-            : await askText('Richiedi modifiche', gitlab ? 'Motivo (facoltativo)' : 'Motivo', {
-              placeholder: 'Spiega cosa va cambiato', confirm: 'Richiedi modifiche', optional: gitlab, value: review.requestChangesDraft(),
+            ? (await askForm({ title: t('pull.action.requestChanges'), text: t('pull.changes.confirm', { short: terms.short, marker: terms.marker, pull: context.pull }), confirm: t('pull.action.requestChanges') }))?.value ?? null
+            : await askText(t('pull.action.requestChanges'), gitlab ? t('pull.changes.reasonOptional') : t('pull.changes.reason'), {
+              placeholder: t('pull.changes.placeholder'), confirm: t('pull.action.requestChanges'), optional: gitlab, value: review.requestChangesDraft(),
             });
           if (reason === null) return;
           if (gitlab && (sha !== context.sha || target !== context.target)) {
-            document.dispatchEvent(new CustomEvent('app-error', { detail: 'La merge request è cambiata. Riapri la richiesta di modifiche.' }));
+            document.dispatchEvent(new CustomEvent('app-error', { detail: t('pull.changes.stale') }));
             return;
           }
           await run(review.requestChanges(reason));
@@ -211,16 +224,16 @@ export function pullOverview(context: PullContext, review: ReviewActions) {
       entry.title = person.name + ' · ' + reviewerStates[person.state];
       return index ? [', ', entry] : [entry];
     }));
-    cell('Revisori', overview.reviewers.length ? reviewers : 'Nessuno');
-    cell('Assegnatari', overview.assignees.length ? overview.assignees.join(', ') : 'Nessuno');
+    cell(t('pull.people.reviewers'), overview.reviewers.length ? reviewers : t('pull.people.none'));
+    cell(t('pull.people.assignees'), overview.assignees.length ? overview.assignees.join(', ') : t('pull.people.none'));
     const labels = node('span', '', 'pull-people-value pull-labels');
     for (const label of overview.labels) {
       const chip = node('span', label.name, 'pull-label');
       if (/^[0-9a-f]{6}$/i.test(label.color)) chip.style.setProperty('--c', '#' + label.color);
       labels.append(chip);
     }
-    cell('Etichette', overview.labels.length ? labels : 'Nessuna');
-    if (overview.milestone) cell('Milestone', overview.milestone);
+    cell(t('pull.people.labels'), overview.labels.length ? labels : t('pull.people.noLabels'));
+    if (overview.milestone) cell(t('pull.people.milestone'), overview.milestone);
     return grid;
   }
 

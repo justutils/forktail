@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { backendText, errorText, t } from './i18n';
 import { pullTerms, type PullProvider } from './pull-model';
 
 type Draft = {
@@ -30,21 +31,21 @@ export function showCreatePull(path: string, remote: string, provider: PullProvi
   description.maxLength = 16_384;
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
-  status.textContent = 'Controllo dei branch sul remoto…';
+  status.textContent = t('pull.create.checking');
   const actions = document.createElement('div');
   actions.className = 'dialog-footer';
   const cancel = document.createElement('button');
   cancel.type = 'button';
-  cancel.textContent = 'Chiudi';
+  cancel.textContent = t('pull.create.close');
   cancel.onclick = () => dialog.close();
   const submit = document.createElement('button');
   submit.type = 'submit';
-  heading.textContent = submit.textContent = 'Crea ' + pullTerms(provider).name;
+  heading.textContent = submit.textContent = t('pull.create.title', { name: pullTerms(provider).name });
   submit.className = 'primary';
   const fields = document.createElement('fieldset');
   fields.className = 'create-pull-fields';
   fields.disabled = true;
-  fields.append(field('Branch di destinazione', destination), field('Titolo', title), field('Descrizione', description));
+  fields.append(field(t('pull.create.destination'), destination), field(t('pull.create.titleField'), title), field(t('pull.create.description'), description));
   actions.append(cancel, submit);
   form.append(context, fields, status, actions);
   dialog.append(heading, form);
@@ -67,7 +68,7 @@ export function showCreatePull(path: string, remote: string, provider: PullProvi
     updateSubmit();
     cancel.disabled = true;
     fields.disabled = true;
-    status.textContent = 'Creazione sul provider…';
+    status.textContent = t('pull.create.creating');
     try {
       const id = await invoke<string>('collaboration_create_pull', {
         path, remote, draft: {
@@ -78,7 +79,7 @@ export function showCreatePull(path: string, remote: string, provider: PullProvi
       dialog.close();
       onCreated(id);
     } catch (error) {
-      status.textContent = String(error);
+      status.textContent = errorText(error);
     } finally {
       busy = false;
       fields.disabled = false;
@@ -92,18 +93,18 @@ export function showCreatePull(path: string, remote: string, provider: PullProvi
   void invoke<Draft>('collaboration_prepare_pull', { path, remote, source }).then(result => {
     if (!dialog.open) return;
     draft = result;
-    heading.textContent = submit.textContent = 'Crea ' + pullTerms(result.provider).name;
-    context.textContent = result.repository + ' · Da ' + result.source + ' (' + result.sha.slice(0, 8) + ')';
+    heading.textContent = submit.textContent = t('pull.create.title', { name: pullTerms(result.provider).name });
+    context.textContent = t('pull.create.context', { repository: result.repository, source: result.source, sha: result.sha.slice(0, 8) });
     destination.replaceChildren(...result.branches.map(branch => new Option(branch)));
     destination.value = result.destination;
     title.value = result.title.slice(0, title.maxLength);
     fields.disabled = false;
-    status.textContent = result.blocked ?? (result.published
-      ? result.branches.length ? '' : 'Nessun altro branch disponibile sul remoto.'
-      : 'Invia il branch al remoto selezionato, poi riapri questo modulo.');
+    status.textContent = result.blocked ? backendText(result.blocked) : (result.published
+      ? result.branches.length ? '' : t('pull.create.noBranches')
+      : t('pull.create.notPublished'));
     updateSubmit();
   }).catch(error => {
-    if (dialog.open) status.textContent = String(error);
+    if (dialog.open) status.textContent = errorText(error);
   });
 }
 

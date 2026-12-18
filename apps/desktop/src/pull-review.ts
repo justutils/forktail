@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { backendText, errorText, locale, t } from './i18n';
 import { providerRead } from './provider-read';
 import { pullTerms, type MergePreview, type PullAction, type PullContext, type PullPermissions } from './pull-model';
 
@@ -21,14 +22,14 @@ function button(label: string, handler: () => void) {
 }
 
 const states: Record<string, string> = {
-  APPROVED: 'Ha approvato', CHANGES_REQUESTED: 'Ha chiesto modifiche',
-  COMMENTED: 'Ha completato la review', DISMISSED: 'Review revocata',
+  APPROVED: t('pull.review.approved'), CHANGES_REQUESTED: t('pull.review.changes'),
+  COMMENTED: t('pull.review.commented'), DISMISSED: t('pull.review.dismissed'),
 };
 const denied: Record<PullAction, string> = {
-  comment: 'L’account GitLab non può pubblicare commenti.',
-  approve: 'L’account GitLab non può approvare questa merge request.',
-  request_changes: 'L’account GitLab non può richiedere modifiche.',
-  merge: 'L’account GitLab non può eseguire il merge.',
+  comment: t('pull.denied.comment'),
+  approve: t('pull.denied.approve'),
+  request_changes: t('pull.denied.changes'),
+  merge: t('pull.denied.merge'),
 };
 
 export function pullReview(context: PullContext, onMerged: (message: string) => void, onChanged: () => void) {
@@ -38,7 +39,7 @@ export function pullReview(context: PullContext, onMerged: (message: string) => 
   list.className = 'pull-comments';
   const status = node('p');
   status.setAttribute('role', 'status');
-  const more = button('Carica altri commenti', () => void load());
+  const more = button(t('pull.comments.more'), () => void load());
   more.hidden = true;
   host.append(list, more, status);
 
@@ -60,13 +61,13 @@ export function pullReview(context: PullContext, onMerged: (message: string) => 
   const input = node('textarea');
   input.rows = 4;
   input.maxLength = 16_384;
-  input.placeholder = 'Scrivi un commento';
-  input.setAttribute('aria-label', 'Commento alla ' + terms.name);
+  input.placeholder = t('pull.comment.placeholder');
+  input.setAttribute('aria-label', t('pull.comment.label', { name: terms.name }));
 
-  const comment = button('Pubblica commento', () => void send('comment'));
-  const approve = button('Approva', () => void send('approve'));
-  const changes = button('Richiedi modifiche', () => void send('request_changes'));
-  const merge = button('Merge…', confirmMerge);
+  const comment = button(t('pull.comment.post'), () => void send('comment'));
+  const approve = button(t('pull.action.approve'), () => void send('approve'));
+  const changes = button(t('pull.action.requestChanges'), () => void send('request_changes'));
+  const merge = button(t('pull.action.merge'), confirmMerge);
   const actions = node('div');
   actions.className = 'actions';
   actions.append(comment, approve, changes, merge);
@@ -82,7 +83,7 @@ export function pullReview(context: PullContext, onMerged: (message: string) => 
     if (!gitlab) return;
     if (permissions?.[`can_${action}`] === false) return denied[action];
     if (action !== 'comment' && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(context.sha)) {
-      return 'Il commit sorgente della merge request non è ancora disponibile.';
+      return t('pull.sourceCommitMissing');
     }
     if (action === 'merge') return mergeBlock;
   }
@@ -106,7 +107,7 @@ export function pullReview(context: PullContext, onMerged: (message: string) => 
     input.disabled = busy || !!restriction('comment');
     comment.disabled ||= !input.value.trim();
     changes.disabled ||= context.provider === 'git_hub' && !input.value.trim();
-    if (context.provider === 'git_hub') changes.title = 'Scrivi il motivo nel campo commento';
+    if (context.provider === 'git_hub') changes.title = t('pull.changes.writeReason');
     merge.disabled ||= mergeRequested;
   }
 
@@ -114,11 +115,11 @@ export function pullReview(context: PullContext, onMerged: (message: string) => 
     const card = node('article');
     const heading = node('div');
     heading.className = 'actions';
-    heading.append(node('strong', row.author || 'Utente'));
+    heading.append(node('strong', row.author || t('pull.comment.anonymous')));
     if (row.state) heading.append(node('span', states[row.state] ?? row.state));
     if (row.date) {
       const date = new Date(row.date);
-      if (!Number.isNaN(date.valueOf())) heading.append(node('time', date.toLocaleString('it-IT')));
+      if (!Number.isNaN(date.valueOf())) heading.append(node('time', date.toLocaleString(locale())));
     }
     card.append(heading);
     if (row.body) card.append(node('p', row.body));
@@ -130,9 +131,9 @@ export function pullReview(context: PullContext, onMerged: (message: string) => 
     loading = true;
     update();
     more.disabled = true;
-    status.textContent = 'Caricamento…';
+    status.textContent = t('pull.loading.list');
     try {
-      const result = demo ? { comments: [{ author: 'Demo', body: 'Verificato il nuovo timeout.', date: '', state: 'APPROVED' }], more: false, next: null }
+      const result = demo ? { comments: [{ author: 'Demo', body: t('pull.demo.comment'), date: '', state: 'APPROVED' }], more: false, next: null }
         : await providerRead<Discussion>('collaboration_pull_discussion', { ...args, page: reset ? 1 : page, continuation: reset ? null : continuation });
       if (!host.isConnected) return;
       if (reset) {
@@ -140,15 +141,15 @@ export function pullReview(context: PullContext, onMerged: (message: string) => 
         page = 1;
       }
       list.append(...result.comments.map(render));
-      status.textContent = list.childElementCount ? '' : 'Nessun commento.';
+      status.textContent = list.childElementCount ? '' : t('pull.comments.none');
       more.hidden = !result.more || page >= 100;
-      more.textContent = 'Carica altri commenti';
+      more.textContent = t('pull.comments.more');
       continuation = result.next;
       page++;
       loaded = true;
     } catch (error) {
-      status.textContent = String(error);
-      more.textContent = 'Riprova';
+      status.textContent = errorText(error);
+      more.textContent = t('pull.retry');
       more.hidden = false;
     } finally {
       loading = false;
@@ -162,7 +163,7 @@ export function pullReview(context: PullContext, onMerged: (message: string) => 
     if (gitlab && action === 'merge' && mergeRequested) return;
     busy = true;
     update();
-    status.textContent = 'Invio al provider…';
+    status.textContent = t('pull.sending');
     try {
       const withBody = action === 'comment' || (context.provider === 'git_hub' && action !== 'merge')
         || (gitlab && action === 'request_changes' && !restriction('comment'));
@@ -170,7 +171,7 @@ export function pullReview(context: PullContext, onMerged: (message: string) => 
       const outcome = await invoke<Outcome>('collaboration_review_pull', {
         ...args, review: { sha: context.sha, action, body, strategy, target: context.target || null, delete_source: deleteSource },
       });
-      if (outcome.merged) onMerged(outcome.message);
+      if (outcome.merged) onMerged(backendText(outcome.message));
       if (!host.isConnected) return;
       if (!outcome.comment_pending) {
         if (body && reason === undefined) input.value = '';
@@ -179,11 +180,11 @@ export function pullReview(context: PullContext, onMerged: (message: string) => 
       if (action === 'merge') mergeRequested = true;
       if (action !== 'merge') await load(true);
       if (host.isConnected) onChanged();
-      status.textContent = outcome.message;
-      for (const listener of outcomes) listener(outcome.message, false);
+      status.textContent = backendText(outcome.message);
+      for (const listener of outcomes) listener(backendText(outcome.message), false);
     } catch (error) {
-      status.textContent = String(error);
-      for (const listener of outcomes) listener(String(error), true);
+      status.textContent = errorText(error);
+      for (const listener of outcomes) listener(errorText(error), true);
     } finally {
       busy = false;
       update();
@@ -195,18 +196,18 @@ export function pullReview(context: PullContext, onMerged: (message: string) => 
     const confirmedHead = { sha: context.sha, target: context.target || null };
     const current = () => host.isConnected && confirmedHead.sha === context.sha && confirmedHead.target === (context.target || null);
     const dialog = node('dialog');
-    const heading = node('h2', `Conferma merge della ${terms.short} ${terms.marker}${context.pull}`);
-    const target = node('p', context.target ? 'Destinazione: ' + context.target : 'Destinazione della ' + terms.name);
+    const heading = node('h2', t('pull.confirm.title', { short: terms.short, marker: terms.marker, pull: context.pull }));
+    const target = node('p', context.target ? t('pull.confirm.target', { target: context.target }) : t('pull.confirm.targetOf', { name: terms.name }));
     const strategy = node('select');
-    strategy.setAttribute('aria-label', 'Metodo di merge');
+    strategy.setAttribute('aria-label', t('pull.confirm.method'));
     const options = context.provider === 'git_hub'
       ? [['merge', 'Merge commit'], ['squash', 'Squash'], ['rebase', 'Rebase']]
-      : [['', 'Metodo predefinito del repository'], ['merge_commit', 'Merge commit'], ['squash', 'Squash'], ['fast_forward', 'Fast-forward']];
+      : [['', t('pull.confirm.defaultMethod')], ['merge_commit', 'Merge commit'], ['squash', 'Squash'], ['fast_forward', 'Fast-forward']];
     if (!gitlab) strategy.append(...options.map(([value, name]) => new Option(name, value)));
     const preflight = node('div');
     preflight.className = 'merge-preflight';
     preflight.setAttribute('role', 'status');
-    preflight.textContent = 'Controllo dei requisiti di merge…';
+    preflight.textContent = t('pull.confirm.checking');
     const deleteSource = node('input');
     deleteSource.type = 'checkbox';
     const deletion = node('label');
@@ -216,9 +217,9 @@ export function pullReview(context: PullContext, onMerged: (message: string) => 
     controls.className = 'dialog-footer';
     const changed = () => {
       submit.disabled = true;
-      preflight.textContent = `La ${terms.name} è cambiata. Riapri la conferma per verificare i requisiti.`;
+      preflight.textContent = t('pull.confirm.changed', { name: terms.name });
     };
-    const submit = button('Conferma merge', () => {
+    const submit = button(t('pull.confirm.submit'), () => {
       if (!current() || restriction('merge')) {
         changed();
         return;
@@ -228,8 +229,8 @@ export function pullReview(context: PullContext, onMerged: (message: string) => 
       void send('merge', value, deleteSource.checked);
     });
     submit.disabled = true;
-    controls.append(button('Annulla', () => dialog.close()), submit);
-    dialog.append(heading, target, preflight, gitlab ? node('p', 'Metodo di merge del progetto GitLab') : strategy, deletion, controls);
+    controls.append(button(t('pull.confirm.cancel'), () => dialog.close()), submit);
+    dialog.append(heading, target, preflight, gitlab ? node('p', t('pull.confirm.gitlabMethod')) : strategy, deletion, controls);
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     document.body.append(dialog);
     dialog.showModal();
@@ -238,30 +239,30 @@ export function pullReview(context: PullContext, onMerged: (message: string) => 
     }).then(preview => {
       if (!dialog.open) return;
       if (!current()) { changed(); return; }
-      if (preview.target) target.textContent = 'Destinazione: ' + preview.target;
+      if (preview.target) target.textContent = t('pull.confirm.target', { target: preview.target });
       const blocked = preview.blockers.length > 0 || preview.checks.some(check => check.blocking);
-      preflight.replaceChildren(node('strong', blocked ? 'Merge bloccato' : 'Requisiti di merge'));
-      for (const reason of preview.blockers) preflight.append(node('p', reason));
-      if (preview.warning) preflight.append(node('p', preview.warning));
+      preflight.replaceChildren(node('strong', blocked ? t('pull.merge.blocked') : t('pull.confirm.requirements')));
+      for (const reason of preview.blockers) preflight.append(node('p', backendText(reason)));
+      if (preview.warning) preflight.append(node('p', backendText(preview.warning)));
       if (preview.checks.length) {
         const list = node('ul');
         for (const check of preview.checks) {
-          const label = check.required ? 'Obbligatorio' : 'Facoltativo';
-          const item = node('li', check.name + ' · ' + label + ' · ' + (check.state || 'Sconosciuto'));
+          const label = check.required ? t('pull.confirm.required') : t('pull.confirm.optional');
+          const item = node('li', backendText(check.name) + ' · ' + label + ' · ' + (check.state || t('pull.confirm.unknown')));
           if (check.blocking) item.className = 'merge-check-blocked';
           list.append(item);
         }
         preflight.append(list);
       } else if (!blocked && !preview.warning) {
-        preflight.append(node('p', 'Il provider non ha segnalato check che bloccano il merge.'));
+        preflight.append(node('p', t('pull.confirm.noChecks')));
       }
       if (preview.can_delete) {
-        deletion.append(deleteSource, 'Elimina il branch remoto «' + preview.source + '» dopo il merge');
+        deletion.append(deleteSource, t('pull.confirm.deleteBranch', { source: preview.source }));
         deletion.hidden = false;
       }
       submit.disabled = blocked;
     }).catch(error => {
-      if (dialog.open) preflight.textContent = String(error);
+      if (dialog.open) preflight.textContent = errorText(error);
     });
   }
 

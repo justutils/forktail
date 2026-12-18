@@ -1,5 +1,7 @@
 // Provider-neutral helpers for the CI view. No DOM, so node can test them.
 
+import { t } from './i18n/index.ts';
+
 export type CiItem = {
   id: string; name: string; status: string; commit: string; branch: string; web_url: string | null;
   number?: string; author?: string; target_branch?: string; event?: string; stage?: string;
@@ -17,8 +19,8 @@ const kinds: [StatusKind, string[]][] = [
   ['manual', ['manual', 'paused']],
 ];
 export const statusLabels: Record<StatusKind, string> = {
-  success: 'Riuscito', failed: 'Non riuscito', running: 'In esecuzione', pending: 'In attesa',
-  canceled: 'Annullato', skipped: 'Saltato', manual: 'Manuale', unknown: 'Sconosciuto',
+  success: t('ci.status.success'), failed: t('ci.status.failed'), running: t('ci.status.running'), pending: t('ci.status.pending'),
+  canceled: t('ci.status.canceled'), skipped: t('ci.status.skipped'), manual: t('ci.status.manual'), unknown: t('ci.status.unknown'),
 };
 
 export function statusKind(status: string): StatusKind {

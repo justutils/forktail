@@ -1,6 +1,8 @@
 // Pull request summary types and merge requirements. No DOM, so node can test them.
 
 import { statusKind, statusLabels } from './ci-model.ts';
+import { decodeMessage } from './i18n/core.ts';
+import { backendText, t } from './i18n/index.ts';
 
 export type PullProvider = 'git_hub' | 'bitbucket' | 'git_lab';
 export type PullContext = {
@@ -51,6 +53,11 @@ export type MergePreview = { blockers: string[]; warning: string | null; checks:
 /** One line of the merge status card. */
 export type Requirement = { kind: 'ok' | 'bad' | 'warn'; title: string; detail?: string };
 
+/** Codes the backend gives to the merge blockers the requirements below recognise. */
+const draftBlockers = ['pull_still_draft', 'gitlab_mr_still_draft'];
+const branchRulesBlocker = 'merge_blocked_by_branch_rules';
+const blockerCode = (reason: string) => decodeMessage(reason)?.code;
+
 /**
  * Merge requirements in the order GitHub shows them: reviews, checks, then whatever else blocks the merge.
  * Pure, so it can be tested without a DOM.
@@ -59,18 +66,18 @@ export function requirements(overview: Overview, preview: MergePreview, provider
   const items: Requirement[] = [];
   if (overview.review === 'REVIEW_REQUIRED') {
     items.push({
-      kind: provider === 'git_lab' ? 'warn' : 'bad', title: 'Revisione richiesta',
+      kind: provider === 'git_lab' ? 'warn' : 'bad', title: t('pull.req.review.title'),
       detail: overview.required_approvals
-        ? `Servono almeno ${overview.required_approvals === 1 ? '1 approvazione' : overview.required_approvals + ' approvazioni'}.`
-        : 'Manca l’approvazione di un revisore.',
+        ? t('pull.req.review.approvals', { count: overview.required_approvals })
+        : t('pull.req.review.missing'),
     });
   } else if (overview.review === 'CHANGES_REQUESTED') {
-    items.push({ kind: provider === 'git_lab' ? 'warn' : 'bad', title: 'Modifiche richieste', detail: 'Un revisore ha chiesto modifiche.' });
+    items.push({ kind: provider === 'git_lab' ? 'warn' : 'bad', title: t('pull.req.changes.title'), detail: t('pull.req.changes.detail') });
   } else if (overview.review === 'APPROVED') {
-    items.push({ kind: 'ok', title: 'Approvata' });
+    items.push({ kind: 'ok', title: t('pull.req.approved') });
   }
-  if (provider === 'git_lab' && overview.state === 'draft' && !preview.blockers.some(reason => /\bbozza\b/i.test(reason))) {
-    items.push({ kind: 'bad', title: 'La merge request è ancora in bozza' });
+  if (provider === 'git_lab' && overview.state === 'draft' && !preview.blockers.some(reason => draftBlockers.includes(blockerCode(reason) ?? ''))) {
+    items.push({ kind: 'bad', title: t('pull.req.draft') });
   }
 
   if (provider === 'git_lab') {
@@ -78,7 +85,7 @@ export function requirements(overview: Overview, preview: MergePreview, provider
       const state = statusKind(check.state);
       items.push({
         kind: check.blocking ? 'bad' : state === 'success' ? 'ok' : 'warn',
-        title: check.name,
+        title: backendText(check.name),
         detail: statusLabels[state],
       });
     }
@@ -87,22 +94,22 @@ export function requirements(overview: Overview, preview: MergePreview, provider
     const pending = preview.checks.filter(check => !check.blocking && ['running', 'pending'].includes(statusKind(check.state)));
     if (blocking.length) {
       items.push({
-        kind: 'bad', title: blocking.length === 1 ? '1 check obbligatorio non superato' : `${blocking.length} check obbligatori non superati`,
-        detail: blocking.map(check => check.name).join(', '),
+        kind: 'bad', title: t('pull.req.checks.blocking', { count: blocking.length }),
+        detail: blocking.map(check => backendText(check.name)).join(', '),
       });
     } else if (pending.length) {
-      items.push({ kind: 'warn', title: pending.length === 1 ? '1 check in corso' : `${pending.length} check in corso`, detail: pending.map(check => check.name).join(', ') });
+      items.push({ kind: 'warn', title: t('pull.req.checks.pending', { count: pending.length }), detail: pending.map(check => backendText(check.name)).join(', ') });
     } else if (preview.checks.length) {
-      items.push({ kind: 'ok', title: preview.checks.length === 1 ? 'Check superato' : `Tutti i ${preview.checks.length} check sono superati` });
+      items.push({ kind: 'ok', title: t('pull.req.checks.passed', { count: preview.checks.length }) });
     }
   }
 
   // The generic branch-rules message is only a fallback: skip it when something above already explains the block.
   const explained = items.some(item => item.kind === 'bad');
   for (const reason of preview.blockers) {
-    if (explained && /regole del branch/i.test(reason)) continue;
-    items.push({ kind: 'bad', title: reason.replace(/\.$/, '') });
+    if (explained && blockerCode(reason) === branchRulesBlocker) continue;
+    items.push({ kind: 'bad', title: backendText(reason).replace(/\.$/, '') });
   }
-  if (preview.warning) items.push({ kind: 'warn', title: preview.warning.replace(/\.$/, '') });
+  if (preview.warning) items.push({ kind: 'warn', title: backendText(preview.warning).replace(/\.$/, '') });
   return { blocked: items.some(item => item.kind === 'bad'), items };
 }

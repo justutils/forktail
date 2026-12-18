@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { askForm } from './context-menu';
+import { errorText, t } from './i18n';
 
 type Provider = 'git_hub' | 'bitbucket' | 'git_lab';
 type Branches = { target: string; branches: string[] };
@@ -8,7 +9,7 @@ export function showStartPipeline(path: string, remote: string, provider: Provid
   const dialog = document.createElement('dialog');
   dialog.className = 'prompt-dialog form-dialog';
   const heading = document.createElement('h2');
-  heading.textContent = 'Avvia pipeline';
+  heading.textContent = t('pipeline.start.title');
   const form = document.createElement('form');
   const fields = document.createElement('fieldset');
   fields.className = 'create-pull-fields';
@@ -20,27 +21,27 @@ export function showStartPipeline(path: string, remote: string, provider: Provid
   if (provider === 'git_hub') workflow.placeholder = 'build.yml';
   const parameters = document.createElement('textarea');
   parameters.rows = 4;
-  parameters.placeholder = '{"ambiente": "staging"}';
+  parameters.placeholder = t('pipeline.start.parametersPlaceholder');
   parameters.setAttribute('spellcheck', 'false');
-  const parameterLabel = provider === 'bitbucket' ? 'Variabili (JSON, facoltative)' : 'Input (JSON, facoltativi)';
-  fields.append(field('Branch remoto', branch));
+  const parameterLabel = provider === 'bitbucket' ? t('pipeline.start.variables') : t('pipeline.start.inputs');
+  fields.append(field(t('pipeline.start.branch'), branch));
   if (provider !== 'git_lab') {
-    fields.append(field(provider === 'git_hub' ? 'File YAML o ID del workflow' : 'Nome della pipeline personalizzata (facoltativo)', workflow));
+    fields.append(field(provider === 'git_hub' ? t('pipeline.start.workflow') : t('pipeline.start.customPipeline'), workflow));
   }
   fields.append(field(parameterLabel, parameters));
 
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
-  status.textContent = 'Caricamento dei branch remoti…';
+  status.textContent = t('pipeline.start.loading');
   const footer = document.createElement('div');
   footer.className = 'dialog-footer';
   const close = document.createElement('button');
   close.type = 'button';
-  close.textContent = 'Chiudi';
+  close.textContent = t('pipeline.start.close');
   close.onclick = () => dialog.close();
   const submit = document.createElement('button');
   submit.className = 'primary';
-  submit.textContent = 'Rivedi avvio';
+  submit.textContent = t('pipeline.start.review');
   submit.disabled = true;
   footer.append(close, submit);
   form.append(heading, fields, status, footer);
@@ -57,8 +58,8 @@ export function showStartPipeline(path: string, remote: string, provider: Provid
     target = result.target;
     branch.replaceChildren(...result.branches.map(name => new Option(name)));
     fields.disabled = submit.disabled = result.branches.length === 0;
-    status.textContent = result.branches.length ? result.target : 'Nessun branch disponibile sul remoto.';
-  }).catch(error => { status.textContent = String(error); });
+    status.textContent = result.branches.length ? result.target : t('pipeline.start.noBranches');
+  }).catch(error => { status.textContent = errorText(error); });
 
   form.onsubmit = async event => {
     event.preventDefault();
@@ -68,28 +69,28 @@ export function showStartPipeline(path: string, remote: string, provider: Provid
       const parsed = JSON.parse(parameters.value.trim() || '{}');
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
         || Object.values(parsed).some(value => !['boolean', 'number', 'string'].includes(typeof value))) {
-        throw new Error('Input non valido');
+        throw new Error('Invalid input');
       }
       input = parsed;
     } catch {
-      status.textContent = 'Inserisci un oggetto JSON con valori testuali, numerici o booleani.';
+      status.textContent = t('pipeline.start.invalidJson');
       return;
     }
     const request = { target, branch: branch.value, workflow: workflow.value.trim(), parameters: input };
-    const lines = [target, 'Branch: ' + request.branch];
-    if (request.workflow) lines.push('Workflow: ' + request.workflow);
-    if (Object.keys(input).length) lines.push('Parametri: ' + Object.keys(input).join(', '));
-    if (!await askForm({ title: 'Conferma avvio pipeline', text: lines.join('\n'), confirm: 'Avvia pipeline' })
+    const lines = [target, t('pipeline.start.line.branch', { value: request.branch })];
+    if (request.workflow) lines.push(t('pipeline.start.line.workflow', { value: request.workflow }));
+    if (Object.keys(input).length) lines.push(t('pipeline.start.line.parameters', { value: Object.keys(input).join(', ') }));
+    if (!await askForm({ title: t('pipeline.start.confirm.title'), text: lines.join('\n'), confirm: t('pipeline.start.title') })
       || busy || !dialog.open) return;
     busy = fields.disabled = submit.disabled = close.disabled = true;
-    status.textContent = 'Richiesta di avvio in corso…';
+    status.textContent = t('pipeline.start.sending');
     const sentAt = Math.floor(Date.now() / 1000) * 1000;
     try {
       await invoke('collaboration_start_pipeline', { path, remote, request });
       dialog.close();
       onStarted(request.branch, sentAt);
     } catch (error) {
-      status.textContent = String(error);
+      status.textContent = errorText(error);
     } finally {
       busy = fields.disabled = submit.disabled = close.disabled = false;
     }

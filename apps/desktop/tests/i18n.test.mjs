@@ -59,3 +59,32 @@ test('translate picks the plural form from the count', () => {
 test('a missing key falls back to the key itself', () => {
   assert.equal(translate({}, 'en', 'nope.key'), 'nope.key');
 });
+
+import { readdirSync, readFileSync } from 'node:fs';
+import { backendMessage, decodeMessage } from '../src/i18n/core.ts';
+
+const coded = (code, params = {}, detail) =>
+  '\u001fi18n:' + JSON.stringify({ code, params, ...(detail ? { detail } : {}) });
+
+test('a coded backend message is translated, with its raw detail after it', () => {
+  const catalog = { 'error.remote_missing': 'Il remote «{name}» non esiste.' };
+  assert.equal(backendMessage(catalog, 'it', coded('remote_missing', { name: 'o' })), 'Il remote «o» non esiste.');
+  assert.equal(backendMessage(catalog, 'it', coded('remote_missing', { name: 'o' }, 'fatal: x')), 'Il remote «o» non esiste.\n\nfatal: x');
+});
+
+test('plain backend text, such as git output, is shown untouched', () => {
+  assert.equal(backendMessage({}, 'en', 'fatal: not a repository'), 'fatal: not a repository');
+  assert.equal(decodeMessage('\u001fi18n:{broken'), null);
+});
+
+test('every code the Rust backend emits has an entry in every catalog', () => {
+  const dir = new URL('../src-tauri/src/', import.meta.url);
+  const codes = new Set();
+  for (const file of readdirSync(dir).filter(name => name.endsWith('.rs') && name !== 'i18n.rs')) {
+    const source = readFileSync(new URL(file, dir), 'utf8');
+    for (const match of source.matchAll(/\bmessage\(\s*"([a-z0-9_]+)"/g)) codes.add(match[1]);
+  }
+  for (const [language, catalog] of Object.entries(catalogs)) {
+    for (const code of codes) assert.ok(`error.${code}` in catalog, `${language}: error.${code}`);
+  }
+});

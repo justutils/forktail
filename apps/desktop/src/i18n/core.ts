@@ -38,3 +38,27 @@ export function translate(catalog: Readonly<Record<string, string>>, language: s
   }
   return fill(text ?? key, params);
 }
+
+const marker = '\u001fi18n:';
+
+export type Coded = { code: string; params: Params; detail?: string };
+
+/** Reads a message coded by the backend (`i18n.rs`); `null` for plain text such as git's own output. */
+export function decodeMessage(text: string): Coded | null {
+  if (!text.startsWith(marker)) return null;
+  try {
+    const value = JSON.parse(text.slice(marker.length)) as Partial<Coded>;
+    if (typeof value.code !== 'string') return null;
+    return { code: value.code, params: value.params ?? {}, detail: value.detail };
+  } catch {
+    return null;
+  }
+}
+
+/** Text for a message from the backend: a coded one is translated, anything else shown as it is. */
+export function backendMessage(catalog: Readonly<Record<string, string>>, language: string, text: string) {
+  const coded = decodeMessage(text);
+  if (!coded) return text;
+  const body = translate(catalog, language, `error.${coded.code}`, coded.params);
+  return coded.detail ? `${body}\n\n${coded.detail}` : body;
+}

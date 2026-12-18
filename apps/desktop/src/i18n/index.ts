@@ -2,7 +2,7 @@
 // `t` can be used anywhere, including module constants.
 
 import { catalogs, languages } from './catalogs.ts';
-import { resolveLanguage, translate, type Language, type LanguagePreference, type Params } from './core.ts';
+import { backendMessage, resolveLanguage, translate, type Language, type LanguagePreference, type Params } from './core.ts';
 import type { it } from './it.ts';
 
 export { languages, type Language, type LanguagePreference };
@@ -49,3 +49,10 @@ export function applyDocument(root: ParentNode = document) {
     }
   }
 }
+
+/** Text of a message or error from the backend (a rejected `invoke`, a blocker, a warning): translated when coded. */
+export function backendText(value: unknown) {
+  return backendMessage(catalogs[language], language, value instanceof Error ? value.message : String(value));
+}
+
+export const errorText = backendText;

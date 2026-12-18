@@ -1,3 +1,4 @@
+pub mod i18n;
 pub mod submodules;
 mod accounts;
 mod agent_status;

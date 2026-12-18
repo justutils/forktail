@@ -133,7 +133,7 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
     const done = !left && !markers;
     progress.textContent = raw || markers
       ? (markers ? t('resolver.progress.markers') : t('resolver.progress.noMarkers'))
-      : t('resolver.progress.count', { resolved: total - left, total });
+      : t('resolver.progress.count', { resolved: total - left, count: total });
     progress.dataset.done = String(done);
     status.textContent = left
       ? t('resolver.status.left', { count: left })

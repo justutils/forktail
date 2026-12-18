@@ -90,6 +90,27 @@ test('every code the Rust backend emits has an entry in every catalog', () => {
     for (const match of source.matchAll(/\bmessage\(\s*"([a-z0-9_]+)"/g)) codes.add(match[1]);
   }
   for (const [language, catalog] of Object.entries(catalogs)) {
-    for (const code of codes) assert.ok(`error.${code}` in catalog, `${language}: error.${code}`);
+    for (const code of codes) assert.ok(`error.${code}` in catalog || `error.${code}.other` in catalog, `${language}: error.${code}`);
   }
+});
+
+// Keys where `{count}` sits next to no noun that would have to agree with it.
+const invariantCounts = new Set(['app.submodules.summary', 'sync.sheet.showFiles', 'sync.sheet.hideFiles', 'import.cloneCount', 'agent.badge.many']);
+
+test('every text with a count is a pair of plural forms', () => {
+  for (const [code, catalog] of Object.entries(catalogs)) {
+    for (const [key, text] of Object.entries(catalog)) {
+      const form = key.match(/^(.*)\.(one|other)$/);
+      // A key may just end in the word "other" (an "Other…" menu entry): plurals are the ones with a count or a `.one`.
+      if (form && (form[2] === 'one' || text.includes('{count}') || `${form[1]}.one` in catalog)) {
+        assert.ok(`${form[1]}.one` in catalog && `${form[1]}.other` in catalog, `${code}: ${form[1]} needs .one and .other`);
+      } else if (text.includes('{count}')) assert.ok(invariantCounts.has(key), `${code}: ${key} has a count but no plural forms`);
+    }
+  }
+});
+
+test('a count sent by the backend as text still picks the plural form', () => {
+  const catalog = { 'error.done.one': '{count} commit', 'error.done.other': '{count} commits' };
+  assert.equal(backendMessage(catalog, 'en', coded('done', { count: '1' })), '1 commit');
+  assert.equal(backendMessage(catalog, 'en', coded('done', { count: '2' })), '2 commits');
 });

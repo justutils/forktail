@@ -34,7 +34,10 @@ export function locale() {
   return language;
 }
 
-export function t(key: MessageKey, params?: Params) {
+export function t(key: Key, params?: Params): string;
+/** A plural cannot be asked for without its `count`, or its key would show up in the interface. */
+export function t(key: MessageKey, params: Params & { count: number }): string;
+export function t(key: string, params?: Params) {
   return translate(catalogs[language], language, key, params);
 }
 
@@ -42,10 +45,10 @@ export function t(key: MessageKey, params?: Params) {
 export function applyDocument(root: ParentNode = document) {
   document.documentElement.lang = language;
   const attributes = ['title', 'placeholder', 'aria-label'] as const;
-  for (const node of root.querySelectorAll<HTMLElement>('[data-i18n]')) node.textContent = t(node.dataset.i18n as MessageKey);
+  for (const node of root.querySelectorAll<HTMLElement>('[data-i18n]')) node.textContent = t(node.dataset.i18n as Key);
   for (const attribute of attributes) {
     for (const node of root.querySelectorAll<HTMLElement>(`[data-i18n-${attribute}]`)) {
-      node.setAttribute(attribute, t(node.getAttribute(`data-i18n-${attribute}`) as MessageKey));
+      node.setAttribute(attribute, t(node.getAttribute(`data-i18n-${attribute}`) as Key));
     }
   }
 }

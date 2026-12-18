@@ -189,7 +189,7 @@ export function openSettings(initial: Section = 'appearance') {
         row(t('settings.fetchOnOpen.label'), t('settings.fetchOnOpen.hint'),
           toggle(current.fetchOnOpen, checked => set(draft => { draft.fetchOnOpen = checked; }), t('settings.fetchOnOpen.label'))),
         row(t('settings.autoFetch.label'), t('settings.autoFetch.hint'), select(
-          [['0', t('settings.autoFetch.off')], ...[5, 15, 30].map((minutes): [string, string] => [String(minutes), t('settings.autoFetch.every', { minutes })])],
+          [['0', t('settings.autoFetch.off')], ...[5, 15, 30].map((minutes): [string, string] => [String(minutes), t('settings.autoFetch.every', { count: minutes })])],
           String(current.autoFetch), value => set(draft => { draft.autoFetch = Number(value); }), t('settings.autoFetch.label'))),
         row(t('settings.openView.label'), '', segmented<'history' | 'work'>([
           { value: 'history', label: t('app.views.history') }, { value: 'work', label: t('app.views.work') },

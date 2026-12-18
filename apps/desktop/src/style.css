@@ -550,9 +550,9 @@ body.resizing-rows * { cursor: row-resize !important; }
 .panel-tab[aria-selected=true]::after { content: ''; position: absolute; left: .5rem; right: .5rem; bottom: 0; height: 2px; border-radius: 2px; background: var(--accent); }
 .panel-tab-group:not(:empty) { margin-left: .2rem; padding-left: .2rem; border-left: 1px solid var(--border); }
 #git-output-recent { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--success); font-size: calc(12 * var(--u)); cursor: pointer; text-align: right; }
-#git-output-recent[data-status="Non riuscito"] { color: var(--danger); }
-#git-output-recent[data-status="Richiede attenzione"] { color: var(--warning); }
-#git-output-recent[data-status="In corso"] { color: var(--text-muted); }
+#git-output-recent[data-status=failed] { color: var(--danger); }
+#git-output-recent[data-status=attention] { color: var(--warning); }
+#git-output-recent[data-status=running] { color: var(--text-muted); }
 .panel-actions, #terminal-actions { display: flex; align-items: center; gap: .2rem; flex: 0 0 auto; }
 .panel-actions .icon-button { width: 26px; min-height: 26px; }
 .panel-error { max-width: 22rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12 * var(--u)); }

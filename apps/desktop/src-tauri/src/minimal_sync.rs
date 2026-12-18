@@ -76,11 +76,11 @@ fn files(path: &Path) -> Result<Vec<ChangedFile>, String> {
             let status = entry.get(..2)?;
             let path = entry.get(3..)?.to_owned();
             let status = if status.contains('D') {
-                "Eliminato"
+                "deleted"
             } else if status == "??" || status.contains('A') {
-                "Nuovo"
+                "added"
             } else {
-                "Modificato"
+                "modified"
             };
             Some(ChangedFile { path, status })
         })

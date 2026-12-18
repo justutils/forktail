@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { backendText, errorText, t } from './i18n';
-import { statusKind, statusLabels } from './ci-model';
+import { statusKind, providerStateLabel } from './ci-model';
 import { renderPatch } from './diff';
 import { pullReview } from './pull-review';
 import { pullOverview } from './pull-overview';
@@ -172,7 +172,7 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
       }) : node('div', label);
     element.className = 'pull-entry';
     if (kind === 'files') {
-      element.append(node('span', row.status, 'pull-meta'));
+      element.append(node('span', providerStateLabel(row.status), 'pull-meta'));
       if (row.additions !== null) element.append(node('span', '+' + row.additions, 'added'));
       if (row.deletions !== null) element.append(node('span', '−' + row.deletions, 'removed'));
     } else {
@@ -180,7 +180,7 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
       if (row.author) element.append(node('span', row.author, 'pull-meta'));
       if (kind === 'checks') {
         const state = statusKind(row.status);
-        const pill = node('span', state === 'unknown' ? row.status : statusLabels[state], 'ci-pill');
+        const pill = node('span', providerStateLabel(row.status), 'ci-pill');
         pill.dataset.kind = state;
         element.append(pill);
       }

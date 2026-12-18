@@ -25,7 +25,23 @@ export const statusLabels: Record<StatusKind, string> = {
 
 export function statusKind(status: string): StatusKind {
   const value = status.toLowerCase().split(/[\s·]/)[0];
-  return kinds.find(([, names]) => names.includes(value))?.[0] ?? (value === 'riuscito' || value === 'riuscita' ? 'success' : 'unknown');
+  return kinds.find(([, names]) => names.includes(value))?.[0] ?? 'unknown';
+}
+
+/** States GitHub, GitLab and Bitbucket use for pull requests and changed files. */
+const providerStates = {
+  open: 'provider.state.open', opened: 'provider.state.open', closed: 'provider.state.closed', merged: 'provider.state.merged',
+  draft: 'provider.state.draft', declined: 'provider.state.declined', superseded: 'provider.state.superseded', locked: 'provider.state.locked',
+  added: 'provider.state.added', modified: 'provider.state.modified', removed: 'provider.state.removed', deleted: 'provider.state.removed',
+  renamed: 'provider.state.renamed', copied: 'provider.state.copied', changed: 'provider.state.modified', unchanged: 'provider.state.unchanged',
+} as const;
+
+/** A state as the provider names it, translated; one the app does not know is shown as received. */
+export function providerStateLabel(state: string) {
+  const key = providerStates[state.toLowerCase() as keyof typeof providerStates];
+  if (key) return t(key);
+  const kind = statusKind(state);
+  return kind === 'unknown' ? state : statusLabels[kind];
 }
 
 export function isActive(kind: StatusKind) {

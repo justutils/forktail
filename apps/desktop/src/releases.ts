@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { errorText, locale, t } from './i18n';
+import { backendText, errorText, locale, t } from './i18n';
 
 type Asset = { name: string; size: number | null; key: string | null; link: string | null };
 type Release = { title: string; tag: string; date: string; notes: string; prerelease: boolean; assets: Asset[] };
@@ -68,7 +68,7 @@ export function showReleases(path: string, remote: string, bitbucket: boolean) {
       release.prerelease ? t('release.prerelease') : '',
       date && !Number.isNaN(date.valueOf()) ? date.toLocaleDateString(locale()) : '',
     ].filter(Boolean);
-    const summary = node('summary', [release.title, ...metadata].join(' · '));
+    const summary = node('summary', [backendText(release.title), ...metadata].join(' · '));
     group.append(summary);
     if (release.notes) {
       const notes = node('p', release.notes);

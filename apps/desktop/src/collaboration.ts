@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { errorText, locale, t } from './i18n';
+import { backendText, errorText, locale, t } from './i18n';
 import { selectRolloutArtifact } from './rollout';
 import { icon } from './icons';
 import { refreshButton } from './refresh-button';
@@ -13,10 +13,7 @@ import { showReleases } from './releases';
 import { providerRead } from './provider-read';
 import { isRemotePath } from './remote-project';
 import { pullTerms, type PullProvider } from './pull-model';
-import {
-  duration, formatDuration, isActive, parseLog, stages, statusKind, statusLabels,
-  type CiItem, type StatusKind,
-} from './ci-model';
+import { duration, formatDuration, isActive, parseLog, stages, statusKind, statusLabels, type CiItem, type StatusKind, providerStateLabel } from './ci-model';
 
 type Remote = { remote: string; provider: PullProvider; owner: string; name: string };
 type Item = CiItem;
@@ -657,7 +654,7 @@ export function showCollaboration(
       const author = node('span', row.author ?? '', 'ci-col-author');
       author.title = row.author ?? '';
       meta.append(ref, node('code', row.commit ? row.commit.slice(0, 8) : '', 'ci-col-hash'), author, node('span', when(row.created_at), 'ci-col-date'));
-      card.append(title, mode === 'runs' ? statusBadge(kind) : node('span', row.status, 'ci-run-state'), meta);
+      card.append(title, mode === 'runs' ? statusBadge(kind) : node('span', providerStateLabel(row.status), 'ci-run-state'), meta);
       card.onclick = () => mode === 'runs' ? void showRun(row) : showPull(row);
       return card;
     }));
@@ -696,7 +693,7 @@ export function showCollaboration(
       const title = node('div');
       title.append(node('h2', pull.name));
       const meta = node('div', '', 'ci-detail-meta');
-      meta.append(node('span', terms.marker + pull.id), node('span', pull.status));
+      meta.append(node('span', terms.marker + pull.id), node('span', providerStateLabel(pull.status)));
       if (pull.branch) {
         const ref = node('span');
         ref.append(icon('branch'), pull.branch + (pull.target_branch ? ' → ' + pull.target_branch : ''));
@@ -1029,7 +1026,7 @@ export function showCollaboration(
       artifacts.append(node('h3', t('ci.section.artifacts'), 'ci-section-title'));
       for (const artifact of items) {
         const row = node('div', '', 'ci-artifact');
-        row.append(node('strong', artifact.name), node('span', artifact.status));
+        row.append(node('strong', artifact.name), node('span', backendText(artifact.status)));
         row.append(button(t('ci.artifact.simulate'), () => selectRolloutArtifact(artifact.name + ' · ' + run.commit.slice(0, 12))));
         const link = openLink(artifact.web_url);
         if (link) row.append(link);

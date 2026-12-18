@@ -35,7 +35,7 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', 
 
 /** The status of a file as the backend reports it (its labels are protocol values, not shown as they are). */
 export function statusFromLabel(label: string): SheetFile['status'] {
-  return label === 'Nuovo' || label === 'added' ? 'added' : label === 'Eliminato' || label === 'deleted' ? 'deleted' : 'modified';
+  return label === 'added' || label === 'deleted' ? label : 'modified';
 }
 
 /**

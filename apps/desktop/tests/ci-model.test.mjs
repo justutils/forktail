@@ -8,7 +8,6 @@ test('provider statuses map to common kinds', () => {
   assert.equal(statusKind('in_progress'), 'running');
   assert.equal(statusKind('waiting_for_resource'), 'pending');
   assert.equal(statusKind('FAILED'), 'failed');
-  assert.equal(statusKind('riuscito · demo'), 'success');
   assert.equal(combinedKind(['success', 'running']), 'running');
   assert.equal(combinedKind(['success', 'skipped']), 'success');
   assert.equal(combinedKind(['manual']), 'manual');
@@ -44,3 +43,11 @@ test('logs keep timestamps and ANSI colours and drop GitLab section markers', ()
   assert.deepEqual(second.spans, [{ text: 'Getting source', color: 'cyan', bold: true }]);
   assert.deepEqual(third.spans, [{ text: 'progress 100%' }]);
 });
+
+// Provider states are translated; an unknown one is shown as the provider sends it.
+import { providerStateLabel } from '../src/ci-model.ts';
+import { t } from '../src/i18n/index.ts';
+assert.equal(providerStateLabel('OPENED'), t('provider.state.open'));
+assert.equal(providerStateLabel('removed'), t('provider.state.removed'));
+assert.equal(providerStateLabel('success'), t('ci.status.success'));
+assert.equal(providerStateLabel('something_new'), 'something_new');

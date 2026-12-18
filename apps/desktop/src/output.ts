@@ -1,13 +1,13 @@
 import { invoke } from '@tauri-apps/api/core';
-import { errorText, locale, t } from './i18n';
+import { backendText, errorText, locale, t } from './i18n';
 
 // The status values double as `data-status` selectors in the stylesheet; the label shown comes from `statusLabels`.
-type Status = 'In corso' | 'Completato' | 'Richiede attenzione' | 'Non riuscito';
+type Status = 'running' | 'done' | 'attention' | 'failed';
 const statusLabels: Record<Status, () => string> = {
-  'In corso': () => t('app.output.running'),
-  'Completato': () => t('app.output.done'),
-  'Richiede attenzione': () => t('app.output.attention'),
-  'Non riuscito': () => t('app.output.failed'),
+  'running': () => t('app.output.running'),
+  'done': () => t('app.output.done'),
+  'attention': () => t('app.output.attention'),
+  'failed': () => t('app.output.failed'),
 };
 type Entry = { command: string; time: Date; status: Status; output: string };
 const entries = new Map<string, Entry[]>();
@@ -45,7 +45,7 @@ function render() {
 }
 
 export async function logGit<T>(path: string, command: string, action: string, args: Record<string, unknown>): Promise<T> {
-  const entry: Entry = { command, time: new Date(), status: 'In corso', output: '' };
+  const entry: Entry = { command, time: new Date(), status: 'running', output: '' };
   const list = entries.get(path) ?? [];
   list.unshift(entry);
   if (list.length > limit) list.length = limit;
@@ -54,11 +54,12 @@ export async function logGit<T>(path: string, command: string, action: string, a
   try {
     const result = await invoke<T>(action, args);
     const details = result as { status?: string; output?: string } | null;
-    entry.status = details?.status === 'conflict' || details?.status === 'partial' ? 'Richiede attenzione' : 'Completato';
-    entry.output = (typeof result === 'string' ? result : details?.output ?? '').slice(0, 24000);
+    entry.status = details?.status === 'conflict' || details?.status === 'partial' ? 'attention' : 'done';
+    // A command may answer with a coded message (squash, partial branch deletion); git's own output passes through.
+    entry.output = backendText(typeof result === 'string' ? result : details?.output ?? '').slice(0, 24000);
     return result;
   } catch (error) {
-    entry.status = 'Non riuscito';
+    entry.status = 'failed';
     entry.output = errorText(error).slice(0, 24000);
     throw error;
   } finally {

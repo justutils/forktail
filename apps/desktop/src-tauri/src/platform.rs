@@ -1,21 +1,38 @@
 use crate::i18n::message;
 use std::process::Command;
 
+// The scripts are built on every platform so their tests run wherever the app is developed.
+
+/// AppleScript of the macOS folder picker.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn mac_picker_script(title: &str) -> String {
+    format!(
+        "try\nreturn POSIX path of (choose folder with prompt \"{title}\")\non error number -128\nreturn \"\"\nend try"
+    )
+}
+
+/// PowerShell script of the Windows folder picker.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_picker_script(title: &str) -> String {
+    r#"
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+try {
+    $dialog.Description = '{title}'
+    if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+        [Console]::Write($dialog.SelectedPath)
+    }
+} finally { $dialog.Dispose() }
+"#
+    .replace("{title}", title)
+}
+
 #[cfg(target_os = "macos")]
 fn folder_command(title: &str) -> Command {
     let mut command = Command::new("osascript");
-    command.args([
-        "-e",
-        "try",
-        "-e",
-        &format!("return POSIX path of (choose folder with prompt \"{title}\")"),
-        "-e",
-        "on error number -128",
-        "-e",
-        "return \"\"",
-        "-e",
-        "end try",
-    ]);
+    command.args(["-e", &mac_picker_script(title)]);
     command
 }
 
@@ -31,33 +48,14 @@ fn powershell() -> Command {
 #[cfg(windows)]
 fn folder_command(title: &str) -> Command {
     let mut command = powershell();
-    command.args([
-        "-Command",
-        &r#"
-$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
-Add-Type -AssemblyName System.Windows.Forms
-$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-try {
-    $dialog.Description = '{title}'
-    if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-        [Console]::Write($dialog.SelectedPath)
-    }
-} finally { $dialog.Dispose() }
-"#
-        .replace("{title}", title),
-    ]);
+    command.args(["-Command", &windows_picker_script(title)]);
     command
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
 fn folder_command(title: &str) -> Command {
     let mut command = Command::new("zenity");
-    command.args([
-        "--file-selection",
-        "--directory",
-        &format!("--title={title}"),
-    ]);
+    command.args(["--file-selection", "--directory", &format!("--title={title}")]);
     command
 }
 
@@ -129,4 +127,24 @@ pub fn open_url(url: &str) -> Result<(), String> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod picker_tests {
+    use super::*;
+
+    #[test]
+    fn the_title_reaches_every_picker_script() {
+        let mac = mac_picker_script("Select a folder");
+        assert!(mac.contains("choose folder with prompt \"Select a folder\"") && mac.ends_with("end try"));
+        let windows = windows_picker_script("Select a folder");
+        assert!(windows.contains("$dialog.Description = 'Select a folder'") && windows.contains("finally { $dialog.Dispose() }"));
+    }
+
+    #[test]
+    fn a_title_cannot_escape_its_quotes() {
+        assert_eq!(plain_title("a'b\"c`d$e{f}g\\h\ni"), "abcdefghi");
+        assert_eq!(plain_title("  "), "Select a folder");
+        assert_eq!(plain_title("Choisissez l’un"), "Choisissez l’un");
+    }
 }

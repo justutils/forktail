@@ -32,8 +32,10 @@ function fill(text: string, params?: Params) {
  */
 export function translate(catalog: Readonly<Record<string, string>>, language: string, key: string, params?: Params) {
   let text = catalog[key];
-  if (text === undefined && typeof params?.count === 'number') {
-    const form = new Intl.PluralRules(language).select(params.count);
+  // The backend sends every parameter as text, so a numeric string counts too.
+  const count = params?.count === undefined ? NaN : Number(params.count);
+  if (text === undefined && Number.isFinite(count)) {
+    const form = new Intl.PluralRules(language).select(count);
     text = catalog[`${key}.${form}`] ?? catalog[`${key}.other`];
   }
   return fill(text ?? key, params);

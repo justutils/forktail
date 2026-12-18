@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { backendText, errorText, locale, t } from './i18n';
+import { providerStateLabel } from './ci-model';
 import { providerRead } from './provider-read';
 import { pullTerms, type MergePreview, type PullAction, type PullContext, type PullPermissions } from './pull-model';
 
@@ -248,7 +249,7 @@ export function pullReview(context: PullContext, onMerged: (message: string) => 
         const list = node('ul');
         for (const check of preview.checks) {
           const label = check.required ? t('pull.confirm.required') : t('pull.confirm.optional');
-          const item = node('li', backendText(check.name) + ' · ' + label + ' · ' + (check.state || t('pull.confirm.unknown')));
+          const item = node('li', backendText(check.name) + ' · ' + label + ' · ' + (check.state ? providerStateLabel(check.state) : t('pull.confirm.unknown')));
           if (check.blocking) item.className = 'merge-check-blocked';
           list.append(item);
         }

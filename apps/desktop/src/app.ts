@@ -27,7 +27,7 @@ import { decorateIcons, icon, providerLogo } from './icons';
 import { makeResizable } from './resize';
 import { setupPanel, showPanel } from './bottom-panel';
 import { setupDropdowns } from './dropdowns';
-import { applyDocument } from './i18n';
+import { applyDocument, errorText, t } from './i18n';
 import { applySettings, onSettingsChange, rowHeight, settings } from './settings';
 import { openSettings } from './settings-view';
 import { setRowHeight } from './graph-lanes';
@@ -133,12 +133,12 @@ function showSubmoduleContext(path?: string) {
   byId('worktrees-tab').hidden = !!context;
   if (context && workspaceView === 'worktrees') showWorkspaceView('history');
   const project = projects.find(project => project.path === active);
-  byId('title').textContent = context?.entry.path ?? project?.name ?? 'Seleziona un progetto';
+  byId('title').textContent = context?.entry.path ?? project?.name ?? t('app.title.empty');
   const provider = context?.entry.provider ?? project?.provider;
   byId('repository-provider').replaceChildren(...(provider ? [providerIcon(provider, true)] : []));
   if (!context || !path) return;
   const back = document.createElement('button');
-  back.textContent = 'Torna al repository padre';
+  back.textContent = t('app.submodule.back');
   back.onclick = () => {
     submodulePath = submoduleParents.has(context.parent) ? context.parent : undefined;
     showWorkspaceView('submodules');
@@ -150,9 +150,9 @@ function showSubmoduleContext(path?: string) {
     if (!back.isConnected || activeWorktree !== path || status.branch) return;
     const detached = document.createElement('span');
     detached.className = 'submodule-detached';
-    detached.textContent = 'HEAD scollegato';
+    detached.textContent = t('app.head.detached');
     const branch = document.createElement('button');
-    branch.textContent = 'Crea branch da qui…';
+    branch.textContent = t('app.submodule.createBranch');
     branch.onclick = () => {
       const menu = byId('sync-bar').querySelector<HTMLDetailsElement>('.branch-menu');
       if (menu) menu.open = true;
@@ -201,7 +201,7 @@ function submoduleNode(entry: Submodule, parent: string, root: string): HTMLElem
     toggle.type = 'button';
     toggle.className = 'submodule-toggle';
     toggle.setAttribute('aria-expanded', String(expanded));
-    toggle.setAttribute('aria-label', (expanded ? 'Nascondi' : 'Mostra') + ' i submodule di ' + entry.path);
+    toggle.setAttribute('aria-label', t(expanded ? 'app.submodule.hide' : 'app.submodule.show', { name: entry.path }));
     toggle.onclick = () => {
       if (expandedNodes.has(entry.directory)) expandedNodes.delete(entry.directory);
       else expandedNodes.add(entry.directory);
@@ -213,7 +213,7 @@ function submoduleNode(entry: Submodule, parent: string, root: string): HTMLElem
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'submodule-entry';
-  button.title = entry.path + (entry.initialized ? '' : ' · da inizializzare');
+  button.title = entry.initialized ? entry.path : t('app.submodule.uninitialized', { path: entry.path });
   button.disabled = !entry.initialized;
   button.setAttribute('aria-current', String(entry.directory === submodulePath));
   button.append(providerLogo(entry.provider), entry.path.slice(entry.path.lastIndexOf('/') + 1));
@@ -222,7 +222,7 @@ function submoduleNode(entry: Submodule, parent: string, root: string): HTMLElem
   for (const [directory, count] of changedFiles) if (isInside(directory, entry.directory)) below += count;
   const shown = expanded ? own : own + below;
   const changes = shown ? changeBadge(shown) : undefined;
-  if (changes) changes.title = fileCount(own) + (below ? ` · ${fileCount(below)} nei suoi submodule` : '');
+  if (changes) changes.title = below ? t('app.changes.withSubmodules', { own: fileCount(own), below: fileCount(below) }) : fileCount(own);
   button.onclick = () => {
     if (active === root) { openSubmodule(entry, parent); return; }
     // Submodule of another repository: select that repository, then open the submodule.
@@ -254,12 +254,12 @@ function renderSubmoduleTree(host: HTMLDetailsElement, parent: string, entries: 
   if (toggle) {
     toggle.hidden = !entries.length;
     toggle.setAttribute('aria-expanded', String(host.open));
-    toggle.title = entries.length === 1 ? '1 submodule' : entries.length + ' submodule';
+    toggle.title = t('app.submodules.count', { count: entries.length });
   }
   if (!entries.length) return;
   // The summary stays (a <details> needs one) but is hidden: the row's caret toggles the tree.
   const summary = document.createElement('summary');
-  summary.textContent = 'Submodule · ' + entries.length;
+  summary.textContent = t('app.submodules.summary', { count: entries.length });
   const root = host.dataset.submodulesFor!;
   host.replaceChildren(summary, ...entries.map(entry => submoduleNode(entry, parent, root)));
 }
@@ -328,8 +328,8 @@ function remoteIcon(provider: string): HTMLElement {
   cloud.className = 'cloud-badge';
   cloud.append(icon('cloud'));
   badge.append(cloud);
-  badge.setAttribute('aria-label', provider + ', remoto, non clonato');
-  badge.title = provider + ' · Remoto, non clonato';
+  badge.setAttribute('aria-label', t('app.remote.badgeLabel', { provider }));
+  badge.title = t('app.remote.badgeTitle', { provider });
   return badge;
 }
 
@@ -424,8 +424,8 @@ function missingMark() {
   const mark = document.createElement('span');
   mark.className = 'missing-mark';
   mark.setAttribute('role', 'img');
-  mark.setAttribute('aria-label', 'Cartella non disponibile');
-  mark.title = 'Cartella non disponibile';
+  mark.setAttribute('aria-label', t('app.folder.missing'));
+  mark.title = t('app.folder.missing');
   mark.append(icon('alert'));
   return mark;
 }
@@ -450,17 +450,17 @@ function showRemote(project: Project | undefined) {
   showWorkspaceView(workspaceView === 'delivery' ? 'delivery' : 'pulls');
 
   const text = document.createElement('p');
-  text.append(remoteIcon(project.provider), ` Remoto, non clonato. Pull request, pipeline e release passano dalle API di ${project.provider}.`);
+  text.append(remoteIcon(project.provider), ' ', t('app.remote.banner', { provider: project.provider }));
   const account = document.createElement('p');
   account.className = 'remote-account';
   account.hidden = true;
   const folder = document.createElement('input');
-  folder.placeholder = 'Cartella di destinazione';
+  folder.placeholder = t('app.remote.destination');
   folder.spellcheck = false;
-  folder.setAttribute('aria-label', 'Cartella in cui clonare');
+  folder.setAttribute('aria-label', t('app.remote.cloneFolder'));
   folder.value = (key && localStorage.getItem('provider-import:folder:' + key)) ?? '';
   const protocol = document.createElement('select');
-  protocol.setAttribute('aria-label', 'Clona con');
+  protocol.setAttribute('aria-label', t('app.remote.cloneWith'));
   protocol.append(new Option('SSH', 'ssh'), new Option('HTTPS', 'https'));
   protocol.value = localStorage.getItem('provider-import:protocol') === 'https' ? 'https' : 'ssh';
   const message = document.createElement('p');
@@ -468,14 +468,14 @@ function showRemote(project: Project | undefined) {
   message.setAttribute('role', 'alert');
   const browse = document.createElement('button');
   browse.type = 'button';
-  browse.textContent = 'Sfoglia…';
-  browse.onclick = () => void invoke<string | null>('choose_folder').then(chosen => {
+  browse.textContent = t('common.browse');
+  browse.onclick = () => void invoke<string | null>('choose_folder', { title: t('common.chooseFolder') }).then(chosen => {
     if (chosen) { folder.value = chosen; update(); }
-  }).catch(error => { message.textContent = String(error); });
+  }).catch(error => { message.textContent = errorText(error); });
   const clone = document.createElement('button');
   clone.type = 'button';
   clone.className = 'primary';
-  clone.textContent = 'Clona per lavorarci in locale';
+  clone.textContent = t('app.remote.clone');
   const update = () => { clone.disabled = !folder.value.trim(); };
   folder.oninput = update;
   update();
@@ -483,7 +483,7 @@ function showRemote(project: Project | undefined) {
     const target = folder.value.trim();
     message.textContent = '';
     for (const control of [clone, browse, folder, protocol]) control.disabled = true;
-    clone.textContent = 'Clonazione…';
+    clone.textContent = t('app.remote.cloning');
     try {
       const [entries, found] = await invoke<[Project[], string]>('clone_remote_project', { path: project.path, folder: target, ssh: protocol.value === 'ssh' });
       if (key) localStorage.setItem('provider-import:folder:' + key, target);
@@ -496,9 +496,9 @@ function showRemote(project: Project | undefined) {
       showWorkspaceView(settings().openView);
       renderProjects();
     } catch (error) {
-      message.textContent = String(error);
+      message.textContent = errorText(error);
       for (const control of [browse, folder, protocol]) control.disabled = false;
-      clone.textContent = 'Clona per lavorarci in locale';
+      clone.textContent = t('app.remote.clone');
       update();
     }
   };
@@ -512,9 +512,9 @@ function showRemote(project: Project | undefined) {
     if (accounts.some(entry => entry.provider === key && entry.source)) return;
     const open = document.createElement('button');
     open.type = 'button';
-    open.textContent = 'Apri Impostazioni';
+    open.textContent = t('settings.open');
     open.onclick = () => document.dispatchEvent(new CustomEvent('open-settings', { detail: 'account' }));
-    account.replaceChildren(`Account ${project.provider} non collegato: senza token non si leggono pull request e pipeline. `, open);
+    account.replaceChildren(t('app.remote.noAccount', { provider: project.provider }), ' ', open);
     account.hidden = false;
     host.classList.add('offline');
   }).catch(() => {});
@@ -527,22 +527,22 @@ function showMissing(project: Project | undefined) {
   host.replaceChildren();
   if (!project) return;
   const title = document.createElement('h2');
-  title.textContent = 'La cartella non è più disponibile';
+  title.textContent = t('app.missing.title');
   const path = document.createElement('code');
   path.textContent = project.path;
   const text = document.createElement('p');
-  text.textContent = 'È stata spostata, rinominata o cancellata, non contiene più un repository Git, oppure il disco non è collegato. Se l’hai spostata, indica dove si trova ora. Se torna al suo posto il repository si riattiva da solo.';
+  text.textContent = t('app.missing.text');
   const message = document.createElement('p');
   message.className = 'missing-error';
   message.setAttribute('role', 'alert');
   const locate = document.createElement('button');
   locate.type = 'button';
   locate.className = 'primary';
-  locate.textContent = 'Individua la cartella…';
+  locate.textContent = t('app.missing.locate');
   locate.onclick = async () => {
     message.textContent = '';
     try {
-      const folder = await invoke<string | null>('choose_folder');
+      const folder = await invoke<string | null>('choose_folder', { title: t('common.chooseFolder') });
       if (!folder) return;
       const [entries, found] = await invoke<[Project[], string]>('relocate_project', { path: project.path, folder });
       projects = entries;
@@ -553,19 +553,19 @@ function showMissing(project: Project | undefined) {
       missing = await findMissing();
       renderProjects();
     } catch (error) {
-      message.textContent = String(error);
+      message.textContent = errorText(error);
     }
   };
   const retry = document.createElement('button');
   retry.type = 'button';
-  retry.textContent = 'Controlla di nuovo';
+  retry.textContent = t('app.missing.retry');
   retry.onclick = () => void checkFolders();
   const remove = document.createElement('button');
   remove.type = 'button';
-  remove.textContent = 'Rimuovi dall’elenco…';
+  remove.textContent = t('app.project.remove');
   remove.onclick = () => {
-    if (!window.confirm('Rimuovere «' + project.name + '» dall’elenco?')) return;
-    void removeProject(project.path).catch(error => { window.alert(String(error)); });
+    if (!window.confirm(t('app.project.removeConfirm', { name: project.name }))) return;
+    void removeProject(project.path).catch(error => { window.alert(errorText(error)); });
   };
   const actions = document.createElement('div');
   actions.className = 'actions';
@@ -591,7 +591,7 @@ async function saveOrder(next: Project[]) {
   try {
     projects = await invoke<Project[]>('reorder_projects', { order: next.map(project => project.path) });
   } catch (error) {
-    byId('app-error').textContent = String(error);
+    byId('app-error').textContent = errorText(error);
     return;
   }
   // Only the list changed: the repository views stay as they are.
@@ -607,7 +607,7 @@ async function saveMove(path: string, group: string, target: string | undefined,
     try {
       projects = await invoke<Project[]>('move_project', { path, group });
     } catch (error) {
-      byId('app-error').textContent = String(error);
+      byId('app-error').textContent = errorText(error);
       return;
     }
   }
@@ -719,7 +719,7 @@ function renderSidebar() {
     const summary = document.createElement('summary');
     const groupName = name;
     const label = document.createElement('span');
-    label.textContent = name || 'Senza gruppo';
+    label.textContent = name || t('app.group.none');
     summary.append(label);
     // Sort the repositories of this group alphabetically.
     if (entries.length > 1) {
@@ -727,8 +727,8 @@ function renderSidebar() {
       sort.type = 'button';
       sort.className = 'group-sort';
       sort.append(icon('sortAz'));
-      sort.title = 'Ordina i repository del gruppo in ordine alfabetico';
-      sort.setAttribute('aria-label', 'Ordina alfabeticamente ' + (name || 'i repository senza gruppo'));
+      sort.title = t('app.group.sortTitle');
+      sort.setAttribute('aria-label', name ? t('app.group.sortNamed', { name }) : t('app.group.sortUngrouped'));
       sort.onclick = event => {
         event.preventDefault();
         event.stopPropagation();
@@ -759,8 +759,8 @@ function renderSidebar() {
       if (!gone && !cloud) sync.dataset.syncFor = project.path;
       sync.hidden = true;
       button.append(gone ? missingMark() : cloud ? remoteIcon(project.provider) : providerIcon(project.provider), name);
-      button.title = cloud ? project.name + '\n' + remoteUrl(project.path) + '\nRemoto, non clonato'
-        : project.name + '\n' + project.path + (gone ? '\nCartella non disponibile' : '');
+      button.title = cloud ? [project.name, remoteUrl(project.path), t('app.remote.notCloned')].join('\n')
+        : [project.name, project.path, ...(gone ? [t('app.folder.missing')] : [])].join('\n');
       button.onclick = () => {
         if (active !== project.path || submodulePath) showWorkspaceView(settings().openView);
         submodulePath = undefined;
@@ -772,31 +772,31 @@ function renderSidebar() {
       menu.className = 'project-menu';
       const trigger = document.createElement('summary');
       trigger.append(icon('more'));
-      trigger.setAttribute('aria-label', 'Azioni per ' + project.name);
+      trigger.setAttribute('aria-label', t('app.project.actions', { name: project.name }));
       const options = document.createElement('div');
       const reveal = document.createElement('button');
-      reveal.textContent = 'Apri la cartella';
+      reveal.textContent = t('app.project.open');
       reveal.onclick = () => {
         menu.open = false;
         void openFolder(project.path);
       };
       const move = document.createElement('button');
-      move.textContent = 'Sposta in un gruppo…';
+      move.textContent = t('app.project.move');
       move.onclick = () => {
         menu.open = false;
         showDialog('move', project);
       };
       const remove = document.createElement('button');
-      remove.textContent = 'Rimuovi dall’elenco…';
+      remove.textContent = t('app.project.remove');
       remove.onclick = async () => {
-        const kept = cloud ? ' Il repository resta sul provider.' : gone ? '' : ' I file resteranno nella cartella.';
-        if (!window.confirm('Rimuovere «' + project.name + '» dall’elenco?' + kept)) return;
+        const question = cloud ? 'app.project.removeConfirmCloud' : gone ? 'app.project.removeConfirm' : 'app.project.removeConfirmFiles';
+        if (!window.confirm(t(question, { name: project.name }))) return;
         menu.open = false;
         remove.disabled = true;
         try {
           await removeProject(project.path);
         } catch (error) {
-          byId('app-error').textContent = String(error);
+          byId('app-error').textContent = errorText(error);
         } finally {
           remove.disabled = false;
         }
@@ -809,8 +809,8 @@ function renderSidebar() {
       badge.className = 'pending-badge';
       badge.dataset.pendingFor = project.path;
       updateBadge(badge, project.path);
-      badge.title = 'Operazione Git in sospeso';
-      badge.setAttribute('aria-label', 'Attività da gestire per ' + project.name);
+      badge.title = t('app.pending.title');
+      badge.setAttribute('aria-label', t('app.pending.label', { name: project.name }));
       badge.onclick = () => {
         showWorkspaceView('work');
         active = project.path;
@@ -845,7 +845,7 @@ function renderSidebar() {
         localStorage.setItem('expanded-repositories', JSON.stringify([...expandedSubmodules]));
         void refreshSyncBadges();
         repoToggle.setAttribute('aria-expanded', String(children.open));
-        repoToggle.setAttribute('aria-label', (children.open ? 'Nascondi' : 'Mostra') + ' i submodule di ' + project.name);
+        repoToggle.setAttribute('aria-label', t(children.open ? 'app.submodule.hide' : 'app.submodule.show', { name: project.name }));
       };
       const rootList = submoduleLists.get(savedTree);
       if (rootList === undefined && !gone && !cloud) loadNestedSubmodules(savedTree);
@@ -873,7 +873,7 @@ async function markOfflineRemotes() {
       const offline = !connected.has(row.dataset.provider ?? '');
       row.classList.toggle('offline', offline);
       const button = row.querySelector<HTMLElement>('.project');
-      if (button && offline && !button.title.endsWith('Account non collegato')) button.title += '\nAccount non collegato';
+      if (button && offline && !button.title.endsWith(t('app.remote.offline'))) button.title += '\n' + t('app.remote.offline');
     }
   } catch {
     // The banner of the repository explains the problem when it is opened.
@@ -939,7 +939,7 @@ function showRepository() {
   void loadWorktrees().catch(error => {
     if (revision === projectRevision) {
       renderWorkspace(root);
-      host.textContent = String(error);
+      host.textContent = errorText(error);
     }
   });
 }
@@ -949,7 +949,7 @@ type ChangeCounts = { changed: number; submodules: { directory: string; changed:
 const changedFiles = new Map<string, number>();
 
 function fileCount(count: number) {
-  return count === 1 ? '1 file cambiato' : count + ' file cambiati';
+  return t('app.files.changed', { count });
 }
 
 /** VS Code style count of changed files. */
@@ -996,10 +996,10 @@ async function refreshSyncBadges() {
         const inSubmodules = changes.submodules.filter(entry => entry.changed)
           .map(entry => `${entry.directory.slice(path.length + 1)} ${entry.changed}`).join(', ');
         const parts = [
-          changes.changed ? fileCount(changes.changed) + ' nel repository' : '',
-          nested ? `${fileCount(nested)} nei submodule (${inSubmodules})` : '',
-          counts.ahead ? `${counts.ahead} commit da inviare` : '',
-          counts.behind ? `${counts.behind} commit da ricevere (all’ultimo Fetch)` : '',
+          changes.changed ? t('app.sync.inRepository', { files: fileCount(changes.changed) }) : '',
+          nested ? t('app.sync.inSubmodules', { files: fileCount(nested), list: inSubmodules }) : '',
+          counts.ahead ? t('app.sync.toPush', { count: counts.ahead }) : '',
+          counts.behind ? t('app.sync.toPull', { count: counts.behind }) : '',
         ].filter(Boolean);
         badge.title = parts.join(' · ') + (counts.upstream ? ` · ${counts.branch} → ${counts.upstream}` : '');
       } catch {
@@ -1108,7 +1108,7 @@ function renderDialog() {
   byId('group-label').hidden = mode === 'scan' && !scanned;
   const list = byId('candidates');
   list.replaceChildren();
-  if (scanned && candidates.length === 0) list.textContent = 'Nessun repository trovato.';
+  if (scanned && candidates.length === 0) list.textContent = t('app.dialog.noRepositories');
   for (const candidate of candidates) {
     const label = document.createElement('label');
     label.className = 'candidate';
@@ -1134,7 +1134,7 @@ function renderDialog() {
     label.append(checkbox, providerIcon(candidate.provider, candidate.provider !== 'Git'), name);
     if (candidate.imported) {
       const badge = document.createElement('small');
-      badge.textContent = 'Già importato';
+      badge.textContent = t('app.dialog.imported');
       label.append(badge);
     }
     list.append(label);
@@ -1150,8 +1150,8 @@ function updateConfirm() {
   const total = selectedPaths(candidates, checked).length;
   confirm.disabled = busy || (scanned && total === 0);
   confirm.textContent = mode === 'scan'
-    ? scanned ? `Importa ${total} repository` : 'Cerca repository'
-    : ({ clone: 'Clona', init: 'Crea repository', move: 'Salva gruppo' })[mode];
+    ? scanned ? t('app.dialog.import', { count: total }) : t('app.dialog.search')
+    : ({ clone: t('app.dialog.confirm.clone'), init: t('app.dialog.confirm.init'), move: t('app.dialog.confirm.move') })[mode];
 }
 
 function showDialog(next: Mode, project?: Project) {
@@ -1165,8 +1165,8 @@ function showDialog(next: Mode, project?: Project) {
   folderName.value = '';
   nameEdited = false;
   byId('error').textContent = '';
-  byId('dialog-title').textContent = ({ scan: 'Importa repository', clone: 'Clona repository', init: 'Nuovo repository', move: 'Sposta in un gruppo' })[mode];
-  byId('folder-label').textContent = mode === 'clone' ? 'Cartella in cui clonare' : 'Cartella';
+  byId('dialog-title').textContent = ({ scan: t('app.dialog.title.scan'), clone: t('app.dialog.title.clone'), init: t('app.dialog.title.init'), move: t('app.dialog.title.move') })[mode];
+  byId('folder-label').textContent = mode === 'clone' ? t('app.dialog.cloneFolder') : t('app.dialog.folder');
   byId('groups').replaceChildren(...[...new Set(projects.map(project => project.group).filter(Boolean))].map(name => {
     const option = document.createElement('option');
     option.value = name;
@@ -1199,7 +1199,7 @@ async function run(action: () => Promise<void>) {
   try {
     await action();
   } catch (error) {
-    byId('error').textContent = String(error);
+    byId('error').textContent = errorText(error);
   } finally {
     busy = false;
     renderDialog();
@@ -1230,10 +1230,10 @@ async function addDropped(folders: string[]) {
       checked = selectAll(candidates, false);
       scanned = true;
     } else if (empty.length) {
-      document.dispatchEvent(new CustomEvent('app-error', { detail: 'Nessun repository Git in: ' + empty.join(', ') }));
+      document.dispatchEvent(new CustomEvent('app-error', { detail: t('app.drop.noRepository', { names: empty.join(', ') }) }));
     }
   } catch (error) {
-    document.dispatchEvent(new CustomEvent('app-error', { detail: String(error) }));
+    document.dispatchEvent(new CustomEvent('app-error', { detail: errorText(error) }));
   } finally {
     busy = false;
     if (dialog.open) renderDialog();
@@ -1267,7 +1267,7 @@ remote.oninput = () => { if (!nameEdited) folderName.value = repositoryName(remo
 folderName.oninput = () => { nameEdited = folderName.value !== ''; if (!nameEdited) folderName.value = repositoryName(remote.value); };
 pathInput.oninput = () => { scanned = false; candidates = []; renderDialog(); };
 choose.onclick = () => void run(async () => {
-  const folder = await invoke<string | null>('choose_folder');
+  const folder = await invoke<string | null>('choose_folder', { title: t('common.chooseFolder') });
   if (!folder) return;
   pathInput.value = folder;
   if (mode === 'scan') await scan(folder);
@@ -1279,7 +1279,7 @@ byId('import-form').onsubmit = event => {
     if (mode === 'scan' && !scanned) return scan(folder);
     const name = folderName.value.trim();
     if (mode === 'clone' && !isFolderName(name)) {
-      byId('error').textContent = 'Indica il nome della cartella, senza percorso.';
+      byId('error').textContent = t('app.dialog.folderNameError');
       return;
     }
     const args = { group: group.value };
@@ -1346,4 +1346,4 @@ void invoke<Project[]>('list_projects').then(async result => {
       .then(state => reflectPending(project.path, state.status !== 'idle'))
       .catch(() => {});
   }
-}).catch(error => { byId('app-error').textContent = String(error); });
+}).catch(error => { byId('app-error').textContent = errorText(error); });

@@ -1,4 +1,5 @@
 import { icon } from './icons';
+import { t } from './i18n';
 
 export type SheetFile = {
   path: string;
@@ -17,12 +18,12 @@ type Options = {
   empty: string;
   /** Adds a checkbox per file, all checked. */
   selectable?: boolean;
-  /** Collapses the list behind a "Mostra file" toggle. */
+  /** Collapses the list behind a "Show files" toggle. */
   collapsed?: boolean;
   confirmLabel: string;
 };
 
-const statusNames = { added: 'Nuovo', modified: 'Modificato', deleted: 'Eliminato' } as const;
+const statusNames = { added: () => t('sync.status.added'), modified: () => t('sync.status.modified'), deleted: () => t('sync.status.deleted') } as const;
 const statusMarks = { added: '+', modified: '•', deleted: '−' } as const;
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') {
@@ -32,8 +33,9 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', 
   return node;
 }
 
+/** The status of a file as the backend reports it (its labels are protocol values, not shown as they are). */
 export function statusFromLabel(label: string): SheetFile['status'] {
-  return label === 'Nuovo' ? 'added' : label === 'Eliminato' ? 'deleted' : 'modified';
+  return label === 'Nuovo' || label === 'added' ? 'added' : label === 'Eliminato' || label === 'deleted' ? 'deleted' : 'modified';
 }
 
 /**
@@ -65,23 +67,23 @@ export function syncSheet(options: Options) {
       const input = element('input');
       input.type = 'checkbox';
       input.checked = true;
-      input.setAttribute('aria-label', 'Includi ' + file.path);
+      input.setAttribute('aria-label', t('sync.sheet.include', { path: file.path }));
       boxes.push({ input, path: file.path });
       row.append(input);
     }
     const mark = element('span', 'sheet-status', statusMarks[file.status]);
     mark.dataset.status = file.status;
-    mark.title = statusNames[file.status];
+    mark.title = statusNames[file.status]();
     const slash = file.path.lastIndexOf('/');
     const text = element('span', 'sheet-file-text');
-    const detail = element('small', '', statusNames[file.status]);
+    const detail = element('small', '', statusNames[file.status]());
     if (slash > 0) detail.append(element('span', '', file.path.slice(0, slash)));
     text.append(element('span', 'sheet-file-name', file.path.slice(slash + 1)), detail);
     text.title = file.path;
     const numbers = element('span', 'sheet-numbers');
     if (file.additions != null && file.additions > 0) numbers.append(element('span', 'added', '+' + file.additions));
     if (file.deletions != null && file.deletions > 0) numbers.append(element('span', 'removed', '−' + file.deletions));
-    if (file.additions === null && file.deletions === null) numbers.append(element('span', '', 'binario'));
+    if (file.additions === null && file.deletions === null) numbers.append(element('span', '', t('sync.sheet.binary')));
     row.append(mark, text, numbers);
     list.append(row);
   }
@@ -92,7 +94,7 @@ export function syncSheet(options: Options) {
     all = element('input');
     all.type = 'checkbox';
     all.checked = true;
-    label.append(all, 'Includi tutti');
+    label.append(all, t('sync.sheet.includeAll'));
     listHeader.append(label);
     all.onchange = () => {
       for (const box of boxes) box.input.checked = all!.checked;
@@ -111,14 +113,14 @@ export function syncSheet(options: Options) {
   const listSection = element('div', 'sheet-list');
   listSection.append(listHeader, list);
   if (options.collapsed && options.files.length) {
-    const toggle = element('button', 'sheet-toggle', `Mostra file · ${options.files.length}`);
+    const toggle = element('button', 'sheet-toggle', t('sync.sheet.showFiles', { count: options.files.length }));
     toggle.type = 'button';
     toggle.setAttribute('aria-expanded', 'false');
     list.hidden = true;
     toggle.onclick = () => {
       list.hidden = !list.hidden;
       toggle.setAttribute('aria-expanded', String(!list.hidden));
-      toggle.textContent = (list.hidden ? 'Mostra file · ' : 'Nascondi file · ') + options.files.length;
+      toggle.textContent = t(list.hidden ? 'sync.sheet.showFiles' : 'sync.sheet.hideFiles', { count: options.files.length });
     };
     listHeader.append(toggle);
   }
@@ -126,7 +128,7 @@ export function syncSheet(options: Options) {
   const body = element('div', 'sheet-body');
   const note = element('p', 'sheet-note');
   note.setAttribute('role', 'status');
-  const cancel = element('button', '', 'Annulla');
+  const cancel = element('button', '', t('common.cancel'));
   cancel.type = 'button';
   cancel.onclick = () => dialog.close();
   const confirm = element('button', 'primary');

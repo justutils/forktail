@@ -1,4 +1,5 @@
 import { icon } from './icons';
+import { t } from './i18n';
 
 /** What the bottom panel shows: the Git output log or a terminal/agent session. */
 export type PanelView = 'output' | 'terminal';
@@ -59,7 +60,7 @@ function apply() {
   output.setAttribute('aria-selected', String(open && view === 'output'));
   const toggle = byId('panel-toggle');
   toggle.replaceChildren(icon(open ? 'down' : 'up'));
-  toggle.setAttribute('aria-label', open ? 'Chiudi pannello' : 'Apri pannello');
+  toggle.setAttribute('aria-label', t(open ? 'app.panel.close' : 'app.panel.open'));
   localStorage.setItem('panel-view', view);
   localStorage.setItem('panel-open', String(open));
   for (const listener of listeners) listener();

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Forktail</title>
@@ -7,34 +7,34 @@
   <header id="full-header">
     <div class="header-side">
       <img id="app-mascot" class="app-mark" src="/forktail.png" width="24" height="24" alt="">
-      <button id="sidebar-toggle" class="header-icon" data-icon="sidebar" aria-controls="sidebar" aria-expanded="true" aria-label="Mostra o nascondi i repository" title="Repository"></button>
-      <div class="header-title"><strong id="title">Seleziona un progetto</strong><span id="repository-provider"></span></div>
+      <button id="sidebar-toggle" class="header-icon" data-icon="sidebar" aria-controls="sidebar" aria-expanded="true" aria-label="Show or hide the repositories" title="Repositories" data-i18n-aria-label="app.sidebar.toggle" data-i18n-title="app.sidebar.title"></button>
+      <div class="header-title"><strong id="title" data-i18n="app.title.empty">Select a project</strong><span id="repository-provider"></span></div>
     </div>
     <div id="sync-bar"></div>
     <div class="header-side header-end">
-      <button id="settings-toggle" class="header-icon" data-icon="settings" type="button" aria-label="Impostazioni" title="Impostazioni (Ctrl+,)"></button>
-      <button id="minimal-toggle" class="header-icon" data-icon="minimal" type="button" aria-label="Passa alla vista minimal" title="Vista minimal"></button>
+      <button id="settings-toggle" class="header-icon" data-icon="settings" type="button" aria-label="Settings" title="Settings (Ctrl+,)" data-i18n-aria-label="settings.title" data-i18n-title="settings.toggleTitle"></button>
+      <button id="minimal-toggle" class="header-icon" data-icon="minimal" type="button" aria-label="Switch to the minimal view" title="Minimal view" data-i18n-aria-label="app.minimal.toggleLabel" data-i18n-title="app.minimal.toggleTitle"></button>
     </div>
   </header>
   <div class="workspace" id="full-workspace">
     <aside id="sidebar">
       <div class="project-library">
-        <h2>Repository</h2>
+        <h2 data-i18n="app.sidebar.title">Repositories</h2>
         <details class="project-menu library-menu">
-          <summary aria-label="Aggiungi repository" data-icon="plus"></summary>
+          <summary aria-label="Add repository" data-icon="plus" data-i18n-aria-label="app.library.add"></summary>
           <div>
-            <button data-mode="scan">Importa repository…</button>
-            <button data-mode="clone">Clona da URL…</button>
-            <button id="import-provider">Importa da un provider…</button>
-            <button data-mode="init">Nuovo repository…</button>
+            <button data-mode="scan" data-i18n="app.library.scan">Import repositories…</button>
+            <button data-mode="clone" data-i18n="app.library.clone">Clone from URL…</button>
+            <button id="import-provider" data-i18n="app.library.provider">Import from a provider…</button>
+            <button data-mode="init" data-i18n="app.library.init">New repository…</button>
           </div>
         </details>
       </div>
-      <nav id="projects" aria-label="Progetti"></nav>
+      <nav id="projects" aria-label="Projects" data-i18n-aria-label="app.projects.label"></nav>
     </aside>
     <main class="repository-workspace">
-      <section id="missing-folder" aria-label="Cartella non disponibile" hidden></section>
-      <section id="remote-project" aria-label="Repository remoto" hidden></section>
+      <section id="missing-folder" aria-label="Folder not available" data-i18n-aria-label="app.folder.missing" hidden></section>
+      <section id="remote-project" aria-label="Remote repository" data-i18n-aria-label="app.remote.label" hidden></section>
       <div class="repository-toolbar">
         <div class="repository-controls">
           <div id="submodule-context" class="actions" hidden></div>
@@ -44,59 +44,59 @@
         <div id="agent-attention"></div>
         <p id="app-error" role="alert"></p>
       </div>
-      <nav id="workspace-views" aria-label="Vista del repository" hidden>
-        <button type="button" data-view="history" data-icon="history" aria-controls="history" aria-pressed="true">Cronologia</button>
-        <button type="button" data-view="work" data-icon="work" aria-controls="working-copy" aria-pressed="false">Modifiche e merge</button>
-        <button id="submodules-tab" type="button" data-view="submodules" data-icon="git" aria-controls="submodules" aria-pressed="false" hidden>Submodule</button>
-        <button type="button" data-view="pulls" data-icon="pullRequest" aria-controls="pull-requests" aria-pressed="false"><span class="tab-label">Pull request</span></button>
-        <button type="button" data-view="delivery" data-icon="delivery" aria-controls="delivery" aria-pressed="false">Pipeline e rollout</button>
-        <button id="worktrees-tab" type="button" data-view="worktrees" data-icon="folder" aria-controls="worktrees" aria-pressed="false">Worktree</button>
+      <nav id="workspace-views" aria-label="Repository view" data-i18n-aria-label="app.views.label" hidden>
+        <button type="button" data-view="history" data-icon="history" aria-controls="history" aria-pressed="true" data-i18n="app.views.history">History</button>
+        <button type="button" data-view="work" data-icon="work" aria-controls="working-copy" aria-pressed="false" data-i18n="app.views.work">Changes and merge</button>
+        <button id="submodules-tab" type="button" data-view="submodules" data-icon="git" aria-controls="submodules" aria-pressed="false" data-i18n="app.views.submodules" hidden>Submodules</button>
+        <button type="button" data-view="pulls" data-icon="pullRequest" aria-controls="pull-requests" aria-pressed="false"><span class="tab-label" data-i18n="app.views.pulls">Pull requests</span></button>
+        <button type="button" data-view="delivery" data-icon="delivery" aria-controls="delivery" aria-pressed="false" data-i18n="app.views.delivery">Pipelines and rollout</button>
+        <button id="worktrees-tab" type="button" data-view="worktrees" data-icon="folder" aria-controls="worktrees" aria-pressed="false" data-i18n="app.views.worktrees">Worktrees</button>
       </nav>
       <div id="operation-banner" role="status" hidden></div>
       <div id="history" class="workspace-pane"></div>
-      <section id="working-copy" class="workspace-pane" aria-label="Modifiche e merge" hidden>
+      <section id="working-copy" class="workspace-pane" aria-label="Changes and merge" data-i18n-aria-label="app.views.work" hidden>
         <div id="merge"></div><div id="changes"></div><div id="recovery"></div>
       </section>
-      <section id="submodules" class="workspace-pane" aria-label="Submodule" hidden></section>
-      <section id="worktrees" class="workspace-pane" aria-label="Worktree" hidden></section>
-      <section id="pull-requests" class="workspace-pane" aria-label="Pull request" hidden></section>
-      <section id="delivery" class="workspace-pane" aria-label="Pipeline e rollout" hidden>
+      <section id="submodules" class="workspace-pane" aria-label="Submodules" data-i18n-aria-label="app.views.submodules" hidden></section>
+      <section id="worktrees" class="workspace-pane" aria-label="Worktrees" data-i18n-aria-label="app.views.worktrees" hidden></section>
+      <section id="pull-requests" class="workspace-pane" aria-label="Pull requests" data-i18n-aria-label="app.views.pulls" hidden></section>
+      <section id="delivery" class="workspace-pane" aria-label="Pipelines and rollout" data-i18n-aria-label="app.views.delivery" hidden>
         <div id="collaboration"></div><div id="rollout"></div>
       </section>
     </main>
   </div>
   <footer class="bottom-panel" id="full-footer">
-    <div id="panel-resize" class="panel-resize" role="separator" aria-orientation="horizontal" aria-label="Ridimensiona pannello inferiore" tabindex="0"></div>
+    <div id="panel-resize" class="panel-resize" role="separator" aria-orientation="horizontal" aria-label="Resize the bottom panel" data-i18n-aria-label="app.panel.resize" tabindex="0"></div>
     <div class="panel-bar">
-      <div class="panel-tabs" role="tablist" aria-label="Pannello inferiore">
-        <button id="output-tab" class="panel-tab" role="tab" data-icon="history" type="button">Output</button>
+      <div class="panel-tabs" role="tablist" aria-label="Bottom panel" data-i18n-aria-label="app.panel.label">
+        <button id="output-tab" class="panel-tab" role="tab" data-icon="history" type="button" data-i18n="app.panel.output">Output</button>
         <div id="terminal-tabs" class="panel-tab-group"></div>
       </div>
       <span id="git-output-recent" role="status"></span>
       <div class="panel-actions">
         <span id="terminal-actions"></span>
-        <button id="panel-toggle" class="icon-button" type="button" aria-label="Apri pannello" title="Apri o chiudi il pannello (Ctrl+`)"></button>
+        <button id="panel-toggle" class="icon-button" type="button" aria-label="Open panel" title="Open or close the panel (Ctrl+`)" data-i18n-aria-label="app.panel.open" data-i18n-title="app.panel.toggleTitle"></button>
       </div>
     </div>
     <div class="panel-body" id="panel-body">
-      <section id="git-output" aria-label="Output Git"><div id="git-output-log"></div></section>
-      <section id="terminal" aria-label="Terminale e agenti"></section>
+      <section id="git-output" aria-label="Git output" data-i18n-aria-label="app.panel.gitOutput"><div id="git-output-log"></div></section>
+      <section id="terminal" aria-label="Terminal and agents" data-i18n-aria-label="app.panel.terminal"></section>
     </div>
   </footer>
   <section id="minimal-view" hidden></section>
   <dialog id="import-dialog" aria-labelledby="dialog-title">
     <form id="import-form">
-      <div class="dialog-header"><h2 id="dialog-title"></h2><button type="button" id="dismiss" aria-label="Chiudi">×</button></div>
-      <label id="remote-label">URL del repository<input id="remote" autocomplete="off"></label>
-      <label><span id="folder-label">Cartella</span><div class="folder"><input id="folder" autocomplete="off" required><button type="button" id="choose">Sfoglia…</button></div></label>
-      <label id="name-label">Nome della cartella<input id="name" autocomplete="off"></label>
+      <div class="dialog-header"><h2 id="dialog-title"></h2><button type="button" id="dismiss" aria-label="Close" data-i18n-aria-label="common.close">×</button></div>
+      <label id="remote-label"><span data-i18n="app.dialog.remoteUrl">Repository URL</span><input id="remote" autocomplete="off"></label>
+      <label><span id="folder-label">Folder</span><div class="folder"><input id="folder" autocomplete="off" required><button type="button" id="choose" data-i18n="common.browse">Browse…</button></div></label>
+      <label id="name-label"><span data-i18n="app.dialog.cloneName">Folder name</span><input id="name" autocomplete="off"></label>
       <div id="results" hidden>
-        <div class="actions"><button type="button" id="select-all">Seleziona tutti</button><button type="button" id="clear-all">Deseleziona tutti</button></div>
+        <div class="actions"><button type="button" id="select-all" data-i18n="app.dialog.selectAll">Select all</button><button type="button" id="clear-all" data-i18n="app.dialog.clearAll">Deselect all</button></div>
         <div id="candidates"></div>
       </div>
-      <label id="group-label">Gruppo <input id="group" list="groups" placeholder="Senza gruppo"><datalist id="groups"></datalist></label>
+      <label id="group-label"><span data-i18n="app.dialog.group">Group</span> <input id="group" list="groups" placeholder="No group" data-i18n-placeholder="app.group.none"><datalist id="groups"></datalist></label>
       <p id="error" role="alert"></p>
-      <div class="dialog-footer"><button type="button" id="cancel">Annulla</button><button id="confirm" class="primary"></button></div>
+      <div class="dialog-footer"><button type="button" id="cancel" data-i18n="common.cancel">Cancel</button><button id="confirm" class="primary"></button></div>
     </form>
   </dialog>
   <script type="module" src="/src/app.ts"></script>

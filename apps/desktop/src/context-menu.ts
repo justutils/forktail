@@ -1,4 +1,5 @@
 import { icon, type Icon } from './icons';
+import { t } from './i18n';
 
 export type MenuItem =
   | { separator: true }
@@ -96,10 +97,10 @@ export function askText(title: string, label: string, options: { placeholder?: s
     footer.className = 'dialog-footer';
     const cancel = document.createElement('button');
     cancel.type = 'button';
-    cancel.textContent = 'Annulla';
+    cancel.textContent = t('common.cancel');
     const confirm = document.createElement('button');
     confirm.className = 'primary';
-    confirm.textContent = options.confirm ?? 'Conferma';
+    confirm.textContent = options.confirm ?? t('common.confirm');
     footer.append(cancel, confirm);
     form.append(heading, field, error, footer);
     dialog.append(form);
@@ -146,7 +147,7 @@ export function askChoice<T extends string>(title: string, text: string, choices
     }
     const cancel = document.createElement('button');
     cancel.type = 'button';
-    cancel.textContent = 'Annulla';
+    cancel.textContent = t('common.cancel');
     cancel.onclick = () => dialog.close();
     const footer = document.createElement('div');
     footer.className = 'dialog-footer';
@@ -218,7 +219,7 @@ export function askForm(options: FormOptions) {
     footer.className = 'dialog-footer';
     const cancel = document.createElement('button');
     cancel.type = 'button';
-    cancel.textContent = 'Annulla';
+    cancel.textContent = t('common.cancel');
     const confirm = document.createElement('button');
     confirm.className = options.danger ? 'danger-solid' : 'primary';
     confirm.textContent = options.confirm;

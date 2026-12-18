@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { providerLogo } from './icons';
+import { backendText, errorText, t } from './i18n';
 import { providerIdentityForm, type ProviderIdentity } from './identity';
 
 type ProviderKey = 'github' | 'bitbucket' | 'gitlab';
@@ -7,9 +8,9 @@ type Account = { provider: ProviderKey; source: 'saved' | 'environment' | 'gh' |
 type Accounts = { accounts: Account[]; keyring_error: string | null };
 
 const providers: Record<ProviderKey, { name: string; help: string }> = {
-  github: { name: 'GitHub', help: 'GitHub → Settings → Developer settings → Personal access tokens. Se hai già fatto il login con gh non serve nulla.' },
-  bitbucket: { name: 'Bitbucket', help: 'Atlassian account settings → Security → Create API token with scopes → Bitbucket. Lascia vuota l’email solo per un access token di repository o workspace. La chiave SSH vale per Git, non per pull request e pipeline.' },
-  gitlab: { name: 'GitLab', help: 'GitLab → Preferences → Access tokens, con lo scope api. Con un token granulare servono Projects, Repository e CI/CD; Projects → Project → Read va dato nella sezione «User», per l’elenco dei progetti.' },
+  github: { name: 'GitHub', help: t('account.help.github') },
+  bitbucket: { name: 'Bitbucket', help: t('account.help.bitbucket') },
+  gitlab: { name: 'GitLab', help: t('account.help.gitlab') },
 };
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') {
@@ -27,19 +28,19 @@ function button(text: string, onClick: () => void, className = '') {
 }
 
 function state(account: Account) {
-  if (account.source === 'saved') return 'Token salvato' + (account.detail ? ' · ' + account.detail : '');
-  if (account.source === 'environment') return 'Collegato tramite la variabile ' + account.detail;
-  if (account.source === 'gh') return 'Collegato tramite gh';
-  return 'Non configurato';
+  if (account.source === 'saved') return account.detail ? t('account.state.savedDetail', { detail: account.detail }) : t('account.state.saved');
+  if (account.source === 'environment') return t('account.state.environment', { name: account.detail ?? '' });
+  if (account.source === 'gh') return t('account.state.gh');
+  return t('account.state.none');
 }
 
 /** Settings section with the provider tokens. It redraws itself, so typing is never lost to other settings. */
 export function accountSection(): Node[] {
-  const intro = element('p', 'setting-intro', 'I token servono per pull request e pipeline e sono conservati nel portachiavi di sistema. Dopo il salvataggio non vengono più mostrati.');
+  const intro = element('p', 'setting-intro', t('account.intro'));
   const problem = element('p', 'form-warning');
   problem.hidden = true;
   const list = element('div', 'provider-list');
-  list.append(element('p', 'setting-intro', 'Lettura degli account…'));
+  list.append(element('p', 'setting-intro', t('account.reading')));
   /** Providers whose form was opened by the user. */
   const editing = new Set<ProviderKey>();
   const notes = new Map<ProviderKey, { text: string; error: boolean }>();
@@ -63,17 +64,17 @@ export function accountSection(): Node[] {
     head.append(mark, text);
     const open = !account.source || editing.has(key);
     if (account.source && !open) {
-      head.append(button('Inserisci token', () => { editing.add(key); void load(); }));
+      head.append(button(t('account.enterToken'), () => { editing.add(key); void load(); }));
     }
     if (account.source === 'saved') {
-      head.append(button('Rimuovi', () => void (async () => {
-        if (!window.confirm(`Rimuovere il token di ${name} da questo computer?`)) return;
+      head.append(button(t('account.remove'), () => void (async () => {
+        if (!window.confirm(t('account.removeConfirm', { name }))) return;
         try {
           await invoke('remove_account', { provider: key });
           notes.delete(key);
           changed();
         } catch (error) {
-          notes.set(key, { text: String(error), error: true });
+          notes.set(key, { text: errorText(error), error: true });
         }
         await load();
       })()));
@@ -87,34 +88,34 @@ export function accountSection(): Node[] {
         field.placeholder = placeholder;
         field.autocomplete = 'off';
         field.spellcheck = false;
-        field.setAttribute('aria-label', label + ' ' + name);
+        field.setAttribute('aria-label', label);
         form.append(field);
         return field;
       };
-      const email = key === 'bitbucket' ? input('Email', 'email', 'Email dell’account Atlassian') : null;
-      const token = input('Token', 'password', 'Token');
-      const save = element('button', 'primary', 'Salva');
+      const email = key === 'bitbucket' ? input(t('account.emailLabel', { provider: name }), 'email', t('account.emailPlaceholder')) : null;
+      const token = input(t('account.tokenLabel', { provider: name }), 'password', t('account.tokenPlaceholder'));
+      const save = element('button', 'primary', t('common.save'));
       save.disabled = true;
       token.oninput = () => { save.disabled = !token.value.trim(); };
       form.append(save);
-      if (editing.has(key)) form.append(button('Annulla', () => { editing.delete(key); notes.delete(key); void load(); }));
+      if (editing.has(key)) form.append(button(t('common.cancel'), () => { editing.delete(key); notes.delete(key); void load(); }));
       form.onsubmit = async event => {
         event.preventDefault();
         if (save.disabled) return;
         save.disabled = true;
-        save.textContent = 'Verifica…';
+        save.textContent = t('account.verifying');
         try {
           const message = await invoke<string>('save_account', { provider: key, token: token.value, email: email?.value ?? '' });
           editing.delete(key);
-          notes.set(key, { text: message, error: false });
+          notes.set(key, { text: backendText(message), error: false });
           changed();
           await load();
         } catch (error) {
           // The form stays as typed.
-          note.textContent = String(error);
+          note.textContent = errorText(error);
           note.className = 'account-note error';
           save.disabled = false;
-          save.textContent = 'Salva';
+          save.textContent = t('common.save');
         }
       };
       box.append(form, element('small', 'account-help', help));
@@ -135,10 +136,10 @@ export function accountSection(): Node[] {
         for (const entry of found) identities.set(entry.provider, providerIdentityForm(entry));
       }
       problem.hidden = !result.keyring_error;
-      problem.textContent = result.keyring_error ?? '';
+      problem.textContent = result.keyring_error ? backendText(result.keyring_error) : '';
       list.replaceChildren(...result.accounts.map(card));
     } catch (error) {
-      list.replaceChildren(element('p', 'setting-intro', String(error)));
+      list.replaceChildren(element('p', 'setting-intro', errorText(error)));
     }
   }
 

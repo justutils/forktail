@@ -1,5 +1,7 @@
 // Ordering of the repositories inside a group. No DOM, so node can test it.
 
+import { locale } from './i18n/index.ts';
+
 /** `items` with `moved` taken out and put before (or after) `target`. */
 export function moveNear<T>(items: T[], moved: T, target: T, after: boolean): T[] {
   if (moved === target) return items;
@@ -12,7 +14,7 @@ export function moveNear<T>(items: T[], moved: T, target: T, after: boolean): T[
 
 /** Alphabetical order by name, ignoring case and accents. */
 export function sortedByName<T>(items: T[], name: (item: T) => string): T[] {
-  return [...items].sort((a, b) => name(a).localeCompare(name(b), 'it', { sensitivity: 'base', numeric: true }));
+  return [...items].sort((a, b) => name(a).localeCompare(name(b), locale(), { sensitivity: 'base', numeric: true }));
 }
 
 /**

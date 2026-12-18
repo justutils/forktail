@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { askForm } from './context-menu';
+import { backendText, errorText, t } from './i18n';
 
 type Settings = {
   provider: string; account: string; identity: string; id: string;
@@ -22,9 +23,9 @@ export function canManageProvider(url: string) {
 export function showProviderRepositorySettings(path: string, remote: string, refresh: () => void) {
   const dialog = node('dialog');
   dialog.className = 'prompt-dialog form-dialog remotes-dialog';
-  const heading = node('h2', 'Impostazioni del repository remoto');
+  const heading = node('h2', t('prs.title'));
   const account = node('p');
-  const status = node('p', 'Caricamento delle impostazioni…');
+  const status = node('p', t('prs.loading'));
   status.setAttribute('role', 'status');
   const form = node('form');
   const name = node('input');
@@ -34,12 +35,12 @@ export function showProviderRepositorySettings(path: string, remote: string, ref
   description.rows = 3;
   description.maxLength = 350;
   const visibility = node('select');
-  const save = node('button', 'Rivedi modifiche');
+  const save = node('button', t('prs.review'));
   save.className = 'primary';
-  const remove = button('Elimina dal provider', () => void confirmDelete());
+  const remove = button(t('prs.delete'), () => void confirmDelete());
   remove.className = 'danger-solid';
-  const close = button('Chiudi', () => dialog.close());
-  const configure = button('Configura account', () => {
+  const close = button(t('common.close'), () => dialog.close());
+  const configure = button(t('account.configure'), () => {
     dialog.close();
     document.dispatchEvent(new CustomEvent('open-settings', { detail: 'account' }));
   });
@@ -47,7 +48,7 @@ export function showProviderRepositorySettings(path: string, remote: string, ref
   actions.className = 'dialog-footer';
   const permissions = node('div');
   actions.append(remove, save);
-  form.append(field('Nome', name), field('Descrizione', description), field('Visibilità', visibility), permissions, actions);
+  form.append(field(t('publish.field.name'), name), field(t('publish.field.description'), description), field(t('publish.field.visibility'), visibility), permissions, actions);
   const footer = node('div');
   footer.className = 'dialog-footer';
   footer.append(configure, close);
@@ -74,14 +75,14 @@ export function showProviderRepositorySettings(path: string, remote: string, ref
       account.textContent = current.provider + ' · ' + current.account + ' · ' + current.full_name;
       name.value = current.name;
       description.value = current.description;
-      visibility.replaceChildren(new Option('Privato', 'private'), new Option('Pubblico', 'public'));
-      if (current.visibility === 'internal') visibility.add(new Option('Interno', 'internal'));
+      visibility.replaceChildren(new Option(t('visibility.private'), 'private'), new Option(t('visibility.public'), 'public'));
+      if (current.visibility === 'internal') visibility.add(new Option(t('visibility.internal'), 'internal'));
       visibility.value = current.visibility;
       updateControls();
       form.hidden = false;
       status.textContent = '';
     } catch (error) {
-      status.textContent = String(error);
+      status.textContent = errorText(error);
       configure.hidden = false;
     }
   }
@@ -94,25 +95,25 @@ export function showProviderRepositorySettings(path: string, remote: string, ref
     name.disabled = description.disabled = visibility.disabled = save.disabled;
     close.disabled = busy;
     permissions.replaceChildren();
-    if (updateBlock) permissions.append(node('p', 'Modifica: ' + updateBlock));
-    if (deleteBlock) permissions.append(node('p', 'Elimina: ' + deleteBlock));
+    if (updateBlock) permissions.append(node('p', t('prs.blocked.update', { reason: backendText(updateBlock) })));
+    if (deleteBlock) permissions.append(node('p', t('prs.blocked.delete', { reason: backendText(deleteBlock) })));
   }
 
   async function confirmUpdate() {
     if (!settings || busy || settings.update_blocked) return;
     const draft: Update = { action: 'update', name: name.value.trim(), description: description.value, visibility: visibility.value };
     const differences = [];
-    if (draft.name !== settings.name) differences.push('Nome: ' + settings.name + ' → ' + draft.name);
-    if (draft.description !== settings.description) differences.push('Descrizione: ' + (settings.description || '—') + ' → ' + (draft.description || '—'));
-    if (draft.visibility !== settings.visibility) differences.push('Visibilità: ' + label(settings.visibility) + ' → ' + label(draft.visibility));
+    if (draft.name !== settings.name) differences.push(t('prs.diff.name', { from: settings.name, to: draft.name }));
+    if (draft.description !== settings.description) differences.push(t('prs.diff.description', { from: settings.description || '—', to: draft.description || '—' }));
+    if (draft.visibility !== settings.visibility) differences.push(t('prs.diff.visibility', { from: label(settings.visibility), to: label(draft.visibility) }));
     if (!differences.length) {
-      status.textContent = 'Nessuna modifica da salvare.';
+      status.textContent = t('prs.noChanges');
       return;
     }
     const confirmation = await askForm({
-      title: 'Conferma le modifiche',
+      title: t('prs.confirm.title'),
       text: [account.textContent, ...differences].join('\n'),
-      confirm: 'Salva sul provider',
+      confirm: t('prs.confirm.save'),
     });
     if (confirmation) await apply(draft);
   }
@@ -121,18 +122,18 @@ export function showProviderRepositorySettings(path: string, remote: string, ref
     if (!settings || busy || settings.delete_blocked) return;
     const fullName = settings.full_name;
     const confirmation = await askForm({
-      title: 'Elimina repository dal provider',
+      title: t('prs.delete.title'),
       text: account.textContent,
       warning: settings.provider === 'GitLab.com'
-        ? 'GitLab programmerà l’eliminazione del progetto e dei dati associati. La copia locale resterà sul computer.'
-        : 'Verranno rimossi il repository remoto, le sue pull request e i dati associati. La copia locale resterà sul computer.',
-      input: { label: 'Digita ' + fullName, match: fullName },
-      confirm: 'Elimina dal provider',
+        ? t('prs.delete.warningGitlab')
+        : t('prs.delete.warning'),
+      input: { label: t('prs.delete.type', { name: fullName }), match: fullName },
+      confirm: t('prs.delete'),
       danger: true,
     });
     if (confirmation) {
       if (confirmation.value !== fullName) {
-        status.textContent = 'Il nome digitato non coincide con ' + fullName + '.';
+        status.textContent = t('prs.delete.mismatch', { name: fullName });
         return;
       }
       await apply({ action: 'delete', confirmation: confirmation.value });
@@ -143,14 +144,14 @@ export function showProviderRepositorySettings(path: string, remote: string, ref
     if (!settings || busy) return;
     busy = true;
     updateControls();
-    status.textContent = 'Operazione in corso…';
+    status.textContent = t('prs.working');
     try {
-      status.textContent = await invoke<string>('manage_provider_repository', { path, remote, expected: settings, change });
+      status.textContent = backendText(await invoke<string>('manage_provider_repository', { path, remote, expected: settings, change }));
       form.hidden = true;
       document.dispatchEvent(new Event('remotes-changed'));
       refresh();
     } catch (error) {
-      status.textContent = String(error);
+      status.textContent = errorText(error);
     } finally {
       busy = false;
       updateControls();
@@ -159,7 +160,7 @@ export function showProviderRepositorySettings(path: string, remote: string, ref
 }
 
 function label(visibility: string) {
-  return ({ public: 'Pubblico', private: 'Privato', internal: 'Interno' })[visibility] ?? visibility;
+  return ({ public: t('visibility.public'), private: t('visibility.private'), internal: t('visibility.internal') })[visibility] ?? visibility;
 }
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '') {

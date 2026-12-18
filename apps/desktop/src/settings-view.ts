@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { icon, type Icon } from './icons';
-import { languages, t, type LanguagePreference } from './i18n';
+import { errorText, languages, t, type LanguagePreference } from './i18n';
 import type { PullStrategy } from './git-options';
 import { accountSection } from './account-settings';
 import {
@@ -12,12 +12,12 @@ type DetectedProvider = { id: AiProviderId; name: string; path: string | null; c
 type Section = 'appearance' | 'text' | 'behaviour' | 'git' | 'account' | 'ai';
 
 const sections: { id: Section; label: string; icon: Icon }[] = [
-  { id: 'appearance', label: 'Aspetto', icon: 'palette' },
-  { id: 'text', label: 'Testo', icon: 'type' },
-  { id: 'behaviour', label: 'Comportamento', icon: 'sliders' },
-  { id: 'git', label: 'Git', icon: 'push' },
-  { id: 'account', label: 'Account', icon: 'user' },
-  { id: 'ai', label: 'Assistenti AI', icon: 'cpu' },
+  { id: 'appearance', label: t('settings.section.appearance'), icon: 'palette' },
+  { id: 'text', label: t('settings.section.text'), icon: 'type' },
+  { id: 'behaviour', label: t('settings.section.behaviour'), icon: 'sliders' },
+  { id: 'git', label: t('settings.section.git'), icon: 'push' },
+  { id: 'account', label: t('settings.section.account'), icon: 'user' },
+  { id: 'ai', label: t('settings.section.ai'), icon: 'cpu' },
 ];
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') {
@@ -90,17 +90,17 @@ function slider(min: number, max: number, value: number, unit: string, change: (
 }
 
 /** Font picker: suggested families plus a free text field for anything installed. */
-function fontPicker(options: string[], value: string, change: (value: string) => void, label: string, defaultLabel = 'Predefinito di sistema') {
+function fontPicker(options: string[], value: string, change: (value: string) => void, label: string, defaultLabel = t('settings.font.system')) {
   const wrapper = element('div', 'font-picker');
   const known = options.includes(value) || !value;
-  const choice = select([['', defaultLabel], ...options.map((font): [string, string] => [font, font]), ['custom', 'Altro…']],
+  const choice = select([['', defaultLabel], ...options.map((font): [string, string] => [font, font]), ['custom', t('settings.font.other')]],
     known ? value : 'custom', next => {
       custom.hidden = next !== 'custom';
       if (next === 'custom') custom.focus();
       else change(next);
     }, label);
   const custom = element('input');
-  custom.placeholder = 'Nome del font installato';
+  custom.placeholder = t('settings.font.custom');
   custom.value = known ? '' : value;
   custom.hidden = known;
   custom.onchange = () => change(custom.value.trim());
@@ -121,14 +121,14 @@ export function openSettings(initial: Section = 'appearance') {
   const close = element('button', 'icon-button');
   close.type = 'button';
   close.append(icon('close'));
-  close.setAttribute('aria-label', 'Chiudi impostazioni');
+  close.setAttribute('aria-label', t('settings.close'));
   close.onclick = () => dialog.close();
-  header.append(element('h2', '', 'Impostazioni'), close);
-  const reset = element('button', 'settings-reset', 'Ripristina predefiniti');
+  header.append(element('h2', '', t('settings.title')), close);
+  const reset = element('button', 'settings-reset', t('settings.reset'));
   reset.type = 'button';
   reset.prepend(icon('restore'));
   reset.onclick = () => {
-    if (!window.confirm('Ripristinare tutte le impostazioni predefinite?')) return;
+    if (!window.confirm(t('settings.resetConfirm'))) return;
     resetSettings();
     render();
   };
@@ -165,56 +165,55 @@ export function openSettings(initial: Section = 'appearance') {
           updateSettings(draft => { draft.language = value; });
           location.reload();
         })),
-        row('Tema', 'Automatico segue l’impostazione del sistema.', segmented<Theme>([
-          { value: 'dark', label: 'Scuro', icon: 'moon' }, { value: 'light', label: 'Chiaro', icon: 'sun' }, { value: 'system', label: 'Automatico', icon: 'monitor' },
+        row(t('settings.theme.label'), t('settings.theme.hint'), segmented<Theme>([
+          { value: 'dark', label: t('settings.theme.dark'), icon: 'moon' }, { value: 'light', label: t('settings.theme.light'), icon: 'sun' }, { value: 'system', label: t('settings.theme.system'), icon: 'monitor' },
         ], current.theme, value => set(draft => { draft.theme = value; }))),
-        row('Colore di accento', 'Selezioni, pulsanti principali ed evidenziazioni.', accentPicker(current.accent, value => set(draft => { draft.accent = value; }))),
-        row('Densità', 'Altezza delle righe nella cronologia.', segmented<Density>([
-          { value: 'compact', label: 'Compatta' }, { value: 'normal', label: 'Normale' }, { value: 'comfortable', label: 'Comoda' },
+        row(t('settings.accent.label'), t('settings.accent.hint'), accentPicker(current.accent, value => set(draft => { draft.accent = value; }))),
+        row(t('settings.density.label'), t('settings.density.hint'), segmented<Density>([
+          { value: 'compact', label: t('settings.density.compact') }, { value: 'normal', label: t('settings.density.normal') }, { value: 'comfortable', label: t('settings.density.comfortable') },
         ], current.density, value => set(draft => { draft.density = value; }))),
       );
     } else if (section === 'text') {
       const preview = element('div', 'font-preview');
-      preview.append(element('p', '', 'Interfaccia · Il branch corrente è main'), element('code', '', '+ const timeout = 60; // codice e diff'));
+      preview.append(element('p', '', t('settings.preview.text')), element('code', '', t('settings.preview.code')));
       rows.push(
-        row('Font dell’interfaccia', 'Menu, elenchi e pulsanti.', fontPicker(uiFonts, current.uiFont, value => set(draft => { draft.uiFont = value; }), 'Font dell’interfaccia')),
-        row('Dimensione dell’interfaccia', '', slider(11, 17, current.uiSize, ' px', value => updateSettings(draft => { draft.uiSize = value; }), 'Dimensione dell’interfaccia')),
-        row('Font del codice', 'Diff, log e messaggi.', fontPicker(codeFonts, current.codeFont, value => set(draft => { draft.codeFont = value; }), 'Font del codice')),
-        row('Font del terminale', 'Per vedere le icone del prompt (Powerline, starship) serve un Nerd Font installato; altrimenti viene usato il font del codice.', fontPicker(terminalFonts, current.terminalFont, value => set(draft => { draft.terminalFont = value; }), 'Font del terminale', 'Come il font del codice')),
-        row('Dimensione del codice', '', slider(10, 18, current.codeSize, ' px', value => updateSettings(draft => { draft.codeSize = value; }), 'Dimensione del codice')),
+        row(t('settings.uiFont.label'), t('settings.uiFont.hint'), fontPicker(uiFonts, current.uiFont, value => set(draft => { draft.uiFont = value; }), t('settings.uiFont.label'))),
+        row(t('settings.uiSize.label'), '', slider(11, 17, current.uiSize, ' px', value => updateSettings(draft => { draft.uiSize = value; }), t('settings.uiSize.label'))),
+        row(t('settings.codeFont.label'), t('settings.codeFont.hint'), fontPicker(codeFonts, current.codeFont, value => set(draft => { draft.codeFont = value; }), t('settings.codeFont.label'))),
+        row(t('settings.terminalFont.label'), t('settings.terminalFont.hint'), fontPicker(terminalFonts, current.terminalFont, value => set(draft => { draft.terminalFont = value; }), t('settings.terminalFont.label'), t('settings.font.sameAsCode'))),
+        row(t('settings.codeSize.label'), '', slider(10, 18, current.codeSize, ' px', value => updateSettings(draft => { draft.codeSize = value; }), t('settings.codeSize.label'))),
         preview,
       );
     } else if (section === 'behaviour') {
       rows.push(
-        row('Fetch alla selezione', 'Quando apri un repository scarica i riferimenti remoti, anche dei submodule.',
-          toggle(current.fetchOnOpen, checked => set(draft => { draft.fetchOnOpen = checked; }), 'Fetch alla selezione')),
-        row('Fetch automatico', 'Aggiorna i riferimenti remoti in background per mostrare i commit da ricevere.', select(
-          [['0', 'Disattivato'], ['5', 'Ogni 5 minuti'], ['15', 'Ogni 15 minuti'], ['30', 'Ogni 30 minuti']],
-          String(current.autoFetch), value => set(draft => { draft.autoFetch = Number(value); }), 'Fetch automatico')),
-        row('Vista all’apertura di un repository', '', segmented<'history' | 'work'>([
-          { value: 'history', label: 'Cronologia' }, { value: 'work', label: 'Modifiche e merge' },
+        row(t('settings.fetchOnOpen.label'), t('settings.fetchOnOpen.hint'),
+          toggle(current.fetchOnOpen, checked => set(draft => { draft.fetchOnOpen = checked; }), t('settings.fetchOnOpen.label'))),
+        row(t('settings.autoFetch.label'), t('settings.autoFetch.hint'), select(
+          [['0', t('settings.autoFetch.off')], ...[5, 15, 30].map((minutes): [string, string] => [String(minutes), t('settings.autoFetch.every', { minutes })])],
+          String(current.autoFetch), value => set(draft => { draft.autoFetch = Number(value); }), t('settings.autoFetch.label'))),
+        row(t('settings.openView.label'), '', segmented<'history' | 'work'>([
+          { value: 'history', label: t('app.views.history') }, { value: 'work', label: t('app.views.work') },
         ], current.openView, value => set(draft => { draft.openView = value; }))),
-        row('Vista minimal automatica', 'Sotto questa larghezza della finestra l’app passa da sola alla vista minimal e torna alla completa quando la finestra si allarga.', select(
-          [['0', 'Disattivata'], ['560', 'Sotto 560 px'], ['640', 'Sotto 640 px'], ['760', 'Sotto 760 px'], ['900', 'Sotto 900 px']],
-          String(current.minimalBelow), value => set(draft => { draft.minimalBelow = Number(value); }), 'Vista minimal automatica')),
-        row('Lingua', 'Per ora l’interfaccia è solo in italiano. Le altre lingue arriveranno in un passo successivo.', element('span', 'setting-soon', 'Italiano')),
+        row(t('settings.minimal.label'), t('settings.minimal.hint'), select(
+          [['0', t('settings.minimal.off')], ...[560, 640, 760, 900].map((width): [string, string] => [String(width), t('settings.minimal.below', { width })])],
+          String(current.minimalBelow), value => set(draft => { draft.minimalBelow = Number(value); }), t('settings.minimal.label'))),
       );
     } else if (section === 'git') {
       rows.push(
-        row('Rimuovi i riferimenti remoti eliminati', 'Il fetch, anche quello automatico, toglie i branch remoti che non esistono più sul server (--prune).',
-          toggle(current.git.pruneOnFetch, checked => set(draft => { draft.git.pruneOnFetch = checked; }), 'Rimuovi i riferimenti remoti eliminati')),
-        row('Strategia del Pull', 'Come integrare i commit in arrivo. Con rebase o merge possono comparire conflitti, da risolvere nella vista completa.', segmented<PullStrategy>([
-          { value: 'ff', label: 'Solo fast-forward' }, { value: 'rebase', label: 'Rebase' }, { value: 'merge', label: 'Merge' },
+        row(t('settings.prune.label'), t('settings.prune.hint'),
+          toggle(current.git.pruneOnFetch, checked => set(draft => { draft.git.pruneOnFetch = checked; }), t('settings.prune.label'))),
+        row(t('settings.pull.label'), t('settings.pull.hint'), segmented<PullStrategy>([
+          { value: 'ff', label: t('settings.pull.ff') }, { value: 'rebase', label: 'Rebase' }, { value: 'merge', label: 'Merge' },
         ], current.git.pullStrategy, value => set(draft => { draft.git.pullStrategy = value; }))),
-        row('Stash automatico nel Pull', 'Mette da parte le modifiche locali prima del Pull e le ripristina dopo (--autostash). La vista minimal resta solo fast-forward.',
-          toggle(current.git.autoStash, checked => set(draft => { draft.git.autoStash = checked; }), 'Stash automatico nel Pull')),
-        row('Conferma prima di Pull e Push', 'Se disattivata, i pulsanti della barra eseguono l’operazione senza mostrare l’anteprima.',
-          toggle(current.git.confirmSync, checked => set(draft => { draft.git.confirmSync = checked; }), 'Conferma prima di Pull e Push')),
-        row('Pulsante principale del commit', 'Quale pulsante è in evidenza nella vista Modifiche, e risponde a Ctrl+Invio.', segmented<'none' | 'push'>([
+        row(t('settings.autostash.label'), t('settings.autostash.hint'),
+          toggle(current.git.autoStash, checked => set(draft => { draft.git.autoStash = checked; }), t('settings.autostash.label'))),
+        row(t('settings.confirmSync.label'), t('settings.confirmSync.hint'),
+          toggle(current.git.confirmSync, checked => set(draft => { draft.git.confirmSync = checked; }), t('settings.confirmSync.label'))),
+        row(t('settings.afterCommit.label'), t('settings.afterCommit.hint'), segmented<'none' | 'push'>([
           { value: 'none', label: 'Commit' }, { value: 'push', label: 'Commit & Push' },
         ], current.git.afterCommit, value => set(draft => { draft.git.afterCommit = value; }))),
-        row('File non tracciati', 'Mostrali nell’elenco delle modifiche oppure nascondili.', segmented<'show' | 'hide'>([
-          { value: 'show', label: 'Mostra' }, { value: 'hide', label: 'Nascondi' },
+        row(t('settings.untracked.label'), t('settings.untracked.hint'), segmented<'show' | 'hide'>([
+          { value: 'show', label: t('settings.untracked.show') }, { value: 'hide', label: t('settings.untracked.hide') },
         ], current.git.untracked, value => set(draft => { draft.git.untracked = value; }))),
       );
     } else if (section === 'account') {
@@ -227,7 +226,7 @@ export function openSettings(initial: Section = 'appearance') {
 
   function accentPicker(value: Accent, change: (value: Accent) => void) {
     const group = element('div', 'accent-picker');
-    const names: Record<Accent, string> = { green: 'Verde', blue: 'Blu', purple: 'Viola', orange: 'Arancione' };
+    const names: Record<Accent, string> = { green: t('settings.accent.green'), blue: t('settings.accent.blue'), purple: t('settings.accent.purple'), orange: t('settings.accent.orange') };
     for (const accent of Object.keys(names) as Accent[]) {
       const swatch = element('button', 'accent-swatch');
       swatch.type = 'button';
@@ -243,35 +242,35 @@ export function openSettings(initial: Section = 'appearance') {
   }
 
   function aiSection(current: Settings): Node[] {
-    const intro = element('p', 'setting-intro', 'L’app può usare gli assistenti che hai già installato, ad esempio per suggerire il messaggio di un commit o risolvere conflitti. Nessuna chiave da configurare: si usa il login delle loro CLI. Qui scegli quali rendere disponibili.');
+    const intro = element('p', 'setting-intro', t('settings.ai.intro'));
     const list = element('div', 'provider-list');
     if (!providers) {
-      list.append(element('p', 'setting-intro', 'Ricerca degli assistenti installati…'));
+      list.append(element('p', 'setting-intro', t('settings.ai.searching')));
       void invoke<DetectedProvider[]>('detect_ai_providers').then(found => { providers = found; render(); })
-        .catch(error => { list.replaceChildren(element('p', 'setting-intro', String(error))); });
+        .catch(error => { list.replaceChildren(element('p', 'setting-intro', errorText(error))); });
     }
     for (const provider of providers ?? []) {
       const card = element('div', 'provider-card');
       const mark = element('span', 'provider-icon');
       mark.append(icon(provider.id === 'ollama' ? 'cpu' : provider.id));
       const text = element('div', 'provider-text');
-      const status = element('small', provider.path ? 'provider-found' : 'provider-missing', provider.path ? 'Installato · ' + provider.path : 'Non trovato nel PATH');
-      text.append(element('strong', '', provider.name), status, element('small', '', provider.cloud ? 'Invia il codice al servizio del fornitore' : 'Funziona sul tuo computer, il codice non esce'));
-      card.append(mark, text, toggle(!!provider.path && current.ai.enabled[provider.id], checked => set(draft => { draft.ai.enabled[provider.id] = checked; }), 'Abilita ' + provider.name, !provider.path));
+      const status = element('small', provider.path ? 'provider-found' : 'provider-missing', provider.path ? t('settings.ai.installed', { path: provider.path }) : t('settings.ai.missing'));
+      text.append(element('strong', '', provider.name), status, element('small', '', provider.cloud ? t('settings.ai.cloud') : t('settings.ai.local')));
+      card.append(mark, text, toggle(!!provider.path && current.ai.enabled[provider.id], checked => set(draft => { draft.ai.enabled[provider.id] = checked; }), t('settings.ai.enable', { name: provider.name }), !provider.path));
       list.append(card);
       if (provider.id === 'ollama' && provider.path && current.ai.enabled.ollama) {
         const model = element('input');
         model.value = current.ai.ollamaModel;
         model.placeholder = defaults.ai.ollamaModel;
         model.onchange = () => set(draft => { draft.ai.ollamaModel = model.value.trim() || defaults.ai.ollamaModel; });
-        list.append(row('Modello di Ollama', 'Un modello piccolo per il codice basta per i messaggi di commit.', model));
+        list.append(row(t('settings.ai.ollamaModel.label'), t('settings.ai.ollamaModel.hint'), model));
       }
     }
     return [
       intro,
       list,
-      element('p', 'setting-intro', 'Ogni azione con l’IA ha una tendina per scegliere l’assistente, e ricorda la scelta fatta per quell’azione.'),
-      row('Conferma prima di inviare codice', 'Chiede il permesso prima di mandare il diff a un servizio cloud.', toggle(current.ai.confirmCloud, checked => set(draft => { draft.ai.confirmCloud = checked; }), 'Conferma prima di inviare codice')),
+      element('p', 'setting-intro', t('settings.ai.choice')),
+      row(t('settings.ai.confirmCloud.label'), t('settings.ai.confirmCloud.hint'), toggle(current.ai.confirmCloud, checked => set(draft => { draft.ai.confirmCloud = checked; }), t('settings.ai.confirmCloud.label'))),
     ];
   }
 

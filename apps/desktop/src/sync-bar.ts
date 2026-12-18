@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { backendText, errorText, t } from './i18n';
 import { icon, type Icon } from './icons';
 import { logGit } from './output';
 import { syncSheet, type SheetFile } from './sync-sheet';
@@ -53,13 +54,9 @@ function iconButton(glyph: Icon, label: string) {
   return button;
 }
 
-function commitCount(count: number) {
-  return count === 1 ? '1 commit' : count + ' commit';
-}
-
 /** True when a pull stopped because local and remote branches have diverged. */
 export function isDiverged(error: unknown) {
-  return /fast-forward|diverging branches/i.test(String(error));
+  return /fast-forward|diverging branches/i.test(errorText(error));
 }
 
 /** Opens the push/pull preview and runs the operation once confirmed. */
@@ -68,29 +65,31 @@ export async function confirmSync(repo: string, op: 'push' | 'pull', done: () =>
   const push = op === 'push';
   const publish = push ? preview.publish : null;
   let remote = publish?.remote ?? '';
-  const target = preview.destination ?? 'il remoto';
+  const target = preview.destination ?? t('sync.remote.fallback');
   const sheet = syncSheet({
     kind: op,
-    title: publish ? 'Pubblica branch' : push ? 'Invia modifiche' : 'Ricevi modifiche',
+    title: publish ? t('sync.title.publish') : push ? t('sync.title.push') : t('sync.title.pull'),
     subtitle: publish
-      ? `Il branch ${preview.branch} non ha un remote corrispondente. ${publish.remotes.length > 1 ? 'Scegli dove pubblicarlo.' : `Vuoi pubblicarlo su ${remote}?`}`
+      ? publish.remotes.length > 1
+        ? t('sync.subtitle.publishChoose', { branch: backendText(preview.branch) })
+        : t('sync.subtitle.publishOne', { branch: backendText(preview.branch), remote })
       : push
-      ? `Invia ${commitCount(preview.commits.length)} da ${preview.branch} a ${target}.`
-      : `Integra ${commitCount(preview.commits.length)} da ${target} in ${preview.branch} (${pullDescription(settings().git)}).`,
-    listTitle: publish ? 'File da pubblicare' : push ? 'File da inviare' : 'File in arrivo',
+      ? t('sync.subtitle.push', { count: preview.commits.length, branch: backendText(preview.branch), target })
+      : t('sync.subtitle.pull', { count: preview.commits.length, target, branch: backendText(preview.branch), how: pullDescription(settings().git) }),
+    listTitle: publish ? t('sync.list.publish') : push ? t('sync.list.push') : t('sync.list.pull'),
     files: preview.files,
     empty: publish
-      ? preview.commits.length ? 'Nessun file da mostrare.' : 'Il branch verrà pubblicato senza commit nuovi.'
+      ? preview.commits.length ? t('sync.empty.publishFiles') : t('sync.empty.publishNoCommits')
       : !preview.destination
-      ? 'Nessun branch remoto collegato a questo branch.'
-      : push ? 'Nessuna modifica da inviare.' : 'Nessuna modifica in arrivo dall’ultimo Fetch.',
-    confirmLabel: publish ? 'Pubblica' : push ? 'Push' : 'Pull',
+      ? t('sync.empty.noUpstream')
+      : push ? t('sync.empty.push') : t('sync.empty.pull'),
+    confirmLabel: publish ? t('sync.confirm.publish') : push ? 'Push' : 'Pull',
   });
-  if (!push) sheet.note.textContent = 'Anteprima basata sull’ultimo Fetch.';
+  if (!push) sheet.note.textContent = t('sync.note.preview');
   if (publish && publish.remotes.length > 1) {
     const label = element('label', '', 'Remote');
     const choice = element('select');
-    choice.setAttribute('aria-label', 'Remote su cui pubblicare');
+    choice.setAttribute('aria-label', t('sync.remote.choose'));
     for (const name of publish.remotes) choice.append(new Option(name, name, false, name === remote));
     choice.onchange = () => { remote = choice.value; };
     label.append(choice);
@@ -102,7 +101,7 @@ export async function confirmSync(repo: string, op: 'push' | 'pull', done: () =>
     const autostash = settings().git.autoStash;
     sheet.confirm.hidden = true;
     sheet.note.classList.remove('error');
-    sheet.note.textContent = `${preview.branch} e ${target} hanno commit diversi, quindi non si può solo avanzare. Scegli come integrarli:`;
+    sheet.note.textContent = t('sync.diverged', { branch: backendText(preview.branch), target });
     const choices = element('div', 'sheet-choices');
     const choose = (label: string, hint: string, strategy: 'merge' | 'rebase') => {
       const button = element('button', strategy === 'merge' ? 'primary' : '', label);
@@ -111,7 +110,7 @@ export async function confirmSync(repo: string, op: 'push' | 'pull', done: () =>
       button.onclick = async () => {
         sheet.setBusy(true);
         choices.querySelectorAll('button').forEach(each => { each.disabled = true; });
-        sheet.note.textContent = strategy === 'merge' ? 'Merge in corso…' : 'Rebase in corso…';
+        sheet.note.textContent = strategy === 'merge' ? t('sync.merging') : t('sync.rebasing');
         const flag = strategy === 'merge' ? '--no-rebase' : '--rebase';
         try {
           await logGit(repo, `git pull ${flag}${autostash ? ' --autostash' : ''}`, 'git_action', { path: repo, action: 'pull', value: strategy + (autostash ? '-autostash' : '') });
@@ -120,7 +119,7 @@ export async function confirmSync(repo: string, op: 'push' | 'pull', done: () =>
           done();
         } catch (error) {
           sheet.setBusy(false);
-          if (/conflict|conflitt/i.test(String(error))) {
+          if (/conflict|conflitt/i.test(errorText(error))) {
             // The operation stays in progress: take the user to the guided conflict resolver.
             sheet.dialog.close();
             localStorage.setItem('merge-view:' + repo, 'conflicts');
@@ -130,14 +129,14 @@ export async function confirmSync(repo: string, op: 'push' | 'pull', done: () =>
           }
           choices.querySelectorAll('button').forEach(each => { each.disabled = false; });
           sheet.note.classList.add('error');
-          sheet.note.textContent = String(error);
+          sheet.note.textContent = errorText(error);
         }
       };
       return button;
     };
     choices.append(
-      choose('Merge', 'Crea un commit di merge che unisce le due storie', 'merge'),
-      choose('Rebase', 'Riapplica i tuoi commit sopra quelli del remoto, per una storia lineare', 'rebase'),
+      choose('Merge', t('sync.merge.hint'), 'merge'),
+      choose('Rebase', t('sync.rebase.hint'), 'rebase'),
     );
     sheet.confirm.before(choices);
   }
@@ -146,7 +145,7 @@ export async function confirmSync(repo: string, op: 'push' | 'pull', done: () =>
     sheet.setBusy(true);
     sheet.confirm.disabled = true;
     sheet.note.classList.remove('error');
-    sheet.note.textContent = publish ? 'Pubblicazione in corso…' : push ? 'Invio in corso…' : 'Ricezione in corso…';
+    sheet.note.textContent = publish ? t('sync.busy.publish') : push ? t('sync.busy.push') : t('sync.busy.pull');
     try {
       if (publish) await logGit(repo, `git push --set-upstream ${remote} ${preview.branch}`, 'git_action', { path: repo, action: 'publish', value: remote });
       else await logGit(repo, command(op), 'git_action', { path: repo, action: op, value: actionValue(op) });
@@ -158,7 +157,7 @@ export async function confirmSync(repo: string, op: 'push' | 'pull', done: () =>
       sheet.confirm.disabled = false;
       if (!push && isDiverged(error)) { offerIntegration(); return; }
       sheet.note.classList.add('error');
-      sheet.note.textContent = String(error);
+      sheet.note.textContent = errorText(error);
     }
   };
   sheet.show();
@@ -179,14 +178,14 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
 
   const menu = element('details', 'branch-menu');
   const summary = element('summary', 'branch-button');
-  summary.setAttribute('aria-label', 'Branch corrente, apri per cambiarlo');
+  summary.setAttribute('aria-label', t('sync.branch.menu'));
   const name = element('span', 'branch-name', '…');
   name.id = 'current-branch';
   summary.append(icon('branch'), name);
   const panel = element('div', 'branch-panel');
   menu.append(summary, panel);
 
-  const fetch = iconButton('fetch', 'Fetch · scarica i riferimenti remoti');
+  const fetch = iconButton('fetch', t('sync.fetch.title'));
   const pull = iconButton('pull', 'Pull');
   const push = iconButton('push', 'Push');
   const pullCount = element('span', 'sync-count');
@@ -204,23 +203,23 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
     for (const button of [fetch, pull, push]) button.disabled = value;
     spinning?.classList.toggle('spinning', value);
   };
-  const fail = (error: unknown) => document.dispatchEvent(new CustomEvent('app-error', { detail: String(error) }));
+  const fail = (error: unknown) => document.dispatchEvent(new CustomEvent('app-error', { detail: errorText(error) }));
 
   async function updateStatus() {
     try {
       const status = await invoke<SyncStatus>('read_sync_status', { path: repo });
       if (current !== generation) return;
       upstream = status.upstream;
-      name.textContent = status.branch ?? 'HEAD scollegato';
-      summary.title = status.upstream ? `${status.branch} → ${status.upstream}` : (status.branch ?? 'HEAD scollegato') + ' · nessun branch remoto collegato';
+      name.textContent = status.branch ?? t('app.head.detached');
+      summary.title = status.upstream ? `${status.branch} → ${status.upstream}` : t('sync.noUpstream', { branch: status.branch ?? t('app.head.detached') });
       pullCount.textContent = status.behind ? String(status.behind) : '';
       pushCount.textContent = status.ahead ? String(status.ahead) : '';
-      pull.title = status.behind ? `Pull · ${commitCount(status.behind)} da ricevere` : 'Pull';
-      push.title = status.ahead ? `Push · ${commitCount(status.ahead)} da inviare` : 'Push';
+      pull.title = status.behind ? t('sync.pull.incoming', { count: status.behind }) : 'Pull';
+      push.title = status.ahead ? t('sync.push.outgoing', { count: status.ahead }) : 'Push';
       pull.setAttribute('aria-label', pull.title);
       push.setAttribute('aria-label', push.title);
     } catch (error) {
-      if (current === generation) summary.title = String(error);
+      if (current === generation) summary.title = errorText(error);
     }
   }
 
@@ -260,7 +259,7 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
       menu.open = false;
       refresh();
     } catch (error) {
-      message.textContent = String(error);
+      message.textContent = errorText(error);
     }
   }
 
@@ -269,11 +268,11 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
     const message = element('p', 'branch-error');
     message.setAttribute('role', 'alert');
     const list = element('div', 'branch-list');
-    list.append(element('p', 'branch-loading', 'Caricamento…'));
+    list.append(element('p', 'branch-loading', t('common.loading')));
     const input = element('input');
-    input.placeholder = 'Nuovo branch dal commit corrente';
-    input.setAttribute('aria-label', 'Nome del nuovo branch');
-    const create = element('button', '', 'Crea');
+    input.placeholder = t('sync.branch.newPlaceholder');
+    input.setAttribute('aria-label', t('sync.branch.newLabel'));
+    const create = element('button', '', t('sync.branch.create'));
     create.type = 'button';
     create.disabled = true;
     input.oninput = () => { create.disabled = !input.value.trim(); };
@@ -283,13 +282,13 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
     form.append(input, create);
     const remotes = element('button', 'branch-item');
     remotes.type = 'button';
-    remotes.append(icon('settings'), element('span', '', 'Gestisci remote…'));
+    remotes.append(icon('settings'), element('span', '', t('sync.branch.remotes')));
     remotes.onclick = () => { menu.open = false; showRemotes(repo); };
     const identity = element('button', 'branch-item');
     identity.type = 'button';
-    identity.append(icon('user'), element('span', '', 'Identità per i commit…'));
+    identity.append(icon('user'), element('span', '', t('sync.branch.identity')));
     identity.onclick = () => { menu.open = false; void showIdentity(repo).catch(fail); };
-    panel.replaceChildren(element('h4', '', 'Branch locali'), list, element('div', 'menu-separator'), form, message,
+    panel.replaceChildren(element('h4', '', t('sync.branch.local')), list, element('div', 'menu-separator'), form, message,
       element('div', 'menu-separator'), remotes, identity);
     try {
       const refs = await invoke<string[]>('list_branches', { path: repo });
@@ -300,14 +299,14 @@ export function showSyncBar(host: HTMLElement, path: string | undefined, refresh
         const active = branch === name.textContent;
         item.setAttribute('aria-current', String(active));
         item.append(icon('branch'), element('span', '', branch));
-        item.title = active ? 'Branch corrente' : 'Passa a ' + branch;
+        item.title = active ? t('sync.branch.current') : t('sync.branch.switchTo', { branch });
         item.onclick = () => { if (!active) void switchTo('switch_branch', branch, message); };
         return item;
       }));
-      if (!branches.length) list.replaceChildren(element('p', 'branch-loading', 'Nessun branch locale.'));
+      if (!branches.length) list.replaceChildren(element('p', 'branch-loading', t('sync.branch.none')));
     } catch (error) {
       list.replaceChildren();
-      message.textContent = String(error);
+      message.textContent = errorText(error);
     }
   };
   document.addEventListener('pointerdown', function close(event) {

@@ -1,6 +1,14 @@
 import { invoke } from '@tauri-apps/api/core';
+import { errorText, locale, t } from './i18n';
 
+// The status values double as `data-status` selectors in the stylesheet; the label shown comes from `statusLabels`.
 type Status = 'In corso' | 'Completato' | 'Richiede attenzione' | 'Non riuscito';
+const statusLabels: Record<Status, () => string> = {
+  'In corso': () => t('app.output.running'),
+  'Completato': () => t('app.output.done'),
+  'Richiede attenzione': () => t('app.output.attention'),
+  'Non riuscito': () => t('app.output.failed'),
+};
 type Entry = { command: string; time: Date; status: Status; output: string };
 const entries = new Map<string, Entry[]>();
 const limit = 60;
@@ -16,16 +24,16 @@ function render() {
   const log = document.getElementById('git-output-log')!;
   const operations = shownPath ? entries.get(shownPath) ?? [] : [];
   const latest = operations[0];
-  recent.textContent = latest ? latest.status + ' · ' + latest.command : '';
+  recent.textContent = latest ? statusLabels[latest.status]() + ' · ' + latest.command : '';
   recent.dataset.status = latest?.status ?? '';
   log.replaceChildren();
-  if (!operations.length) log.textContent = 'Le prossime operazioni Git compariranno qui.';
+  if (!operations.length) log.textContent = t('app.output.empty');
   for (const entry of operations) {
     const row = document.createElement('article');
     const title = document.createElement('strong');
-    title.textContent = '[' + entry.time.toLocaleTimeString() + '] ' + entry.command;
+    title.textContent = '[' + entry.time.toLocaleTimeString(locale()) + '] ' + entry.command;
     const status = document.createElement('p');
-    status.textContent = entry.status;
+    status.textContent = statusLabels[entry.status]();
     row.append(title, status);
     if (entry.output) {
       const output = document.createElement('pre');
@@ -51,7 +59,7 @@ export async function logGit<T>(path: string, command: string, action: string, a
     return result;
   } catch (error) {
     entry.status = 'Non riuscito';
-    entry.output = String(error).slice(0, 24000);
+    entry.output = errorText(error).slice(0, 24000);
     throw error;
   } finally {
     if (path === shownPath) render();

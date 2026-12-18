@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { backendText, errorText, t } from './i18n';
 
 type Destination = { key: string; name: string; namespace_id?: number };
 type Destinations = {
@@ -10,11 +11,11 @@ export function showPublishRepository(path: string) {
   const dialog = document.createElement('dialog');
   dialog.className = 'prompt-dialog form-dialog remotes-dialog';
   const heading = document.createElement('h2');
-  heading.textContent = 'Pubblica repository';
+  heading.textContent = t('publish.title');
   const form = document.createElement('form');
   const fields = document.createElement('fieldset');
   fields.className = 'create-pull-fields';
-  const provider = newSelect([['', 'Scegli un provider'], ['github', 'GitHub'], ['bitbucket', 'Bitbucket Cloud'], ['gitlab', 'GitLab.com']]);
+  const provider = newSelect([['', t('publish.chooseProvider')], ['github', 'GitHub'], ['bitbucket', 'Bitbucket Cloud'], ['gitlab', 'GitLab.com']]);
   const owner = newSelect([]);
   const project = newSelect([]);
   const name = document.createElement('input');
@@ -24,7 +25,7 @@ export function showPublishRepository(path: string) {
   name.value = (path.split(/[\\/]/).filter(Boolean).pop() ?? '').replace(/[^A-Za-z0-9_-]/g, '-');
   const description = document.createElement('input');
   description.maxLength = 200;
-  const visibility = newSelect([['private', 'Privato'], ['public', 'Pubblico']]);
+  const visibility = newSelect([['private', t('visibility.private')], ['public', t('visibility.public')]]);
   const protocol = newSelect([['ssh', 'SSH'], ['https', 'HTTPS']]);
   const account = document.createElement('p');
   const status = document.createElement('p');
@@ -32,21 +33,21 @@ export function showPublishRepository(path: string) {
   const summary = document.createElement('div');
   const actions = document.createElement('div');
   actions.className = 'dialog-footer';
-  const cancel = button('Chiudi', () => dialog.close());
-  const configure = button('Configura account', () => {
+  const cancel = button(t('common.close'), () => dialog.close());
+  const configure = button(t('account.configure'), () => {
     dialog.close();
     document.dispatchEvent(new CustomEvent('open-settings', { detail: 'account' }));
   });
-  const retry = button('Riprova il push');
+  const retry = button(t('publish.retry'));
   retry.hidden = true;
-  const back = button('Indietro', () => showSummary(false));
-  const submit = button('Rivedi dati');
+  const back = button(t('common.back'), () => showSummary(false));
+  const submit = button(t('publish.review'));
   submit.type = 'submit';
   submit.className = 'primary';
-  const projectField = field('Progetto Bitbucket', project);
-  const ownerField = field('Account o organizzazione', owner);
-  fields.append(field('Provider', provider), account, ownerField, projectField, field('Nome', name),
-    field('Descrizione', description), field('Visibilità', visibility), field('Protocollo Git', protocol));
+  const projectField = field(t('publish.field.bitbucketProject'), project);
+  const ownerField = field(t('publish.field.owner'), owner);
+  fields.append(field(t('publish.field.provider'), provider), account, ownerField, projectField, field(t('publish.field.name'), name),
+    field(t('publish.field.description'), description), field(t('publish.field.visibility'), visibility), field(t('publish.field.protocol'), protocol));
   actions.append(configure, cancel, back, retry, submit);
   form.append(fields, summary, status, actions);
   dialog.append(heading, form);
@@ -83,22 +84,22 @@ export function showPublishRepository(path: string) {
     destinations = undefined;
     project.replaceChildren();
     owner.replaceChildren();
-    ownerField.firstChild!.textContent = selected === 'bitbucket' ? 'Workspace' : selected === 'gitlab' ? 'Namespace GitLab' : 'Account o organizzazione';
+    ownerField.firstChild!.textContent = selected === 'bitbucket' ? t('publish.field.workspace') : selected === 'gitlab' ? t('publish.field.gitlabNamespace') : t('publish.field.owner');
     account.textContent = '';
     settingsLink(false);
     update();
-    status.textContent = selected ? 'Verifica dell’account…' : '';
+    status.textContent = selected ? t('publish.checking') : '';
     if (!selected) return;
     try {
       const result = await invoke<Destinations>('publication_destinations', { path, provider: selected });
       if (request !== revision) return;
       destinations = result;
-      account.textContent = 'Account collegato · ' + result.account;
-      owner.replaceChildren(new Option('Scegli una destinazione', ''), ...options(result.destinations));
-      status.textContent = result.destinations.length ? '' : 'Nessuna destinazione disponibile.';
+      account.textContent = t('publish.account', { account: result.account });
+      owner.replaceChildren(new Option(t('publish.chooseDestination'), ''), ...options(result.destinations));
+      status.textContent = result.destinations.length ? '' : t('publish.noDestination');
     } catch (error) {
       if (request !== revision) return;
-      status.textContent = String(error);
+      status.textContent = errorText(error);
       settingsLink(true);
     } finally {
       if (request === revision) update();
@@ -110,15 +111,15 @@ export function showPublishRepository(path: string) {
     const request = ++revision;
     project.replaceChildren();
     update();
-    status.textContent = owner.value ? 'Caricamento dei progetti…' : '';
+    status.textContent = owner.value ? t('publish.loadingProjects') : '';
     if (!owner.value) return;
     try {
       const projects = await invoke<Destination[]>('publication_projects', { owner: owner.value });
       if (request !== revision) return;
-      project.replaceChildren(new Option('Scegli un progetto', ''), ...options(projects));
-      status.textContent = projects.length ? '' : 'Nessun progetto disponibile nel workspace.';
+      project.replaceChildren(new Option(t('publish.chooseProject'), ''), ...options(projects));
+      status.textContent = projects.length ? '' : t('publish.noProjects');
     } catch (error) {
-      if (request === revision) status.textContent = String(error);
+      if (request === revision) status.textContent = errorText(error);
     } finally {
       if (request === revision) update();
     }
@@ -130,7 +131,7 @@ export function showPublishRepository(path: string) {
     fields.disabled = show;
     back.hidden = !show;
     summary.hidden = !show;
-    submit.textContent = show ? 'Crea e pubblica' : 'Rivedi dati';
+    submit.textContent = show ? t('publish.submit') : t('publish.review');
     status.textContent = '';
     if (show) back.focus();
   }
@@ -151,12 +152,12 @@ export function showPublishRepository(path: string) {
     };
     if (!confirmed) {
       const items = [
-        ['Provider', provider.selectedOptions[0].text], ['Account', destinations.account],
-        ['Destinazione', target], ['Visibilità', visibility.selectedOptions[0].text],
-        ['Branch', draft.branch + ' · ' + draft.sha.slice(0, 8)], ['Remoto origin', url],
+        [t('publish.field.provider'), provider.selectedOptions[0].text], [t('publish.summary.account'), destinations.account],
+        [t('publish.summary.destination'), target], [t('publish.field.visibility'), visibility.selectedOptions[0].text],
+        [t('publish.summary.branch'), draft.branch + ' · ' + draft.sha.slice(0, 8)], [t('publish.summary.remote'), url],
       ];
-      if (bitbucket) items.splice(3, 0, ['Progetto', project.selectedOptions[0].text]);
-      if (draft.description) items.push(['Descrizione', draft.description]);
+      if (bitbucket) items.splice(3, 0, [t('publish.summary.project'), project.selectedOptions[0].text]);
+      if (draft.description) items.push([t('publish.field.description'), draft.description]);
       const list = document.createElement('dl');
       for (const [label, value] of items) {
         const term = document.createElement('dt');
@@ -172,12 +173,12 @@ export function showPublishRepository(path: string) {
     busy = true;
     back.disabled = cancel.disabled = true;
     update();
-    status.textContent = 'Creazione del remoto e pubblicazione…';
+    status.textContent = t('publish.creating');
     try {
       const result = await invoke<Result>('publish_repository', { path, draft });
       done = true;
       back.hidden = submit.hidden = true;
-      status.textContent = result.message + (!result.linked && result.url ? ' ' + result.url : '');
+      status.textContent = backendText(result.message) + (!result.linked && result.url ? ' ' + result.url : '');
       if (result.linked) document.dispatchEvent(new Event('remotes-changed'));
       if (result.pushed) document.dispatchEvent(new CustomEvent('git-operation', { detail: path }));
       if (result.linked && !result.pushed) {
@@ -185,21 +186,21 @@ export function showPublishRepository(path: string) {
         retry.onclick = async () => {
           if (busy) return;
           busy = retry.disabled = cancel.disabled = true;
-          status.textContent = 'Push in corso…';
+          status.textContent = t('publish.pushing');
           try {
             await invoke('retry_publication_push', { path, url: result.url, branch: draft.branch, sha: draft.sha });
             retry.hidden = true;
-            status.textContent = 'Branch ' + draft.branch + ' pubblicato.';
+            status.textContent = t('publish.published', { branch: draft.branch });
             document.dispatchEvent(new CustomEvent('git-operation', { detail: path }));
           } catch (error) {
-            status.textContent = String(error);
+            status.textContent = errorText(error);
           } finally {
             busy = retry.disabled = cancel.disabled = false;
           }
         };
       }
     } catch (error) {
-      status.textContent = String(error);
+      status.textContent = errorText(error);
     } finally {
       busy = false;
       back.disabled = cancel.disabled = false;

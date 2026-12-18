@@ -1,3 +1,5 @@
+import { t } from './i18n';
+
 type Options = {
   /** Side of the panel where the handle sits. */
   edge: 'left' | 'right';
@@ -20,8 +22,8 @@ export function makeResizable(panel: HTMLElement, options: Options) {
   handle.className = 'resize-handle';
   handle.setAttribute('role', 'separator');
   handle.setAttribute('aria-orientation', 'vertical');
-  handle.setAttribute('aria-label', 'Ridimensiona pannello');
-  handle.title = 'Trascina per ridimensionare · doppio clic per ripristinare';
+  handle.setAttribute('aria-label', t('app.resize.label'));
+  handle.title = t('app.resize.title');
   handle.tabIndex = 0;
   if (options.edge === 'right') panel.after(handle);
   else panel.before(handle);

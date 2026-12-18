@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { providerLogo } from './icons';
+import { backendText, errorText, locale, t } from './i18n';
 
 type ProviderKey = 'github' | 'bitbucket' | 'gitlab';
 type Account = { provider: ProviderKey; source: string | null };
@@ -9,7 +10,7 @@ type Listing = { repositories: Entry[]; warning: string | null };
 const names: Record<ProviderKey, string> = { github: 'GitHub', bitbucket: 'Bitbucket', gitlab: 'GitLab' };
 const saved = (key: string) => localStorage.getItem('provider-import:' + key);
 const keep = (key: string, value: string) => localStorage.setItem('provider-import:' + key, value);
-const dates = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric' });
+const dates = new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', year: 'numeric' });
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') {
   const node = document.createElement(tag);
@@ -38,7 +39,7 @@ function field(label: string, ...controls: Node[]) {
 export function showProviderImport<P extends { path: string }>(groups: string[], openSettings: () => void, onImported: (projects: P[], first: string) => void) {
   const dialog = element('dialog', 'prompt-dialog provider-import');
   const body = element('div', 'import-body');
-  dialog.append(element('h2', '', 'Importa da un provider'), body);
+  dialog.append(element('h2', '', t('import.title')), body);
   document.body.append(dialog);
   let busy = false;
   let stop = false;
@@ -50,15 +51,15 @@ export function showProviderImport<P extends { path: string }>(groups: string[],
     if (result) onImported(result.projects, result.first);
   }, { once: true });
   dialog.showModal();
-  body.append(element('p', 'form-text', 'Lettura degli account…'));
+  body.append(element('p', 'form-text', t('account.reading')));
 
   void invoke<{ accounts: Account[] }>('read_accounts').then(({ accounts }) => {
     const connected = accounts.filter(account => account.source).map(account => account.provider);
     if (connected.length) return build(connected);
     const footer = element('div', 'dialog-footer');
-    footer.append(button('Chiudi', () => dialog.close()), button('Apri Impostazioni', () => { dialog.close(); openSettings(); }, 'primary'));
-    body.replaceChildren(element('p', 'form-text', 'Nessun account collegato. Inserisci un token in Impostazioni → Account.'), footer);
-  }).catch(error => body.replaceChildren(element('p', 'branch-error', String(error))));
+    footer.append(button(t('common.close'), () => dialog.close()), button(t('settings.open'), () => { dialog.close(); openSettings(); }, 'primary'));
+    body.replaceChildren(element('p', 'form-text', t('import.noAccount')), footer);
+  }).catch(error => body.replaceChildren(element('p', 'branch-error', errorText(error))));
 
   function build(connected: ProviderKey[]) {
     let entries: Entry[] = [];
@@ -74,15 +75,15 @@ export function showProviderImport<P extends { path: string }>(groups: string[],
     if (previous && connected.includes(previous)) provider.value = previous;
     const search = element('input');
     search.type = 'search';
-    search.placeholder = 'Cerca…';
-    search.setAttribute('aria-label', 'Cerca un repository');
+    search.placeholder = t('import.searchPlaceholder');
+    search.setAttribute('aria-label', t('import.searchLabel'));
     const onlyNew = element('input');
     onlyNew.type = 'checkbox';
     onlyNew.checked = saved('only-new') !== 'false';
     const toggle = element('span', 'switch');
     toggle.append(onlyNew, element('span'));
     const toggleLabel = element('label', 'import-only');
-    toggleLabel.append(toggle, 'Solo non importati');
+    toggleLabel.append(toggle, t('import.onlyNew'));
     const mark = element('span', 'provider');
     const tools = element('div', 'import-tools');
     tools.append(mark, provider, search, toggleLabel);
@@ -92,34 +93,34 @@ export function showProviderImport<P extends { path: string }>(groups: string[],
     const list = element('div', 'import-list');
 
     const destination = element('input');
-    destination.placeholder = 'Percorso assoluto';
+    destination.placeholder = t('import.absolutePath');
     destination.spellcheck = false;
     const message = element('p', 'branch-error');
     message.setAttribute('role', 'alert');
-    const browse = button('Sfoglia…', () => void invoke<string | null>('choose_folder').then(folder => {
+    const browse = button(t('common.browse'), () => void invoke<string | null>('choose_folder', { title: t('common.chooseFolder') }).then(folder => {
       if (folder) { destination.value = folder; update(); }
-    }).catch(error => { message.textContent = String(error); }));
+    }).catch(error => { message.textContent = errorText(error); }));
     const folderRow = element('div', 'folder');
     folderRow.append(destination, browse);
     const group = element('input');
-    group.placeholder = 'Senza gruppo';
+    group.placeholder = t('app.group.none');
     group.setAttribute('list', 'import-groups');
     const options = element('datalist');
     options.id = 'import-groups';
     options.append(...groups.map(name => new Option(name, name)));
     const protocol = element('select');
-    protocol.append(new Option('SSH (la tua chiave)', 'ssh'), new Option('HTTPS (credenziali salvate in Git)', 'https'));
+    protocol.append(new Option(t('import.protocol.ssh'), 'ssh'), new Option(t('import.protocol.https'), 'https'));
     protocol.value = saved('protocol') === 'https' ? 'https' : 'ssh';
     const settings = element('div', 'import-settings');
-    settings.append(field('Cartella di destinazione', folderRow), field('Gruppo', group, options), field('Clona con', protocol));
+    settings.append(field(t('app.remote.destination'), folderRow), field(t('app.dialog.group'), group, options), field(t('app.remote.cloneWith'), protocol));
 
-    const cancel = button('Annulla', () => {
-      if (busy) { stop = true; cancel.disabled = true; cancel.textContent = 'Mi fermo dopo questo…'; }
+    const cancel = button(t('common.cancel'), () => {
+      if (busy) { stop = true; cancel.disabled = true; cancel.textContent = t('import.stopping'); }
       else dialog.close();
     });
-    const confirm = button('Clona e importa', () => void run(), 'primary');
-    const follow = button('Aggiungi come remoti', () => void addRemote());
-    follow.title = 'Registra i repository senza clonarli: pull request, pipeline e release tramite le API del provider.';
+    const confirm = button(t('import.clone'), () => void run(), 'primary');
+    const follow = button(t('import.addRemote'), () => void addRemote());
+    follow.title = t('import.addRemoteHint');
     const footer = element('div', 'dialog-footer');
     footer.append(cancel, follow, confirm);
 
@@ -130,9 +131,9 @@ export function showProviderImport<P extends { path: string }>(groups: string[],
     }
 
     function update() {
-      confirm.textContent = chosen.size ? `Clona e importa ${chosen.size}` : 'Clona e importa';
+      confirm.textContent = chosen.size ? t('import.cloneCount', { count: chosen.size }) : t('import.clone');
       confirm.disabled = busy || !chosen.size || !destination.value.trim();
-      follow.textContent = chosen.size ? `Aggiungi ${chosen.size} come remoti` : 'Aggiungi come remoti';
+      follow.textContent = chosen.size ? t('import.addRemoteCount', { count: chosen.size }) : t('import.addRemote');
       follow.disabled = busy || !chosen.size;
       for (const control of [provider, destination, browse, group, protocol]) control.disabled = busy;
     }
@@ -150,16 +151,16 @@ export function showProviderImport<P extends { path: string }>(groups: string[],
         const outcome = outcomes.get(entry.full_name);
         const date = new Date(entry.updated);
         const detail = element('small', 'import-detail' + (outcome ? ' ' + outcome.kind : ''), outcome?.text ?? [
-          entry.imported ? 'già importato' : '',
-          entry.private ? 'privato' : 'pubblico',
+          entry.imported ? t('import.state.imported') : '',
+          entry.private ? t('import.state.private') : t('import.state.public'),
           Number.isNaN(date.getTime()) ? '' : dates.format(date),
         ].filter(Boolean).join(' · '));
         detail.title = detail.textContent ?? '';
         row.append(box, name, detail);
         return row;
       });
-      const empty = !entries.length ? 'Nessun repository in questo account.'
-        : onlyNew.checked && entries.every(entry => entry.imported) ? 'Sono già tutti importati.' : 'Nessun repository corrisponde.';
+      const empty = !entries.length ? t('import.empty.none')
+        : onlyNew.checked && entries.every(entry => entry.imported) ? t('import.empty.allImported') : t('import.empty.noMatch');
       list.replaceChildren(...(rows.length ? rows : [element('p', 'form-text', empty)]));
     }
 
@@ -175,18 +176,18 @@ export function showProviderImport<P extends { path: string }>(groups: string[],
       outcomes.clear();
       message.textContent = '';
       warning.hidden = true;
-      list.replaceChildren(element('p', 'form-text', `Lettura dei repository da ${names[key]}…`));
+      list.replaceChildren(element('p', 'form-text', t('import.reading', { provider: names[key] })));
       update();
       try {
         const listing = await invoke<Listing>('list_provider_repositories', { provider: key });
         if (current !== request) return;
         entries = listing.repositories;
         warning.hidden = !listing.warning;
-        warning.textContent = listing.warning ?? '';
+        warning.textContent = listing.warning ? backendText(listing.warning) : '';
         draw();
       } catch (error) {
         if (current !== request) return;
-        list.replaceChildren(element('p', 'branch-error', String(error)));
+        list.replaceChildren(element('p', 'branch-error', errorText(error)));
       }
     }
 
@@ -196,15 +197,15 @@ export function showProviderImport<P extends { path: string }>(groups: string[],
       const folder = destination.value.trim();
       busy = true;
       stop = false;
-      cancel.textContent = 'Interrompi';
+      cancel.textContent = t('import.stop');
       keep('folder:' + provider.value, folder);
       keep('protocol', protocol.value);
-      for (const entry of queue) outcomes.set(entry.full_name, { text: 'In attesa', kind: 'busy' });
+      for (const entry of queue) outcomes.set(entry.full_name, { text: t('import.waiting'), kind: 'busy' });
       update();
       let failed = 0;
       for (const entry of queue) {
         if (stop) { outcomes.delete(entry.full_name); continue; }
-        outcomes.set(entry.full_name, { text: 'Clonazione…', kind: 'busy' });
+        outcomes.set(entry.full_name, { text: t('app.remote.cloning'), kind: 'busy' });
         draw();
         try {
           const url = protocol.value === 'https' ? entry.https_url : entry.ssh_url;
@@ -212,16 +213,16 @@ export function showProviderImport<P extends { path: string }>(groups: string[],
           result = { projects, first: result?.first ?? path };
           entry.imported = true;
           chosen.delete(entry.full_name);
-          outcomes.set(entry.full_name, { text: '✓ Importato', kind: 'done' });
+          outcomes.set(entry.full_name, { text: t('import.imported'), kind: 'done' });
         } catch (error) {
           failed++;
-          outcomes.set(entry.full_name, { text: String(error), kind: 'error' });
+          outcomes.set(entry.full_name, { text: errorText(error), kind: 'error' });
         }
       }
       busy = false;
       cancel.disabled = false;
-      cancel.textContent = 'Chiudi';
-      message.textContent = failed ? (failed === 1 ? '1 repository non importato: ' : failed + ' repository non importati: ') + 'il motivo è nella sua riga.' : '';
+      cancel.textContent = t('common.close');
+      message.textContent = failed ? t('import.failed', { count: failed }) : '';
       update();
       draw();
     }
@@ -241,13 +242,13 @@ export function showProviderImport<P extends { path: string }>(groups: string[],
         for (const entry of queue) {
           entry.imported = true;
           chosen.delete(entry.full_name);
-          outcomes.set(entry.full_name, { text: '☁ Aggiunto come remoto', kind: 'done' });
+          outcomes.set(entry.full_name, { text: t('import.addedRemote'), kind: 'done' });
         }
       } catch (error) {
-        message.textContent = String(error);
+        message.textContent = errorText(error);
       }
       busy = false;
-      cancel.textContent = 'Chiudi';
+      cancel.textContent = t('common.close');
       update();
       draw();
     }

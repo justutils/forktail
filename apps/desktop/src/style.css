@@ -522,7 +522,7 @@ button.file-name:hover { text-decoration: underline; text-decoration-color: var(
 
 /* Terminal */
 
-/* CI & rollout */
+/* CI */
 .ci-row { gap: .5rem; padding: .35rem .5rem; border-radius: var(--radius-sm); }
 .ci-row:hover { background: var(--surface-2); }
 .ci-row span { color: var(--text-muted); }

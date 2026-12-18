@@ -1,6 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
 import { backendText, errorText, locale, t } from './i18n';
-import { selectRolloutArtifact } from './rollout';
 import { icon } from './icons';
 import { refreshButton } from './refresh-button';
 import { makeResizable } from './resize';
@@ -1027,7 +1026,6 @@ export function showCollaboration(
       for (const artifact of items) {
         const row = node('div', '', 'ci-artifact');
         row.append(node('strong', artifact.name), node('span', backendText(artifact.status)));
-        row.append(button(t('ci.artifact.simulate'), () => selectRolloutArtifact(artifact.name + ' · ' + run.commit.slice(0, 12))));
         const link = openLink(artifact.web_url);
         if (link) row.append(link);
         artifacts.append(row);

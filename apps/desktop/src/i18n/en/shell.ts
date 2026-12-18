@@ -87,7 +87,7 @@ export const shell: Record<keyof typeof it, string> = {
   'app.views.work': 'Changes and merge',
   'app.views.submodules': 'Submodules',
   'app.views.pulls': 'Pull requests',
-  'app.views.delivery': 'Pipelines and rollout',
+  'app.views.delivery': 'Pipelines',
   'app.views.worktrees': 'Worktrees',
   'app.panel.resize': 'Resize the bottom panel',
   'app.panel.label': 'Bottom panel',

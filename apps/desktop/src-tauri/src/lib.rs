@@ -5,7 +5,6 @@ mod agent_status;
 pub mod ai;
 mod collaboration;
 mod platform;
-mod rollout;
 pub mod history;
 pub mod identity;
 pub mod history_edit;
@@ -1313,7 +1312,6 @@ pub fn run() {
             list_tracked_files,
             demo_ci_commit,
             collaboration_remotes,
-            rollout::demo_rollout,
             collaboration_runs,
             collaboration_pulls,
             collaboration_prepare_pull,

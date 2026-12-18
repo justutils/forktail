@@ -50,44 +50,21 @@ Da questa directory, esegui `bash create-demo-repo.sh` per generare una copia se
 - Il commit di `feature/timeout` entra in conflitto con `main` e con il branch `prova` finché il loro timeout resta a 60 secondi. Usalo per provare l’editor dei conflitti con un merge o un cherry-pick.
 - Il branch locale `feature/squash` contiene due commit consecutivi da accorpare.
 - Lo stash **Appunti della demo** contiene una modifica tracciata e un file non tracciato. Puoi visualizzarlo e applicarlo al worktree selezionato.
-- In **CI e collaborazione**, apri **Build dimostrativa** per consultare il job, il log e l’artefatto `demo-build.zip`. Puoi aprire la stessa pipeline dal commit «Imposta il timeout a 60 secondi» e usare **Simula rollout** dall’artefatto. I dati CI della demo sono locali e predefiniti.
+- In **CI e collaborazione**, apri **Build dimostrativa** per consultare il job, il log e l’artefatto `demo-build.zip`. Puoi aprire la stessa pipeline dal commit «Imposta il timeout a 60 secondi». I dati CI della demo sono locali e predefiniti.
 - Per ripartire dallo scenario iniziale, genera un’altra copia.
-
-### Progressive delivery simulato
-
-Dalla root del progetto, `python3 apps/control-plane/run-desktop-demo.py`
-apre la build standalone con un repository demo già importato e il simulatore
-in ascolto su una porta locale temporanea. Chiudi la finestra e premi Invio per
-riaprire il client sullo stesso rollout. Ctrl+C termina il simulatore.
-
-Per usare un simulatore separato con il profilo abituale, avvia i due processi
-con lo stesso token locale.
-
-```sh
-export PD_ROLLOUT_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
-python3 apps/control-plane/demo.py &
-apps/desktop/src-tauri/target/standalone/progressive-delivery-desktop
-```
-
-Nel pannello **Progressive delivery · simulazione** puoi avviare un rollout di
-staging, metterlo in pausa, riprenderlo o annullarlo. Da un artefatto CI,
-**Simula rollout** compila il campo artefatto. Lo scenario con errori oltre soglia
-ripristina automaticamente il 100% del traffico sulla versione stabile.
-Il simulatore avanza anche a client chiuso e salva stato ed eventi in SQLite.
-Traffico, metriche e staging sono simulati.
 
 ## Build multipiattaforma
 
 Il workflow **Desktop builds** esegue i test del client e produce pacchetti di
-prova per Linux (.deb), macOS (.app in ZIP) e Windows (installer NSIS).
+prova per Linux (.deb e AppImage), macOS (.app in ZIP) e Windows (installer NSIS).
 I pacchetti sono artefatti del workflow. Gli agenti richiedono le rispettive
 CLI nel PATH. Su macOS conviene avviare il client da terminale se il PATH
 della sessione grafica non include la directory di installazione delle CLI.
 
 ## Giro unico di prova su Linux
 
-Avvia il launcher della demo e seleziona **Repository demo**. Le operazioni
-modificano solo la copia temporanea creata dal launcher.
+Genera il repository di prova con `bash create-demo-repo.sh` e importalo. Le
+operazioni modificano solo quella copia.
 
 1. Apri il grafo, seleziona un commit e controlla file e diff. Cambia branch e
    worktree. Apri **Output** per vedere esito e dettagli delle operazioni Git.
@@ -102,6 +79,4 @@ modificano solo la copia temporanea creata dal launcher.
 5. Apri una sessione Codex o Claude Code con la relativa CLI installata.
    Controlla lo stato sulla scheda, sul repository e nel riepilogo attività.
 6. Torna alla vista completa e apri **CI e collaborazione**. Dalla build
-   dimostrativa, consulta il job e il log, poi premi **Simula rollout**
-   sull'artefatto. Avvia lo scenario **Errori oltre soglia** e verifica che
-   la timeline registri il rollback e che il traffico stabile torni al 100%.
+   dimostrativa, consulta il job, il log e l'artefatto.

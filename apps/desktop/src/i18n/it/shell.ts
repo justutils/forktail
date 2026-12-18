@@ -85,7 +85,7 @@ export const shell = {
   'app.views.work': 'Modifiche e merge',
   'app.views.submodules': 'Submodule',
   'app.views.pulls': 'Pull request',
-  'app.views.delivery': 'Pipeline e rollout',
+  'app.views.delivery': 'Pipeline',
   'app.views.worktrees': 'Worktree',
   'app.panel.resize': 'Ridimensiona pannello inferiore',
   'app.panel.label': 'Pannello inferiore',

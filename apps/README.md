@@ -1,4 +1,3 @@
 # Applicazioni
 
-- [Client desktop Linux](desktop/README.md) — repository Git locali, grafo, diff, staging, branch, merge e terminale integrato.
-- Il control plane per progressive delivery è descritto nella [specifica di dashboard e backend](../core-knowledge/architecture/dashboard-and-backend-mvp-spec.md).
+- [Forktail](desktop/README.md): client Git desktop con repository locali, grafo, diff, staging, branch, merge, pull request, pipeline e terminale integrato.

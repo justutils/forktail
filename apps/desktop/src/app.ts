@@ -21,7 +21,6 @@ import { fetchOnOpen } from './fetch-on-open';
 import { moveNear, moveToGroup, sortedByName, withGroupOrder, withGroupsOrder } from './project-order';
 import { showMinimal } from './minimal';
 import { showCollaboration, selectCollaborationView } from './collaboration';
-import { showRollout } from './rollout';
 import { showSubmodules, type Submodule } from './submodules';
 import { decorateIcons, icon, providerLogo } from './icons';
 import { makeResizable } from './resize';
@@ -1055,7 +1054,6 @@ function renderWorkspace(path?: string) {
   showOutput(path);
   showRecovery(byId('recovery'), path, refreshWorkspace);
   showCollaboration(byId('collaboration'), byId('pull-requests'), path, view => showWorkspaceView(view));
-  showRollout(byId('rollout'), path ? worktreeProjects.get(path) ?? path : undefined);
   byId('path').textContent = path ?? '';
   byId('path-actions').replaceChildren(...(path ? folderActions(path) : []));
   byId('workspace-views').hidden = !path;

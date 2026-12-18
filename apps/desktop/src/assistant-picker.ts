@@ -3,6 +3,7 @@ import { icon, type Icon } from './icons';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { onSettingsChange, settings, type AiProviderId } from './settings';
 import { aiProfile, type Level } from './ai-profiles';
+import { t } from './i18n';
 
 export type Assistant = { id: AiProviderId; name: string; path: string | null; cloud: boolean };
 let detected: Promise<Assistant[]> | undefined;
@@ -22,10 +23,10 @@ export async function availableAssistants() {
   return (await detected).filter(assistant => assistant.path && enabled[assistant.id]);
 }
 
-/** Asks before code leaves the computer, when the setting requires it. */
+/** Asks before code leaves the computer, when the setting requires it. `what` is a translated noun phrase naming what is sent. */
 export function confirmCloud(assistant: Assistant, what: string) {
   return !assistant.cloud || !settings().ai.confirmCloud
-    || window.confirm(`${what} verrà inviato a ${assistant.name}: il codice esce dal computer. Procedere?\n\nPuoi disattivare questa domanda nelle Impostazioni.`);
+    || window.confirm(t('assistant.cloud.confirm', { what, assistant: assistant.name }));
 }
 
 type Options = {
@@ -56,7 +57,7 @@ export function assistantButton(options: Options) {
   pick.type = 'button';
   pick.className = 'assistant-pick';
   pick.append(icon('caret'));
-  pick.setAttribute('aria-label', 'Scegli l’assistente');
+  pick.setAttribute('aria-label', t('assistant.pick.label'));
   group.append(main, pick);
   let assistants: Assistant[] = [];
   let chosen: Assistant | undefined;
@@ -75,14 +76,16 @@ export function assistantButton(options: Options) {
       mark.append(spark);
     }
     main.replaceChildren(mark);
-    if (options.label) main.append(chosen ? options.label(chosen) : options.label({ id: 'claude', name: 'un agente', path: null, cloud: true }));
+    if (options.label) main.append(chosen ? options.label(chosen) : options.label({ id: 'claude', name: t('assistant.fallbackName'), path: null, cloud: true }));
     // Model and effort are listed only in the menu, to keep the button short.
     const profile = chosen ? aiProfile(chosen.id, options.level) : undefined;
     main.title = chosen
-      ? (options.label ? options.label(chosen) + ' con ' + chosen.name : 'Usa ' + chosen.name) + ' · ' + profile!.label
-      : 'Nessun assistente disponibile: installalo o attivalo nelle Impostazioni';
+      ? (options.label
+        ? t('assistant.button.withLabel', { label: options.label(chosen), name: chosen.name, profile: profile!.label })
+        : t('assistant.button.use', { name: chosen.name, profile: profile!.label }))
+      : t('assistant.none.hint');
     main.setAttribute('aria-label', main.title);
-    pick.title = chosen ? 'Assistente: ' + chosen.name + ' · cambia' : 'Nessun assistente';
+    pick.title = chosen ? t('assistant.pick.title', { name: chosen.name }) : t('assistant.pick.none');
     group.dataset.empty = String(!chosen);
     update();
   }
@@ -108,8 +111,8 @@ export function assistantButton(options: Options) {
       hint: (assistant.id === chosen?.id ? '✓ ' : '') + aiProfile(assistant.id, options.level).label,
       action: () => { localStorage.setItem(key, assistant.id); render(); },
     }));
-    if (!items.length) items.push({ label: 'Nessun assistente disponibile', action: () => {}, disabled: true });
-    items.push({ separator: true }, { label: 'Impostazioni degli assistenti…', icon: 'settings', action: () => document.dispatchEvent(new CustomEvent('open-settings', { detail: 'ai' })) });
+    if (!items.length) items.push({ label: t('assistant.menu.none'), action: () => {}, disabled: true });
+    items.push({ separator: true }, { label: t('assistant.menu.settings'), icon: 'settings', action: () => document.dispatchEvent(new CustomEvent('open-settings', { detail: 'ai' })) });
     showContextMenu(box.left, box.bottom + 4, items);
   };
 

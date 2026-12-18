@@ -1,12 +1,13 @@
 import { icon } from './icons';
+import { t } from './i18n';
 import type { Agent, AgentSession } from './terminal';
 
 const agents: Record<Agent, string> = { codex: 'Codex', claude: 'Claude Code', cursor: 'Cursor' };
 const description = {
-  waiting: 'In attesa di te',
-  working: 'Sta lavorando',
-  ready: 'Pronto',
-  open: 'Sessione aperta',
+  waiting: t('agent.state.waiting'),
+  working: t('agent.state.working'),
+  ready: t('agent.state.ready'),
+  open: t('agent.state.open'),
 };
 
 function sessionButton(session: AgentSession, label: string, open: (session: AgentSession) => void) {
@@ -31,7 +32,9 @@ export function renderAgentBadges(
     const state = matches.some(session => session.status === 'waiting') ? 'waiting'
       : matches.some(session => session.status === 'working') ? 'working'
       : matches.every(session => session.status === 'ready') ? 'ready' : 'open';
-    const label = name + ' · ' + description[state] + (matches.length > 1 ? ' · ' + matches.length + ' sessioni' : '');
+    const label = matches.length > 1
+      ? t('agent.badge.many', { name, state: description[state], count: matches.length })
+      : t('agent.badge.title', { name, state: description[state] });
     const indicator = matches.length === 1
       ? sessionButton(matches[0], name, open)
       : document.createElement('summary');
@@ -49,7 +52,7 @@ export function renderAgentBadges(
     details.className = 'agent-session-menu';
     const list = document.createElement('div');
     for (const session of matches) {
-      list.append(sessionButton(session, worktreeName(session.worktree) + ' · ' + description[session.status ?? 'open'], open));
+      list.append(sessionButton(session, t('agent.session.item', { worktree: worktreeName(session.worktree), state: description[session.status ?? 'open'] }), open));
     }
     details.append(indicator, list);
     container.append(details);
@@ -70,7 +73,7 @@ export function renderAgentAttention(
   details.className = 'dropdown';
   details.open = expanded;
   const summary = document.createElement('summary');
-  summary.textContent = waiting.length === 1 ? '1 sessione agente in attesa' : waiting.length + ' sessioni agente in attesa';
+  summary.textContent = t('agent.attention', { count: waiting.length });
   details.append(summary);
   for (const session of waiting) {
     details.append(sessionButton(session, agents[session.agent] + ' · ' + worktreeName(session.worktree), open));

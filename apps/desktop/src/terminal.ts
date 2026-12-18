@@ -3,6 +3,7 @@ import { icon } from './icons';
 import { closePanel, onPanelChange, panelOpen, panelView, showPanel } from './bottom-panel';
 import { terminalFontFamily, onSettingsChange, settings } from './settings';
 import { availableAssistants } from './assistant-picker';
+import { errorText, t } from './i18n';
 import type { Terminal } from '@xterm/xterm';
 
 let terminalLibrary: Promise<typeof import('@xterm/xterm')> | undefined;
@@ -18,15 +19,15 @@ function loadTerminal() {
   return terminalLibrary;
 }
 
-const labels = { shell: 'Terminale', codex: 'Codex', claude: 'Claude Code', cursor: 'Cursor' };
+const labels = { shell: t('terminal.shell'), codex: 'Codex', claude: 'Claude Code', cursor: 'Cursor' };
 type Program = keyof typeof labels;
 export type Agent = Exclude<Program, 'shell'>;
 export type AgentStatus = 'ready' | 'working' | 'waiting';
 export type AgentSession = { worktree: string; agent: Agent; status?: AgentStatus };
 const statusLabels: Record<AgentStatus, string> = {
-  ready: 'Pronto',
-  working: 'Sta lavorando',
-  waiting: 'In attesa di te',
+  ready: t('agent.state.ready'),
+  working: t('agent.state.working'),
+  waiting: t('agent.state.waiting'),
 };
 type Session = {
   id: string;
@@ -173,14 +174,14 @@ export function showTerminal(host: HTMLElement, path?: string) {
   close.type = 'button';
   close.className = 'icon-button';
   close.append(icon('remove'));
-  close.title = 'Chiudi sessione';
-  close.setAttribute('aria-label', 'Chiudi sessione');
+  close.title = t('terminal.close');
+  close.setAttribute('aria-label', t('terminal.close'));
   const error = document.createElement('span');
   error.className = 'panel-error';
   error.setAttribute('role', 'alert');
   controls.append(...tabs.map(tab => tab.button));
   extra.append(error, close);
-  const warn = (reason: unknown) => { error.textContent = String(reason); };
+  const warn = (reason: unknown) => { error.textContent = errorText(reason); };
 
   function update() {
     const program = shown.get(worktree);
@@ -190,17 +191,18 @@ export function showTerminal(host: HTMLElement, path?: string) {
       const label = labels[tab.program];
       const selected = program === tab.program && !!session;
       const status = session?.status;
-      const state = session?.ended ? 'Terminata' : status ? statusLabels[status] : null;
+      const state = session?.ended ? t('terminal.ended') : status ? statusLabels[status] : null;
       const live = !!session && !session.ended;
       tab.button.replaceChildren(icon(tab.program === 'shell' ? 'terminal' : tab.program), label);
       // Visible state next to the name: a dot, plus words when the agent waits for you.
       if (live && tab.program !== 'shell') {
         const badge = document.createElement('span');
         badge.className = 'panel-tab-status';
-        if (status === 'waiting') badge.textContent = 'in attesa';
+        if (status === 'waiting') badge.textContent = t('terminal.waitingBadge');
         tab.button.append(badge);
       }
-      tab.button.title = !session ? 'Apri ' + label : (live ? 'Sessione attiva · ' : '') + label + (state ? ' · ' + state : '');
+      tab.button.title = !session ? t('terminal.tab.open', { label })
+        : t(live ? (state ? 'terminal.tab.titleLiveState' : 'terminal.tab.titleLive') : (state ? 'terminal.tab.titleState' : 'terminal.tab.title'), { label, state: state ?? '' });
       tab.button.classList.toggle('idle', !session);
       tab.button.dataset.session = !session ? 'none' : live ? 'live' : 'ended';
       if (tab.program !== 'shell' && live) {
@@ -265,7 +267,7 @@ export function showTerminal(host: HTMLElement, path?: string) {
         live.ended = true;
         if (program !== 'shell') announceAgents();
         terminal.options.disableStdin = true;
-        terminal.writeln('\r\nSessione terminata.');
+        terminal.writeln('\r\n' + t('terminal.sessionEnded'));
         if (currentPath === worktree) refresh();
         void live.opening.then(() => invoke('close_terminal', { id })).catch(() => {});
       } else {

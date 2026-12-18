@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { statusFromLabel, syncSheet } from './sync-sheet';
 import { icon } from './icons';
+import { backendText, currentLanguage, errorText, t } from './i18n';
+import { decodeMessage } from './i18n/core.ts';
 
 type Project = { path: string; name: string };
 type File = { path: string; status: string };
@@ -60,17 +62,18 @@ function modal(title: string) {
 
 function explain(title: string, reason: unknown) {
   const dialog = modal(title);
-  const raw = String(reason);
-  const firstLine = raw.split('\n')[0];
-  const plain = /^(Ci sono modifiche|Il branch|Completa|Non ho potuto|Invio non riuscito|I file sono cambiati)/.test(firstLine)
-    ? firstLine : 'L’operazione si è fermata. Puoi consultare il dettaglio o riprovare dalla vista completa.';
+  const raw = errorText(reason);
+  // A message the backend wrote itself (coded) is readable as it is; anything else is git's own output.
+  const coded = decodeMessage(reason instanceof Error ? reason.message : String(reason)) !== null;
+  const plain = coded ? raw.split('\n')[0] : t('minimal.explain.generic');
   const details = element('details');
-  details.append(element('summary', 'Dettaglio tecnico'), element('pre', raw));
-  dialog.append(element('p', plain), details, button('Chiudi', () => dialog.close()));
+  details.append(element('summary', t('minimal.explain.details')), element('pre', raw));
+  dialog.append(element('p', plain), details, button(t('minimal.close'), () => dialog.close()));
   dialog.showModal();
 }
 
-const defaultMessage = 'Sync {data} {ora}';
+// The template tokens are written in the interface language ({data} {ora} in Italian) but are understood in either.
+const defaultMessage = t('minimal.defaultMessage', currentLanguage() === 'it' ? { date: '{data}', time: '{ora}' } : { date: '{date}', time: '{time}' });
 const messageKey = 'minimal-commit-template';
 
 function initialMessage() {
@@ -78,7 +81,8 @@ function initialMessage() {
   const pad = (number: number) => String(number).padStart(2, '0');
   const day = date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
   const time = pad(date.getHours()) + ':' + pad(date.getMinutes());
-  return (localStorage.getItem(messageKey) ?? defaultMessage).replace(/\{data\}/g, day).replace(/\{ora\}/g, time);
+  // The tokens are accepted in either language, whichever one the saved template was written in.
+  return (localStorage.getItem(messageKey) ?? defaultMessage).replace(/\{(data|date)\}/g, day).replace(/\{(ora|time)\}/g, time);
 }
 
 export function showMinimal(host: HTMLElement, projects: Project[], actions: Actions) {
@@ -88,22 +92,22 @@ export function showMinimal(host: HTMLElement, projects: Project[], actions: Act
   const menu = element('details');
   menu.className = 'minimal-menu';
   const trigger = element('summary', '☰');
-  trigger.setAttribute('aria-label', 'Menu');
+  trigger.setAttribute('aria-label', t('minimal.menu.label'));
   const menuItems = element('div');
   const choose = (name: string, callback: () => void) => button(name, () => {
     menu.open = false;
     callback();
   });
-  menuItems.append(choose('Clona da URL…', actions.clone), choose('Importa repository…', actions.import),
-    choose('Opzioni', showOptions), choose('Passa alla vista completa', actions.full));
+  menuItems.append(choose(t('minimal.menu.clone'), actions.clone), choose(t('minimal.menu.import'), actions.import),
+    choose(t('minimal.menu.options'), showOptions), choose(t('minimal.menu.full'), actions.full));
   menu.append(trigger, menuItems);
-  header.append(menu, element('h1', 'Repository'));
+  header.append(menu, element('h1', t('minimal.title')));
   const list = element('ul');
   const status = element('p');
   status.className = 'minimal-status';
   status.setAttribute('role', 'status');
   host.append(header, list, status);
-  if (!projects.length) list.append(element('li', 'Apri il menu per importare o clonare un repository.'));
+  if (!projects.length) list.append(element('li', t('minimal.empty')));
 
   const gone = actions.missing;
   for (const project of projects) {
@@ -113,7 +117,7 @@ export function showMinimal(host: HTMLElement, projects: Project[], actions: Act
     if (gone.has(project.path)) {
       const mark = element('span');
       mark.className = 'missing-mark';
-      mark.append(icon('alert'), 'Cartella non disponibile');
+      mark.append(icon('alert'), t('minimal.missing'));
       row.append(name, mark);
       list.append(row);
       continue;
@@ -144,10 +148,10 @@ export function showMinimal(host: HTMLElement, projects: Project[], actions: Act
         if (!busy) pull.disabled = !hasRemote;
         const files = snapshot.files.length;
         pullButton.count.textContent = sync.behind ? String(sync.behind) : '';
-        pull.title = sync.behind ? `Pull · ${sync.behind} commit da ricevere` : 'Pull';
+        pull.title = sync.behind ? t('minimal.pull.incoming', { count: sync.behind }) : 'Pull';
         const outgoing = files + sync.ahead;
         pushButton.count.textContent = outgoing ? String(outgoing) : '';
-        push.title = 'Push' + (files ? ` · ${files} file modificati` : '') + (sync.ahead ? ` · ${sync.ahead} commit da inviare` : '');
+        push.title = ['Push', ...(files ? [t('minimal.push.files', { count: files })] : []), ...(sync.ahead ? [t('minimal.push.commits', { count: sync.ahead })] : [])].join(' · ');
       } catch {
         // The row keeps its buttons; errors show up when the user acts.
       }
@@ -157,13 +161,13 @@ export function showMinimal(host: HTMLElement, projects: Project[], actions: Act
       if (busy) return;
       busy = true;
       pull.disabled = push.disabled = true;
-      status.textContent = 'Ricezione modifiche…';
+      status.textContent = t('minimal.pull.running');
       try {
         await invoke('minimal_pull', { path: project.path });
-        status.textContent = project.name + ' · Repository aggiornato.';
+        status.textContent = t('minimal.pull.done', { name: project.name });
       } catch (error) {
-        status.textContent = project.name + ' · Pull non riuscito.';
-        explain('Pull non riuscito', error);
+        status.textContent = t('minimal.pull.failedStatus', { name: project.name });
+        explain(t('minimal.pull.failedTitle'), error);
       } finally {
         busy = false;
         push.disabled = false;
@@ -183,7 +187,7 @@ export function showMinimal(host: HTMLElement, projects: Project[], actions: Act
         pull.disabled = !hasRemote;
         pushDialog(project, snapshot, message => { status.textContent = project.name + ' · ' + message; void refresh(); });
       } catch (error) {
-        explain('Impossibile aprire Push', error);
+        explain(t('minimal.push.openFailed'), error);
       } finally {
         push.disabled = false;
         busy = false;
@@ -192,32 +196,32 @@ export function showMinimal(host: HTMLElement, projects: Project[], actions: Act
   }
 
   function showOptions() {
-    const dialog = modal('Opzioni');
+    const dialog = modal(t('minimal.options.title'));
     const selection = element('select');
-    selection.setAttribute('aria-label', 'Repository');
+    selection.setAttribute('aria-label', t('minimal.options.repository'));
     for (const project of projects) selection.append(new Option(project.name, project.path));
-    const name = field('Nome nei commit');
-    const email = field('Email nei commit', '', 'email');
-    const template = field('Messaggio predefinito', localStorage.getItem(messageKey) ?? defaultMessage);
+    const name = field(t('minimal.options.name'));
+    const email = field(t('minimal.options.email'), '', 'email');
+    const template = field(t('minimal.options.template'), localStorage.getItem(messageKey) ?? defaultMessage);
     const message = element('p');
-    const save = button('Salva', () => void (async () => {
+    const save = button(t('minimal.options.save'), () => void (async () => {
       try {
         if (name.input.value || email.input.value) {
           await invoke('minimal_identity', { path: selection.value, name: name.input.value, email: email.input.value });
         }
         localStorage.setItem(messageKey, template.input.value.trim() || defaultMessage);
         dialog.close();
-      } catch (error) { message.textContent = String(error); }
+      } catch (error) { message.textContent = errorText(error); }
     })());
-    const remove = button('Rimuovi dall’elenco…', () => void (async () => {
-      if (!selection.value || !window.confirm('Rimuovere il repository dall’elenco? I suoi file resteranno sul disco.')) return;
+    const remove = button(t('minimal.options.remove'), () => void (async () => {
+      if (!selection.value || !window.confirm(t('minimal.options.removeConfirm'))) return;
       try {
         await actions.remove(selection.value);
         dialog.close();
-      } catch (error) { message.textContent = String(error); }
+      } catch (error) { message.textContent = errorText(error); }
     })());
     selection.disabled = name.input.disabled = email.input.disabled = remove.disabled = !projects.length;
-    dialog.append(selection, name.row, email.row, template.row, message, remove, button('Chiudi', () => dialog.close()), save);
+    dialog.append(selection, name.row, email.row, template.row, message, remove, button(t('minimal.close'), () => dialog.close()), save);
     dialog.showModal();
   }
 }
@@ -226,19 +230,19 @@ function pushDialog(project: Project, snapshot: Summary, report: (message: strin
   const sheet = syncSheet({
     kind: 'push',
     title: 'Push · ' + project.name,
-    subtitle: snapshot.remote ? 'Salva le modifiche e inviale al remoto.' : 'Salva le modifiche su questo computer.',
-    listTitle: 'File cambiati',
+    subtitle: snapshot.remote ? t('minimal.push.subtitle.remote') : t('minimal.push.subtitle.local'),
+    listTitle: t('minimal.push.listTitle'),
     files: snapshot.files.map(file => ({ path: file.path, status: statusFromLabel(file.status) })),
-    empty: snapshot.outgoing ? 'Nessun file cambiato. Verranno inviati i commit già salvati.' : 'Nessuna modifica da inviare.',
+    empty: snapshot.outgoing ? t('minimal.push.empty.outgoing') : t('minimal.push.empty.none'),
     selectable: true,
     collapsed: true,
-    confirmLabel: 'Conferma',
+    confirmLabel: t('minimal.push.confirm'),
   });
-  const message = field('Messaggio', initialMessage());
-  const name = field('Nome nei commit');
-  const email = field('Email nei commit', '', 'email');
+  const message = field(t('minimal.push.message'), initialMessage());
+  const name = field(t('minimal.options.name'));
+  const email = field(t('minimal.options.email'), '', 'email');
   sheet.body.append(message.row, name.row, email.row);
-  if (!snapshot.remote && (snapshot.files.length || snapshot.outgoing)) sheet.note.textContent = 'Il commit verrà salvato solo su questo computer.';
+  if (!snapshot.remote && (snapshot.files.length || snapshot.outgoing)) sheet.note.textContent = t('minimal.push.localNote');
   let saving = false;
   function update() {
     const count = sheet.selected().length;
@@ -261,14 +265,14 @@ function pushDialog(project: Project, snapshot: Summary, report: (message: strin
         snapshot.identity = true;
       }
       const result = await invoke<string>('minimal_push', { path: project.path, selected: files, message: message.input.value });
-      report(result);
+      report(backendText(result));
       sheet.setBusy(false);
       sheet.dialog.close();
     } catch (error) {
-      report('Push non riuscito.');
+      report(t('minimal.push.failedStatus'));
       sheet.setBusy(false);
       sheet.dialog.close();
-      explain('Push non riuscito', error);
+      explain(t('minimal.push.failedTitle'), error);
     } finally {
       saving = false;
       update();

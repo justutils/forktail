@@ -1,6 +1,7 @@
 // App preferences: stored locally, applied live through CSS variables.
 
 import { gitDefaults, type GitSettings } from './git-options';
+import type { LanguagePreference } from './i18n/core.ts';
 
 export type Theme = 'dark' | 'light' | 'system';
 export type Accent = 'green' | 'blue' | 'purple' | 'orange';
@@ -8,6 +9,8 @@ export type Density = 'compact' | 'normal' | 'comfortable';
 export type AiProviderId = 'claude' | 'codex' | 'cursor' | 'ollama';
 
 export type Settings = {
+  /** Interface language; `system` follows the computer's, English when that is not supported. */
+  language: LanguagePreference;
   theme: Theme;
   accent: Accent;
   density: Density;
@@ -35,6 +38,7 @@ export type Settings = {
 };
 
 export const defaults: Settings = {
+  language: 'system',
   theme: 'dark',
   accent: 'green',
   density: 'normal',

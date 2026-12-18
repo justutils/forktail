@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { icon, type Icon } from './icons';
+import { languages, t, type LanguagePreference } from './i18n';
 import type { PullStrategy } from './git-options';
 import { accountSection } from './account-settings';
 import {
@@ -156,6 +157,14 @@ export function openSettings(initial: Section = 'appearance') {
     const rows: Node[] = [];
     if (section === 'appearance') {
       rows.push(
+        row(t('settings.language.label'), t('settings.language.hint'), segmented<LanguagePreference>([
+          { value: 'system', label: t('settings.language.system'), icon: 'monitor' },
+          ...languages.map(language => ({ value: language.code, label: language.name })),
+        ], current.language, value => {
+          if (value === current.language) return;
+          updateSettings(draft => { draft.language = value; });
+          location.reload();
+        })),
         row('Tema', 'Automatico segue l’impostazione del sistema.', segmented<Theme>([
           { value: 'dark', label: 'Scuro', icon: 'moon' }, { value: 'light', label: 'Chiaro', icon: 'sun' }, { value: 'system', label: 'Automatico', icon: 'monitor' },
         ], current.theme, value => set(draft => { draft.theme = value; }))),

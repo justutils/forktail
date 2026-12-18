@@ -27,12 +27,14 @@ import { decorateIcons, icon, providerLogo } from './icons';
 import { makeResizable } from './resize';
 import { setupPanel, showPanel } from './bottom-panel';
 import { setupDropdowns } from './dropdowns';
+import { applyDocument } from './i18n';
 import { applySettings, onSettingsChange, rowHeight, settings } from './settings';
 import { openSettings } from './settings-view';
 import { setRowHeight } from './graph-lanes';
 import './style.css';
 
 applySettings();
+applyDocument();
 setupDropdowns();
 setRowHeight(rowHeight());
 decorateIcons();

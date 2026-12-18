@@ -1,3 +1,4 @@
+use crate::i18n::message;
 use serde::Serialize;
 use std::{
     collections::{BTreeSet, HashSet},
@@ -70,7 +71,7 @@ pub fn add_remote_projects(store: &Path, urls: Vec<String>, group: &str) -> Resu
     let mut projects = list_projects(store)?;
     for url in urls {
         let (path, repo) = crate::collaboration::remote_path(&url)
-            .ok_or_else(|| format!("Indirizzo non valido: {url}"))?;
+            .ok_or_else(|| message("url_invalid").param("url", &url))?;
         let known = projects
             .iter()
             .any(|project| project.path.to_string_lossy().eq_ignore_ascii_case(&path.to_string_lossy()));
@@ -107,7 +108,7 @@ fn project(path: &Path, group: &str) -> Result<Project, String> {
             .map(|result| result.status.success() && result.stdout == b"true\n")
             .unwrap_or(false);
     if !valid {
-        return Err(format!("Repository Git non valido: {}", path.display()));
+        return Err(message("git_repository_invalid").param("path", path.display()).into());
     }
     let provider = detect_provider(&path);
     let name = path.file_name().map_or_else(
@@ -182,10 +183,10 @@ pub fn relocate_project(store: &Path, from: &Path, to: &Path) -> Result<(Vec<Pro
     let index = projects
         .iter()
         .position(|project| project.path == from)
-        .ok_or("Progetto non trovato")?;
+        .ok_or(message("project_not_found"))?;
     let found = project(to, &projects[index].group)?;
     if projects.iter().enumerate().any(|(other, project)| other != index && project.path == found.path) {
-        return Err("Quella cartella è già nell'elenco.".into());
+        return Err(message("folder_already_listed").into());
     }
     let path = found.path.clone();
     projects[index] = found;
@@ -198,7 +199,7 @@ pub fn move_project(store: &Path, path: &Path, group: &str) -> Result<Vec<Projec
     let project = projects
         .iter_mut()
         .find(|project| project.path == path)
-        .ok_or("Progetto non trovato")?;
+        .ok_or(message("project_not_found"))?;
     project.group = group.trim().into();
     persist(store, &projects)?;
     Ok(projects)
@@ -208,7 +209,7 @@ pub fn move_project(store: &Path, path: &Path, group: &str) -> Result<Vec<Projec
 pub fn reorder_projects(store: &Path, order: &[PathBuf]) -> Result<Vec<Project>, String> {
     let projects = list_projects(store)?;
     if order.len() != projects.len() {
-        return Err("L'ordine non corrisponde ai progetti registrati.".into());
+        return Err(message("project_order_mismatch").into());
     }
     let mut remaining = projects;
     let mut sorted = Vec::with_capacity(order.len());
@@ -216,7 +217,7 @@ pub fn reorder_projects(store: &Path, order: &[PathBuf]) -> Result<Vec<Project>,
         let index = remaining
             .iter()
             .position(|project| &project.path == path)
-            .ok_or("L'ordine contiene un progetto sconosciuto o ripetuto.")?;
+            .ok_or(message("project_order_unknown"))?;
         sorted.push(remaining.remove(index));
     }
     persist(store, &sorted)?;
@@ -224,7 +225,7 @@ pub fn reorder_projects(store: &Path, order: &[PathBuf]) -> Result<Vec<Project>,
 }
 
 fn persist(store: &Path, projects: &[Project]) -> Result<(), String> {
-    let parent = store.parent().ok_or("Percorso del registro non valido")?;
+    let parent = store.parent().ok_or(message("registry_path_invalid"))?;
     fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     let temporary = store.with_extension("tmp");
     let data = serde_json::to_vec_pretty(projects).map_err(|error| error.to_string())?;
@@ -234,24 +235,24 @@ fn persist(store: &Path, projects: &[Project]) -> Result<(), String> {
 
 pub fn initialize(destination: &Path) -> Result<PathBuf, String> {
     if !destination.is_absolute() {
-        return Err("Indica un percorso assoluto.".into());
+        return Err(message("absolute_path").into());
     }
     let probe = if destination.exists() {
         destination
     } else {
         destination
             .parent()
-            .ok_or("Cartella di destinazione non valida.")?
+            .ok_or(message("destination_folder_invalid"))?
     };
     if !probe.is_dir() {
-        return Err("La cartella o il suo percorso padre non esistono.".into());
+        return Err(message("folder_or_parent_missing").into());
     }
     if destination.join(".git").exists()
         || crate::history::run_git(probe, &["rev-parse", "--git-dir"]).is_ok()
     {
-        return Err("Scegli una cartella esterna a un repository Git esistente.".into());
+        return Err(message("folder_outside_repository").into());
     }
-    let target = destination.to_str().ok_or("Percorso non valido.")?;
+    let target = destination.to_str().ok_or(message("path_invalid"))?;
     crate::history::run_git_write(probe, &["init", "-b", "main", "--", target])?;
     crate::paths::canonical(destination)
 }

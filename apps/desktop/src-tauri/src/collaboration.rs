@@ -1,3 +1,4 @@
+use crate::i18n::message;
 use crate::history::{run_git, run_git_write};
 use serde::Serialize;
 use serde_json::Value;
@@ -191,10 +192,10 @@ impl Repository {
         }
         let auth = crate::accounts::resolve(self.provider);
         if (method != "GET" || payload.is_some()) && auth.is_none() {
-            return Err("Serve un account con permessi di scrittura: collegalo in Impostazioni → Account.".into());
+            return Err(message("write_account_needed").into());
         }
         if self.provider == Provider::Bitbucket && auth.is_none() {
-            return Err("Collega l’account Bitbucket in Impostazioni → Account.".into());
+            return Err(message("bitbucket_link_account").into());
         }
         if auth.is_some() {
             command.args(["--config", "-"]);
@@ -209,12 +210,12 @@ impl Repository {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|error| format!("Impossibile avviare curl: {error}"))?;
+            .map_err(|error| message("curl_start_failed").param("error", error))?;
         if let Some(credential) = auth {
             let mut stdin = child
                 .stdin
                 .take()
-                .ok_or("Configurazione HTTP non disponibile.")?;
+                .ok_or(message("http_config_unavailable"))?;
             if let Err(error) = writeln!(stdin, "{}", credential.curl_config()) {
                 drop(stdin);
                 let _ = child.wait();
@@ -233,10 +234,7 @@ impl Repository {
                 }
             }
             let reason = String::from_utf8_lossy(&output.stderr);
-            return Err(format!(
-                "Risposta del provider non disponibile. {}",
-                reason.trim()
-            ));
+            return Err(message("provider_response_unavailable").detail(reason.trim()).into());
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
@@ -247,12 +245,12 @@ impl Repository {
 
     fn json_url(&self, url: &Url) -> Result<Value, String> {
         serde_json::from_str(&self.request_url("GET", url, false, "application/json", None)?)
-            .map_err(|_| "Risposta del provider non valida.".into())
+            .map_err(|_| message("provider_response_invalid").into())
     }
 
     fn collection_cursor(&self, endpoint: &[&str], value: &str) -> Result<Url, String> {
-        let invalid = "Pagina successiva del provider non valida.";
-        let next = Url::parse(value).map_err(|_| invalid)?;
+        let invalid = || message("provider_next_page_invalid");
+        let next = Url::parse(value).map_err(|_| invalid())?;
         let expected = self.api(endpoint, &[]);
         if next.origin() != expected.origin()
             || next.path() != expected.path()
@@ -260,7 +258,7 @@ impl Repository {
             || next.password().is_some()
             || next.fragment().is_some()
         {
-            return Err(invalid.into());
+            return Err(invalid().into());
         }
         Ok(next)
     }
@@ -352,7 +350,7 @@ pub fn repository(path: &Path, name: &str) -> Result<Repository, String> {
     run_git(path, &["remote", "get-url", "--", name])
         .ok()
         .and_then(|url| Repository::parse(name, &url))
-        .ok_or("Remoto GitHub, Bitbucket Cloud o GitLab.com non disponibile.".into())
+        .ok_or(message("provider_remote_unavailable").into())
 }
 
 #[derive(Serialize, Default)]
@@ -401,7 +399,7 @@ fn items(value: &Value, key: &str, map: impl Fn(&Value) -> Item) -> Result<Vec<I
     } else {
         value.get(key).and_then(Value::as_array)
     }
-    .ok_or("Elenco del provider non disponibile.")?;
+    .ok_or(message("provider_list_unavailable"))?;
     Ok(rows
         .iter()
         .map(map)
@@ -590,7 +588,7 @@ pub fn pull_requests(repo: &Repository) -> Result<Vec<Item>, String> {
     if values.is_empty() {
         Ok(data
             .as_array()
-            .ok_or("Elenco delle PR non disponibile.")?
+            .ok_or(message("pull_list_unavailable"))?
             .iter()
             .map(map)
             .collect())
@@ -624,7 +622,7 @@ pub struct PullPage {
 fn pull_id(id: &str) -> Result<(), String> {
     (id.bytes().all(|byte| byte.is_ascii_digit()) && id.parse::<u64>().is_ok_and(|id| id > 0))
         .then_some(())
-        .ok_or("Numero di pull request non valido.".into())
+        .ok_or(message("pull_number_invalid").into())
 }
 
 pub fn pull_details(
@@ -638,12 +636,12 @@ pub fn pull_details(
 ) -> Result<PullPage, String> {
     pull_id(id)?;
     if !(1..=100).contains(&page) {
-        return Err("Pagina non valida.".into());
+        return Err(message("page_invalid").into());
     }
     if let Some(sha) = commit {
         crate::history::check_sha(sha)?;
         if section != "files" {
-            return Err("Il filtro commit è disponibile per i file.".into());
+            return Err(message("commit_filter_files_only").into());
         }
     }
     let page_number = page.to_string();
@@ -655,7 +653,7 @@ pub fn pull_details(
                 return github_pull_checks(repo, sha, &query, page);
             }
             if !matches!(section, "commits" | "files") {
-                return Err("Sezione della pull request non valida.".into());
+                return Err(message("section_pull_request_invalid").into());
             }
             let data = if let Some(sha) = commit {
                 repo.json(&["commits", sha], &query)
@@ -668,7 +666,7 @@ pub fn pull_details(
             } else {
                 data.as_array()
             }
-            .ok_or("Risposta della pull request non valida.")?;
+            .ok_or(message("pull_request_response_invalid"))?;
             Ok(PullPage {
                 rows: rows
                     .iter()
@@ -684,7 +682,7 @@ pub fn pull_details(
                 "commits" => "commits",
                 "files" => "diffstat",
                 "checks" => "statuses",
-                _ => return Err("Sezione della pull request non valida.".into()),
+                _ => return Err(message("section_pull_request_invalid").into()),
             };
             let source = commit.map(|_| pull_source(repo, id)).transpose()?;
             let repo = source.as_ref().unwrap_or(repo);
@@ -705,11 +703,11 @@ pub fn pull_details(
                 )?
             };
             let data: Value = serde_json::from_str(&body)
-                .map_err(|_| "Risposta della pull request non valida.")?;
+                .map_err(|_| message("pull_request_response_invalid"))?;
             let rows = data
                 .get("values")
                 .and_then(Value::as_array)
-                .ok_or("Elenco della pull request non disponibile.")?;
+                .ok_or(message("pull_item_list_unavailable"))?;
             let next = data
                 .get("next")
                 .and_then(Value::as_str)
@@ -741,7 +739,7 @@ fn github_pull_checks(
         return Err(checks.unwrap_err());
     }
     let warning = (checks.is_err() || statuses.is_err())
-        .then(|| "Alcuni check non sono accessibili con le credenziali correnti.".to_owned());
+        .then(|| message("checks_partial_access").into());
     let mut rows = Vec::new();
     let mut more = false;
     for (result, key) in [(checks, "check_runs"), (statuses, "statuses")] {
@@ -749,7 +747,7 @@ fn github_pull_checks(
         let entries = data
             .get(key)
             .and_then(Value::as_array)
-            .ok_or("Elenco dei check non disponibile.")?;
+            .ok_or(message("checks_list_unavailable"))?;
         more |= data
             .pointer("/total_count")
             .and_then(Value::as_u64)
@@ -781,11 +779,11 @@ fn bitbucket_pull_next(
     endpoint: &str,
     value: &str,
 ) -> Result<Url, String> {
-    let invalid = "Pagina successiva della pull request non valida.";
-    let candidate = Url::parse(value).map_err(|_| invalid)?;
+    let invalid = || message("pull_next_page_invalid");
+    let candidate = Url::parse(value).map_err(|_| invalid())?;
     let base = repo.api(&[], &[]);
     let prefix = format!("{}/", base.path());
-    let suffix = candidate.path().strip_prefix(&prefix).ok_or(invalid)?;
+    let suffix = candidate.path().strip_prefix(&prefix).ok_or_else(invalid)?;
     let original = format!("pullrequests/{id}/{endpoint}");
     let diffstat = suffix
         .strip_prefix("diffstat/")
@@ -796,7 +794,7 @@ fn bitbucket_pull_next(
         || candidate.fragment().is_some()
         || (suffix != original && !(endpoint == "diffstat" && diffstat))
     {
-        return Err(invalid.into());
+        return Err(invalid().into());
     }
     Ok(candidate)
 }
@@ -868,12 +866,12 @@ fn pull_source(repo: &Repository, id: &str) -> Result<Repository, String> {
             "pullrequests",
             "/source/repository/full_name",
         ),
-        Provider::GitLab => return Err("Provider della pull request non disponibile.".into()),
+        Provider::GitLab => return Err(message("pull_provider_unavailable").into()),
     };
     let data = repo.json(&[endpoint, id], &[])?;
     let source = string(&data, key);
     Repository::parse(&repo.remote, &format!("https://{host}/{source}"))
-        .ok_or("Repository sorgente della pull request non disponibile.".into())
+        .ok_or(message("pull_source_repo_unavailable").into())
 }
 
 pub fn pull_diff(repo: &Repository, id: &str, commit: Option<&str>) -> Result<String, String> {
@@ -888,7 +886,7 @@ pub fn pull_diff(repo: &Repository, id: &str, commit: Option<&str>) -> Result<St
         );
     }
     if repo.provider != Provider::Bitbucket {
-        return Err("Il provider restituisce il diff insieme all’elenco dei file.".into());
+        return Err(message("provider_diff_with_files").into());
     }
     if let Some(sha) = commit {
         crate::history::check_sha(sha)?;
@@ -938,12 +936,12 @@ fn pull_draft(
     let source = match source {
         Some(name) => {
             if !valid_branch(name) {
-                return Err("Nome del branch sorgente non valido.".into());
+                return Err(message("pull_source_branch_name_invalid").into());
             }
             name.to_owned()
         }
         None => run_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
-            .map_err(|_| "Apri un branch locale prima di creare una pull request.")?
+            .map_err(|_| message("pull_open_local_branch"))?
             .trim()
             .to_owned(),
     };
@@ -1001,7 +999,7 @@ fn assemble_pull_draft(
     // a branch that only exists on the remote is used as it is on the server.
     let sha = local
         .or_else(|| remote_sha.clone())
-        .ok_or("Il branch sorgente non esiste: crea almeno un commit sul branch.")?;
+        .ok_or(message("pull_source_branch_missing"))?;
     let published = remote_sha.as_deref() == Some(sha.as_str());
     // The commit may not be downloaded yet for a branch seen only on the remote.
     let title = run_git(path, &["log", "-1", "--format=%s", &sha])
@@ -1034,30 +1032,30 @@ pub struct CreatePull {
 pub fn create_pull(path: &Path, remote: &str, draft: CreatePull) -> Result<String, String> {
     let title = draft.title.trim();
     if title.is_empty() || title.chars().count() > 250 || draft.description.len() > 65_536 {
-        return Err("Controlla titolo e descrizione della pull request.".into());
+        return Err(message("pull_check_title_description").into());
     }
     let repo = repository(path, remote)?;
     if repo.provider != draft.provider || draft.repository != format!("{}/{}", repo.owner, repo.name) {
-        return Err("Il repository remoto è cambiato. Riapri il modulo.".into());
+        return Err(message("pull_remote_changed_reopen_form").into());
     }
     if repo.provider == Provider::GitLab {
         gitlab_create::verify(path, &repo, &draft)?;
     } else {
         let current = pull_draft(path, remote, &repo, Some(&draft.source))?;
         if current.source != draft.source || current.sha != draft.sha {
-            return Err("Il branch sorgente è cambiato. Riapri il modulo per aggiornarlo.".into());
+            return Err(message("pull_source_changed_reopen_form").into());
         }
         if !current.published {
-            return Err("Invia il branch corrente al remoto selezionato prima di creare la pull request.".into());
+            return Err(message("pull_push_branch_first").into());
         }
         if !current.branches.contains(&draft.destination) {
-            return Err("Scegli un branch di destinazione presente sul remoto.".into());
+            return Err(message("pull_choose_target_on_remote").into());
         }
     }
 
     let observed = repository(path, remote)?;
     if observed.provider != repo.provider || observed.owner != repo.owner || observed.name != repo.name {
-        return Err("Il repository remoto è cambiato. Riapri il modulo.".into());
+        return Err(message("pull_remote_changed_reopen_form").into());
     }
     let (endpoint, payload, id_key) = match repo.provider {
         Provider::GitHub => (
@@ -1085,10 +1083,10 @@ pub fn create_pull(path: &Path, remote: &str, draft: CreatePull) -> Result<Strin
     let url = repo.api(&[endpoint], &[]);
     let response = repo.request_url("POST", &url, false, "application/json", Some(&payload))?;
     let result: Value = serde_json::from_str(&response)
-        .map_err(|_| "Risposta di creazione non leggibile. Aggiorna l’elenco delle PR.")?;
+        .map_err(|_| message("pull_create_response_unreadable"))?;
     let id = number(&result, id_key);
     pull_id(&id)
-        .map_err(|_| "Numero della PR assente nella risposta. Aggiorna l’elenco delle PR.")?;
+        .map_err(|_| message("pull_create_number_missing"))?;
     Ok(id)
 }
 
@@ -1115,7 +1113,7 @@ pub fn pull_discussion(
 ) -> Result<PullDiscussion, String> {
     pull_id(id)?;
     if !(1..=100).contains(&page) {
-        return Err("Pagina non valida.".into());
+        return Err(message("page_invalid").into());
     }
     let page_text = page.to_string();
     let (data, github) = match repo.provider {
@@ -1136,7 +1134,7 @@ pub fn pull_discussion(
                     "application/json",
                     None,
                 )?)
-                .map_err(|_| "Risposta dei commenti non valida.")?
+                .map_err(|_| message("comments_response_invalid"))?
             } else {
                 repo.json(&["pullrequests", id, "comments"], &[("pagelen", "30")])?
             };
@@ -1149,7 +1147,7 @@ pub fn pull_discussion(
     } else {
         data.get("values").and_then(Value::as_array)
     }
-    .ok_or("Elenco dei commenti non disponibile.")?;
+    .ok_or(message("comments_list_unavailable"))?;
     let next = (!github)
         .then(|| string(&data, "/next"))
         .filter(|value| bitbucket_pull_next(repo, id, "comments", value).is_ok());
@@ -1234,7 +1232,7 @@ pub fn pull_merge_preview(
     };
     let current = repo.json(&[endpoint, id], &[])?;
     if !review_head_matches(repo.provider, &current, sha, target) {
-        return Err("La PR è cambiata. Aggiorna l’elenco e ricontrolla le modifiche.".into());
+        return Err(message("pull_changed_recheck").into());
     }
     Ok(merge_preview(path, &repo, id, sha, &current))
 }
@@ -1323,7 +1321,7 @@ fn merge_preview(
     if current["draft"] == true {
         result
             .blockers
-            .push("La pull request è ancora in bozza.".into());
+            .push(message("pull_still_draft").into());
     }
 
     let checks = if github {
@@ -1332,14 +1330,11 @@ fn merge_preview(
         bitbucket_merge_checks(repo, id, &mut result)
     };
     if checks.is_err() {
-        result.warning = Some(
-            "Verifica dei check incompleta. Il provider applicherà le regole del branch al merge."
-                .into(),
-        );
+        result.warning = Some(message("merge_checks_incomplete").into());
         if github && current["mergeable"] == false {
             result
                 .blockers
-                .push("GitHub segnala che la PR non è unibile.".into());
+                .push(message("github_not_mergeable").into());
         } else if github
             && matches!(
                 string(current, "/mergeable_state").as_str(),
@@ -1348,7 +1343,7 @@ fn merge_preview(
         {
             result
                 .blockers
-                .push("GitHub segnala un blocco sul branch di destinazione.".into());
+                .push(message("github_target_blocked").into());
         }
     }
     result
@@ -1371,21 +1366,21 @@ fn github_merge_checks(
     let pr = data
         .pointer("/data/repository/pullRequest")
         .filter(|pr| pr.is_object())
-        .ok_or("Check GitHub non disponibili.")?;
+        .ok_or(message("github_checks_unavailable"))?;
     let commit = pr
         .pointer("/commits/nodes/0/commit")
-        .ok_or("Commit GitHub non disponibile.")?;
+        .ok_or(message("github_commit_unavailable"))?;
     if string(commit, "/oid") != sha {
         result
             .blockers
-            .push("Il commit sorgente è cambiato. Aggiorna la PR prima del merge.".into());
+            .push(message("pull_source_commit_changed").into());
         return Ok(());
     }
     if data["errors"].is_array()
         || commit.pointer("/statusCheckRollup/contexts/pageInfo/hasNextPage")
             == Some(&Value::Bool(true))
     {
-        result.warning = Some("GitHub ha restituito un elenco parziale dei check.".into());
+        result.warning = Some(message("github_checks_partial").into());
     }
     if let Some(nodes) = commit
         .pointer("/statusCheckRollup/contexts/nodes")
@@ -1411,12 +1406,10 @@ fn github_merge_checks(
     let merge_state = string(pr, "/mergeStateStatus");
     if !result.checks.iter().any(|check| check.blocking) {
         let reason = match merge_state.as_str() {
-            "BLOCKED" => Some(
-                "Le regole del branch bloccano il merge. Potrebbero mancare check o approvazioni.",
-            ),
-            "BEHIND" => Some("Aggiorna il branch sorgente rispetto alla destinazione."),
-            "DIRTY" => Some("La pull request contiene conflitti di merge."),
-            "DRAFT" if result.blockers.is_empty() => Some("La pull request è ancora in bozza."),
+            "BLOCKED" => Some(message("merge_blocked_by_branch_rules")),
+            "BEHIND" => Some(message("merge_source_behind")),
+            "DIRTY" => Some(message("pull_has_conflicts")),
+            "DRAFT" if result.blockers.is_empty() => Some(message("pull_still_draft")),
             _ => None,
         };
         if let Some(reason) = reason {
@@ -1424,7 +1417,7 @@ fn github_merge_checks(
         }
     }
     if merge_state == "UNKNOWN" {
-        result.warning = Some("GitHub sta ancora calcolando l’idoneità al merge.".into());
+        result.warning = Some(message("github_merge_eligibility_pending").into());
     }
     Ok(())
 }
@@ -1438,7 +1431,7 @@ fn bitbucket_merge_checks(
     let rows = data
         .get("values")
         .and_then(Value::as_array)
-        .ok_or("Check Bitbucket non disponibili.")?;
+        .ok_or(message("bitbucket_checks_unavailable"))?;
     result.checks = rows
         .iter()
         .map(|row| {
@@ -1455,7 +1448,7 @@ fn bitbucket_merge_checks(
         })
         .collect();
     if data.get("next").and_then(Value::as_str).is_some() {
-        result.warning = Some("Bitbucket ha restituito un elenco parziale dei check.".into());
+        result.warning = Some(message("bitbucket_checks_partial").into());
     }
     Ok(())
 }
@@ -1492,7 +1485,7 @@ pub fn review_pull(
     pull_id(id)?;
     let body = body.trim();
     if body.len() > 65_536 {
-        return Err("Il commento è troppo lungo.".into());
+        return Err(message("comment_too_long").into());
     }
     let endpoint = match repo.provider {
         Provider::GitHub => "pulls",
@@ -1502,11 +1495,11 @@ pub fn review_pull(
     let mut delete_branch = None;
     if action != "comment" {
         if !matches!(action, "approve" | "request_changes" | "merge") {
-            return Err("Azione di review non valida.".into());
+            return Err(message("review_action_invalid").into());
         }
         let current = repo.json(&[endpoint, id], &[])?;
         if !review_head_matches(repo.provider, &current, sha, review.target.as_deref()) {
-            return Err("La PR è cambiata. Aggiorna l’elenco e ricontrolla le modifiche.".into());
+            return Err(message("pull_changed_recheck").into());
         }
         if repo.provider == Provider::GitHub && action == "approve" {
             let url = Url::parse("https://api.github.com/user").expect("valid GitHub user URL");
@@ -1515,7 +1508,7 @@ pub fn review_pull(
                 .ok()
                 .and_then(|response| serde_json::from_str::<Value>(&response).ok());
             if viewer.as_ref().is_some_and(|viewer| github_viewer_is_author(viewer, &current)) {
-                return Err("GitHub richiede un altro account per approvare una pull request che hai aperto tu.".into());
+                return Err(message("github_approve_own_pull").into());
             }
         }
         if action == "merge" {
@@ -1524,14 +1517,14 @@ pub fn review_pull(
                 return Err(reason.clone());
             }
             if let Some(check) = preview.checks.iter().find(|check| check.blocking) {
-                return Err(format!(
-                    "Merge bloccato dal check «{}» ({})",
-                    check.name, check.state
-                ));
+                return Err(message("merge_blocked_by_check_state")
+                    .param("name", &check.name)
+                    .param("state", &check.state)
+                    .into());
             }
             if review.delete_source {
                 if !preview.can_delete {
-                    return Err("Il branch sorgente non può essere eliminato da questa PR.".into());
+                    return Err(message("pull_source_branch_not_deletable").into());
                 }
                 delete_branch = Some(preview.source);
             }
@@ -1586,7 +1579,7 @@ pub fn review_pull(
             }
             ("POST", vec![endpoint, id, "merge"], payload)
         }
-        _ => return Err("Controlla il testo o il metodo di merge selezionato.".into()),
+        _ => return Err(message("merge_text_or_method_invalid").into()),
     };
     let body = repo.request_url(
         method,
@@ -1595,37 +1588,43 @@ pub fn review_pull(
         "application/json",
         Some(&payload),
     )?;
-    let (message, merged) = if action == "merge" {
+    enum Done {
+        Merged,
+        Requested,
+        Approved,
+        ChangesRequested,
+        Commented,
+    }
+    enum Cleanup {
+        Deleted,
+        GithubKept,
+        GitUnconfirmed,
+        BitbucketRequested,
+    }
+    let (done, merged) = if action == "merge" {
         let response: Value = serde_json::from_str(&body)
-            .map_err(|_| "Risposta del merge non leggibile. Aggiorna la PR prima di riprovare.")?;
+            .map_err(|_| message("merge_response_unreadable"))?;
         if repo.provider == Provider::GitHub && response["merged"] != true {
-            let message = status(&response, &["/message"]);
-            return Err(if message.is_empty() {
-                "Merge non confermato da GitHub.".into()
+            let reason = status(&response, &["/message"]);
+            return Err(if reason.is_empty() {
+                message("github_merge_unconfirmed").into()
             } else {
-                message
+                reason
             });
         }
         let merged = response["merged"] == true || string(&response, "/state") == "MERGED";
-        (
-            if merged {
-                "Merge completato."
-            } else {
-                "Merge richiesto. Controlla l’esito sul provider."
-            },
-            merged,
-        )
+        (if merged { Done::Merged } else { Done::Requested }, merged)
     } else {
         (
             match action {
-                "approve" => "Approvazione inviata.",
-                "request_changes" => "Richiesta di modifiche inviata.",
-                _ => "Commento pubblicato.",
+                "approve" => Done::Approved,
+                "request_changes" => Done::ChangesRequested,
+                _ => Done::Commented,
             },
             false,
         )
     };
-    let mut message = message.to_owned();
+    let mut cleanup = None;
     if let Some(branch) = delete_branch {
         if repo.provider == Provider::GitHub && merged {
             let deleted = if remote_project(path).is_some() {
@@ -1633,19 +1632,31 @@ pub fn review_pull(
             } else {
                 delete_merged_branch(path, &repo.remote, &branch, sha)
             };
-            if deleted {
-                message.push_str(" Branch remoto eliminato.");
+            cleanup = Some(if deleted {
+                Cleanup::Deleted
             } else if remote_project(path).is_some() {
-                message.push_str(" GitHub non ha eliminato il branch: forse ha ricevuto nuovi commit. Verifica sul provider.");
+                Cleanup::GithubKept
             } else {
-                message.push_str(" Git non ha confermato l’eliminazione del branch remoto. Verifica sul provider.");
-            }
+                Cleanup::GitUnconfirmed
+            });
         } else if repo.provider == Provider::Bitbucket {
-            message.push_str(" Eliminazione del branch richiesta a Bitbucket.");
+            cleanup = Some(Cleanup::BitbucketRequested);
         }
     }
+    let outcome = match (done, cleanup) {
+        (Done::Merged, Some(Cleanup::Deleted)) => message("merge_completed_branch_deleted"),
+        (Done::Merged, Some(Cleanup::GithubKept)) => message("merge_completed_github_branch_kept"),
+        (Done::Merged, Some(Cleanup::GitUnconfirmed)) => message("merge_completed_git_delete_unconfirmed"),
+        (Done::Merged, Some(Cleanup::BitbucketRequested)) => message("merge_completed_bitbucket_delete_requested"),
+        (Done::Requested, Some(Cleanup::BitbucketRequested)) => message("merge_requested_bitbucket_delete_requested"),
+        (Done::Merged, _) => message("merge_completed"),
+        (Done::Requested, _) => message("merge_requested"),
+        (Done::Approved, _) => message("approval_sent"),
+        (Done::ChangesRequested, _) => message("changes_request_sent"),
+        (Done::Commented, _) => message("comment_posted"),
+    };
     Ok(ReviewOutcome {
-        message,
+        message: outcome.into(),
         merged,
         comment_pending: None,
     })
@@ -1737,7 +1748,7 @@ fn validate_id(provider: Provider, id: &str) -> Result<(), String> {
     if valid {
         Ok(())
     } else {
-        Err("Identificatore della pipeline non valido.".into())
+        Err(message("pipeline_id_invalid").into())
     }
 }
 
@@ -1851,9 +1862,9 @@ pub fn artifacts(repo: &Repository, run: &str) -> Result<Vec<Item>, String> {
                 id,
                 name: string(row, "/name"),
                 status: if row["expired"].as_bool() == Some(true) {
-                    "Scaduto".into()
+                    message("artifact_expired").into()
                 } else {
-                    "Disponibile".into()
+                    message("artifact_available").into()
                 },
                 commit: string(row, "/workflow_run/head_sha"),
                 branch: String::new(),
@@ -1895,7 +1906,7 @@ pub fn pipeline_branches(path: &Path, remote: &str) -> Result<PipelineBranches, 
         let mut url = repo.api(&endpoint, &[("pagelen", "100")]);
         for _ in 0..100 {
             let data = repo.json_url(&url)?;
-            let rows = data["values"].as_array().ok_or("Elenco dei branch non valido.")?;
+            let rows = data["values"].as_array().ok_or(message("branch_list_invalid"))?;
             branches.extend(rows.iter().filter_map(|row| row["name"].as_str().map(str::to_owned)));
             let Some(next) = data["next"].as_str() else { break };
             url = repo.collection_cursor(&endpoint, next)?;
@@ -1906,7 +1917,7 @@ pub fn pipeline_branches(path: &Path, remote: &str) -> Result<PipelineBranches, 
         let endpoint = &["branches"];
         for page in 1..=100 {
             let data = repo.json(endpoint, &[("per_page", "100"), ("page", &page.to_string())])?;
-            let rows = data.as_array().ok_or("Elenco dei branch non valido.")?;
+            let rows = data.as_array().ok_or(message("branch_list_invalid"))?;
             branches.extend(rows.iter().filter_map(|row| row["name"].as_str().map(str::to_owned)));
             if rows.len() < 100 { break }
         }
@@ -1919,10 +1930,10 @@ pub fn pipeline_branches(path: &Path, remote: &str) -> Result<PipelineBranches, 
 pub fn start_pipeline(path: &Path, remote: &str, request: PipelineStart) -> Result<(), String> {
     let repo = repository(path, remote)?;
     if pipeline_target(&repo) != request.target {
-        return Err("Il remoto è cambiato. Controlla la destinazione prima di avviare.".into());
+        return Err(message("pipeline_remote_changed").into());
     }
     if !valid_branch(&request.branch) {
-        return Err("Branch non valido.".into());
+        return Err(message("branch_invalid").into());
     }
     if request.parameters.len() > 25
         || request.parameters.iter().any(|(key, value)| {
@@ -1930,7 +1941,7 @@ pub fn start_pipeline(path: &Path, remote: &str, request: PipelineStart) -> Resu
                 || !(value.is_string() || value.is_boolean() || value.is_number())
         })
     {
-        return Err("I parametri devono avere un nome e un valore di testo, numerico o booleano.".into());
+        return Err(message("pipeline_params_invalid").into());
     }
     let workflow = request.workflow.trim();
     let (route, payload) = match repo.provider {
@@ -1938,7 +1949,7 @@ pub fn start_pipeline(path: &Path, remote: &str, request: PipelineStart) -> Resu
             if workflow.is_empty() || workflow.len() > 200 || matches!(workflow, "." | "..")
                 || !workflow.bytes().all(|ch| ch.is_ascii_alphanumeric() || b"._-".contains(&ch))
             {
-                return Err("Indica il nome del file YAML o l’ID del workflow GitHub.".into());
+                return Err(message("workflow_file_needed").into());
             }
             (
                 vec!["actions", "workflows", workflow, "dispatches"],
@@ -1976,13 +1987,13 @@ pub fn control_run(repo: &Repository, run: &str, action: &str) -> Result<(), Str
         (Provider::Bitbucket, "cancel") => vec!["pipelines", run, "stopPipeline"],
         (Provider::GitLab, "cancel") => vec!["pipelines", run, "cancel"],
         (Provider::GitLab, "retry") => vec!["pipelines", run, "retry"],
-        _ => return Err("Operazione non disponibile per questo provider.".into()),
+        _ => return Err(message("provider_operation_unavailable").into()),
     };
     repo.request("POST", &suffix, &[], false).map(|_| ()).map_err(|error| {
         if error.contains("403") || error.eq_ignore_ascii_case("forbidden")
             || error.eq_ignore_ascii_case("resource not accessible by integration")
         {
-            format!("Il provider ha rifiutato l’azione. Controlla che l’account e il token possano gestire le pipeline. {error}")
+            message("provider_refused_pipeline_action").detail(error).into()
         } else {
             error
         }

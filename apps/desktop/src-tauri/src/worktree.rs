@@ -1,3 +1,4 @@
+use crate::i18n::message;
 use crate::history::{combined_output, git_output, run_git, run_git_write};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -88,10 +89,10 @@ pub fn diff(path: &Path, file: &str, staged: bool) -> Result<WorktreeDiff, Strin
 pub fn stage_hunk(path: &Path, file: &str, expected: &[u8; 32], hunk: usize) -> Result<(), String> {
     let live = diff_bytes(path, file, false)?;
     if &Sha256::digest(&live)[..] != expected {
-        return Err("Il diff è cambiato. Riapri il file prima di aggiungere il blocco.".into());
+        return Err(message("diff_changed_reopen_file").into());
     }
     let offsets = hunk_offsets(&live).collect::<Vec<_>>();
-    let start = *offsets.get(hunk).ok_or("Blocco non disponibile.")?;
+    let start = *offsets.get(hunk).ok_or(message("hunk_unavailable"))?;
     let end = offsets.get(hunk + 1).copied().unwrap_or(live.len());
     let mut child = Command::new("git")
         .args(["apply", "--cached", "--whitespace=nowarn", "-"])
@@ -102,7 +103,7 @@ pub fn stage_hunk(path: &Path, file: &str, expected: &[u8; 32], hunk: usize) -> 
         .spawn()
         .map_err(|error| error.to_string())?;
     let write_result = {
-        let mut input = child.stdin.take().ok_or("Input Git non disponibile.")?;
+        let mut input = child.stdin.take().ok_or(message("git_input_unavailable"))?;
         input.write_all(&live[..offsets[0]]).and_then(|_| input.write_all(&live[start..end]))
     };
     let output = child
@@ -149,7 +150,7 @@ pub fn action(path: &Path, action: &str, value: &str) -> Result<String, String> 
         "pull" if value == "merge" => &["pull", "--no-rebase", "--no-edit"],
         "pull" if value == "merge-autostash" => &["pull", "--no-rebase", "--no-edit", "--autostash"],
         "push" => &["push", "--recurse-submodules=check"],
-        _ => return Err("Operazione Git non valida.".into()),
+        _ => return Err(message("git_operation_invalid").into()),
     };
     run_git_write(path, args).map_err(|error| {
         if action != "push" {
@@ -164,9 +165,9 @@ pub fn action(path: &Path, action: &str, value: &str) -> Result<String, String> 
 fn publish(path: &Path, remote: &str) -> Result<String, String> {
     let branch = run_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
         .map(|name| name.trim().to_owned())
-        .map_err(|_| "HEAD scollegato: passa prima a un branch.".to_owned())?;
+        .map_err(|_| message("branch_detached_switch"))?;
     if !crate::remotes::names(path)?.iter().any(|known| known == remote) {
-        return Err(format!("Il remote «{remote}» non esiste."));
+        return Err(message("remote_missing").param("name", remote).into());
     }
     let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
     run_git_write(
@@ -191,27 +192,60 @@ fn default_publish_remote(path: &Path, branch: &str, remotes: &[String]) -> Stri
     .unwrap_or_else(|| remotes[0].clone())
 }
 
-/// Keep Git's diagnostic and prepend guidance only for recognizable failures.
-pub(crate) fn explain_push_error(error: String, target: Option<&str>) -> String {
+/// The guidance for a push Git refused, when the failure is a recognizable one.
+pub(crate) fn push_hint(error: &str) -> Option<PushHint> {
     let details = error.to_ascii_lowercase();
-    let destination = target.filter(|name| !name.is_empty())
-        .map_or_else(|| "il branch di destinazione".to_owned(), |name| format!("«{name}»"));
-    let hint = if details.contains("changes must be made through a pull request")
+    if details.contains("changes must be made through a pull request")
         || details.contains("protected branch hook declined")
         || details.contains("not allowed to push code to protected branches")
         || details.contains("do not have permission to push to this branch")
     {
-        format!("Il push diretto verso {destination} è stato rifiutato dalle regole del branch. Crea un branch dai commit locali, pubblicalo e apri una pull request o merge request verso il branch protetto.")
+        Some(PushHint::ProtectedBranch)
     } else if details.contains("(non-fast-forward)") || details.contains("(fetch first)") {
-        format!("{destination} contiene modifiche remote. Esegui un fetch e integra le modifiche con pull, merge o rebase prima di riprovare.")
+        Some(PushHint::RemoteAhead)
     } else if details.contains("has no upstream branch") {
-        "Il branch locale non ha un upstream. Pubblicalo sul remoto desiderato e imposta il branch remoto da seguire.".into()
+        Some(PushHint::NoUpstream)
     } else if details.contains("authentication failed") || details.contains("permission denied (publickey)") {
-        "Git non è riuscito ad autenticarsi. Controlla la chiave SSH o le credenziali HTTPS usate dal remoto.".into()
+        Some(PushHint::AuthFailed)
     } else {
-        return error;
+        None
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum PushHint {
+    ProtectedBranch,
+    RemoteAhead,
+    NoUpstream,
+    AuthFailed,
+}
+
+/// Keep Git's diagnostic and prepend guidance only for recognizable failures.
+pub(crate) fn explain_push_error(error: String, target: Option<&str>) -> String {
+    let target = target.filter(|name| !name.is_empty());
+    let hint = match (push_hint(&error), target) {
+        (None, _) => return error,
+        (Some(PushHint::ProtectedBranch), Some(target)) => message("push_protected_branch").param("target", target),
+        (Some(PushHint::ProtectedBranch), None) => message("push_protected_branch_untargeted"),
+        (Some(PushHint::RemoteAhead), Some(target)) => message("push_remote_ahead").param("target", target),
+        (Some(PushHint::RemoteAhead), None) => message("push_remote_ahead_untargeted"),
+        (Some(PushHint::NoUpstream), _) => message("push_no_upstream"),
+        (Some(PushHint::AuthFailed), _) => message("push_auth_failed"),
     };
-    format!("{hint}\n\n{error}")
+    hint.detail(error).into()
+}
+
+/// The message for a push that failed after the local commits were saved, with the guidance for the target.
+pub(crate) fn push_failed_kept(error: String, target: &str) -> String {
+    match push_hint(&error) {
+        Some(PushHint::ProtectedBranch) => message("push_failed_kept_protected_branch").param("target", target),
+        Some(PushHint::RemoteAhead) => message("push_failed_kept_remote_ahead").param("target", target),
+        Some(PushHint::NoUpstream) => message("push_failed_kept_no_upstream"),
+        Some(PushHint::AuthFailed) => message("push_failed_kept_auth_failed"),
+        None => message("push_failed_kept"),
+    }
+    .detail(error)
+    .into()
 }
 
 pub fn sync_summary(path: &Path, action: &str) -> Result<String, String> {
@@ -231,9 +265,7 @@ pub fn sync_summary(path: &Path, action: &str) -> Result<String, String> {
             tracking,
         ],
     ) else {
-        return Ok(format!(
-            "{head}\nNessun riferimento remoto locale disponibile per l’anteprima."
-        ));
+        return Ok(message("sync_preview_no_remote_refs").param("head", head).into());
     };
     let destination = destination.trim();
     let range = if action == "push" {
@@ -242,14 +274,14 @@ pub fn sync_summary(path: &Path, action: &str) -> Result<String, String> {
         format!("HEAD..{tracking}")
     };
     let commits = run_git(path, &["log", "-n", "12", "--format=%h %s", &range]).unwrap_or_default();
-    let commits = if commits.is_empty() {
-        "Nessun commit da mostrare in base allo stato locale."
-    } else {
-        commits.trim()
-    };
-    Ok(format!(
-        "{head}\n{destination}\n\n{commits}\n\nAnteprima basata sui riferimenti locali."
-    ))
+    if commits.is_empty() {
+        return Ok(message("sync_preview_no_commits").param("head", head).param("destination", destination).into());
+    }
+    Ok(message("sync_preview")
+        .param("head", head)
+        .param("destination", destination)
+        .param("commits", commits.trim())
+        .into())
 }
 
 #[derive(Serialize)]
@@ -315,11 +347,11 @@ pub fn sync_preview(path: &Path, action: &str) -> Result<SyncPreview, String> {
     let tracking = match action {
         "push" => "@{push}",
         "pull" => "@{upstream}",
-        _ => return Err("Operazione Git non valida.".into()),
+        _ => return Err(message("git_operation_invalid").into()),
     };
     let branch = run_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
         .map(|name| name.trim().to_owned())
-        .unwrap_or_else(|_| "HEAD scollegato".into());
+        .unwrap_or_else(|_| message("head_detached").into());
     let destination = run_git(
         path,
         &["rev-parse", "--abbrev-ref", "--symbolic-full-name", tracking],
@@ -433,12 +465,12 @@ pub fn create_branch_at(path: &Path, name: &str, sha: &str) -> Result<String, St
     crate::history::check_sha(sha)?;
     let name = name.trim();
     if name.is_empty() || name.starts_with('-') {
-        return Err("Nome del branch non valido.".into());
+        return Err(message("branch_name_invalid").into());
     }
     run_git(path, &["check-ref-format", &format!("refs/heads/{name}")])
-        .map_err(|_| format!("«{name}» non è un nome di branch valido."))?;
+        .map_err(|_| message("branch_name_not_valid_named").param("name", name))?;
     if run_git(path, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_ok() {
-        return Err(format!("Il branch «{name}» esiste già."));
+        return Err(message("branch_exists").param("name", name).into());
     }
     run_git_write(path, &["branch", "--", name, sha])
 }
@@ -497,9 +529,9 @@ mod push_feedback_tests {
     fn protected_branch_error_suggests_a_pull_request_and_keeps_git_output() {
         let diagnostic = "remote: Changes must be made through a pull request.";
         let message = explain_push_error(diagnostic.into(), Some("origin/master"));
-        assert!(message.contains("«origin/master»"));
-        assert!(message.contains("Crea un branch"));
-        assert!(message.ends_with(diagnostic));
+        assert_eq!(crate::i18n::code_of(&message).as_deref(), Some("push_protected_branch"));
+        assert_eq!(crate::i18n::param_of(&message, "target").as_deref(), Some("origin/master"));
+        assert!(message.contains(diagnostic));
     }
 
     #[test]
@@ -548,7 +580,9 @@ mod publish_tests {
         assert_eq!(upstream.trim(), "origin/feature");
         let preview = sync_preview(working, "push").unwrap();
         assert!(preview.publish.is_none() && preview.commits.is_empty());
-        assert_eq!(action(working, "publish", "nowhere").unwrap_err(), "Il remote «nowhere» non esiste.");
+        let missing = action(working, "publish", "nowhere").unwrap_err();
+        assert_eq!(crate::i18n::code_of(&missing).as_deref(), Some("remote_missing"));
+        assert_eq!(crate::i18n::param_of(&missing, "name").as_deref(), Some("nowhere"));
     }
 
     #[test]

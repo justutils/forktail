@@ -116,12 +116,12 @@ fn run(program: &Path, args: &[&str], input: &str, cwd: &Path) -> Result<String,
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("Impossibile avviare {}: {error}", program.display()))?;
-    let mut stdin = child.stdin.take().ok_or("Input non disponibile.")?;
+        .map_err(|error| crate::i18n::message("program_start_failed").param("program", program.display()).param("error", error))?;
+    let mut stdin = child.stdin.take().ok_or(crate::i18n::message("ai_no_input"))?;
     let input = input.to_owned();
     let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
-    let mut stdout = child.stdout.take().ok_or("Output non disponibile.")?;
-    let mut stderr = child.stderr.take().ok_or("Output non disponibile.")?;
+    let mut stdout = child.stdout.take().ok_or(crate::i18n::message("ai_no_output"))?;
+    let mut stderr = child.stderr.take().ok_or(crate::i18n::message("ai_no_output"))?;
     let reader = std::thread::spawn(move || {
         let mut text = String::new();
         let _ = stdout.read_to_string(&mut text);
@@ -140,7 +140,7 @@ fn run(program: &Path, args: &[&str], input: &str, cwd: &Path) -> Result<String,
         if started.elapsed() > TIMEOUT {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("L’assistente non ha risposto entro due minuti.".into());
+            return Err(crate::i18n::message("ai_timeout").into());
         }
         std::thread::sleep(Duration::from_millis(100));
     };
@@ -149,7 +149,7 @@ fn run(program: &Path, args: &[&str], input: &str, cwd: &Path) -> Result<String,
     let errors = errors.join().unwrap_or_default();
     if !status.success() {
         let detail = errors.trim();
-        return Err(if detail.is_empty() { format!("L’assistente si è chiuso con {status}.") } else { detail.chars().take(2000).collect() });
+        return Err(if detail.is_empty() { crate::i18n::message("ai_exited").param("status", status).into() } else { detail.chars().take(2000).collect() });
     }
     Ok(output)
 }
@@ -160,7 +160,7 @@ pub fn check_token(value: &str) -> Result<(), String> {
         || value.starts_with('-')
         || !value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-' | '/'))
     {
-        return Err(format!("Valore non valido: «{value}»."));
+        return Err(crate::i18n::message("ai_value_invalid").param("value", value).into());
     }
     Ok(())
 }
@@ -178,7 +178,7 @@ pub fn model_args(provider: &str, model: Option<&str>, effort: Option<&str>) -> 
     }
     if let Some(effort) = effort.filter(|value| !value.is_empty()) {
         if !matches!(effort, "minimal" | "low" | "medium" | "high" | "xhigh" | "max") {
-            return Err("Livello di effort non valido.".into());
+            return Err(crate::i18n::message("ai_effort_invalid").into());
         }
         match provider {
             "claude" => args.extend(["--effort".into(), effort.to_owned()]),
@@ -193,13 +193,13 @@ pub fn model_args(provider: &str, model: Option<&str>, effort: Option<&str>) -> 
 pub fn suggest_commit_message(path: &Path, provider: &str, model: &str, effort: &str) -> Result<String, String> {
     let diff = run_git(path, &["diff", "--cached", "--no-color", "--no-ext-diff"])?;
     if diff.trim().is_empty() {
-        return Err("Nessuna modifica nello staging: aggiungi dei file prima di chiedere un messaggio.".into());
+        return Err(crate::i18n::message("ai_nothing_staged").into());
     }
     let stat = run_git(path, &["diff", "--cached", "--stat"]).unwrap_or_default();
     let recent = run_git(path, &["log", "-n", "15", "--format=%s"]).unwrap_or_default();
     let prompt = commit_prompt(recent.trim(), &stat, &diff);
     let search = std::env::var("PATH").unwrap_or_default();
-    let find_tool = |name: &str| find(name, &search).ok_or(format!("{name} non trovato nel PATH."));
+    let find_tool = |name: &str| find(name, &search).ok_or_else(|| crate::i18n::message("ai_not_in_path").param("name", name));
     let scratch = std::env::temp_dir();
     let reply = match provider {
         "claude" => {
@@ -230,15 +230,15 @@ pub fn suggest_commit_message(path: &Path, provider: &str, model: &str, effort: 
         }
         "ollama" => {
             if model.trim().is_empty() || model.starts_with('-') {
-                return Err("Modello di Ollama non valido.".into());
+                return Err(crate::i18n::message("ai_ollama_model_invalid").into());
             }
             run(&find_tool("ollama")?, &["run", model.trim()], &prompt, &scratch)?
         }
-        _ => return Err("Assistente non supportato.".into()),
+        _ => return Err(crate::i18n::message("ai_unsupported").into()),
     };
     let message = clean_message(&reply);
     if message.is_empty() {
-        return Err("L’assistente non ha proposto un messaggio.".into());
+        return Err(crate::i18n::message("ai_no_message").into());
     }
     Ok(message)
 }

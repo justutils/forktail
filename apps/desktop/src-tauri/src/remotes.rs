@@ -1,4 +1,5 @@
 //! Remotes of one repository: list, add, edit, remove and the one the current branch follows.
+use crate::i18n::message;
 use crate::history::{run_git, run_git_write};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -68,19 +69,19 @@ fn existing(path: &Path, name: &str) -> Result<(), String> {
     if names(path)?.iter().any(|known| known == name) {
         Ok(())
     } else {
-        Err(format!("Il remote «{name}» non esiste."))
+        Err(message("remote_missing").param("name", name).into())
     }
 }
 
 fn check_name(path: &Path, name: &str) -> Result<(), String> {
     let valid = !name.starts_with('-')
         && run_git(path, &["check-ref-format", &format!("refs/remotes/{name}/head")]).is_ok();
-    if valid { Ok(()) } else { Err("Nome del remote non valido.".into()) }
+    if valid { Ok(()) } else { Err(message("remote_name_invalid").into()) }
 }
 
 fn check_url(url: &str) -> Result<(), String> {
     if url.is_empty() || url.starts_with('-') || url.contains(['\n', '\r']) {
-        Err("URL del remote non valido.".into())
+        Err(message("remote_url_invalid").into())
     } else {
         Ok(())
     }
@@ -91,7 +92,7 @@ pub fn add(path: &Path, fields: &RemoteFields) -> Result<String, String> {
     check_name(path, name)?;
     check_url(url)?;
     if names(path)?.iter().any(|known| known == name) {
-        return Err(format!("Esiste già un remote «{name}»."));
+        return Err(message("remote_exists").param("name", name).into());
     }
     run_git_write(path, &["remote", "add", name, url])
 }
@@ -132,12 +133,12 @@ pub fn fetch(path: &Path, name: &str) -> Result<String, String> {
 /// Makes the current branch follow `name`, keeping the branch name it already follows.
 pub fn set_upstream(path: &Path, name: &str) -> Result<String, String> {
     existing(path, name)?;
-    let branch = current_branch(path).ok_or("HEAD scollegato: passa prima a un branch.")?;
+    let branch = current_branch(path).ok_or(message("branch_detached_switch"))?;
     let followed = config(path, &format!("branch.{branch}.merge"))
         .and_then(|merge| merge.strip_prefix("refs/heads/").map(str::to_owned))
         .unwrap_or_else(|| branch.clone());
     let target = format!("{name}/{followed}");
     run_git(path, &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/{target}")])
-        .map_err(|_| format!("Su «{name}» non risulta il branch «{followed}»: esegui prima un fetch o un push."))?;
+        .map_err(|_| message("remote_branch_not_on_remote").param("name", name).param("followed", &followed))?;
     run_git_write(path, &["branch", &format!("--set-upstream-to={target}")])
 }

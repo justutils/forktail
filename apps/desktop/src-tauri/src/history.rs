@@ -121,7 +121,7 @@ fn check_date(value: &str) -> Result<(), String> {
     {
         Ok(())
     } else {
-        Err("Data del filtro non valida.".into())
+        Err(crate::i18n::message("filter_date_invalid").into())
     }
 }
 
@@ -258,7 +258,7 @@ fn unsynced(
 fn graph_branch(path: &Path) -> String {
     run_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
         .map(|name| name.trim().to_owned())
-        .unwrap_or_else(|_| "HEAD scollegato".into())
+        .unwrap_or_else(|_| crate::i18n::message("head_detached").into())
 }
 
 fn graph_tip(path: &Path, reference: &str) -> Option<String> {
@@ -287,7 +287,7 @@ pub fn graph(path: &Path, offset: usize, filter: &GraphFilter) -> Result<GraphPa
             return Ok(page);
         }
     }
-    Err("I riferimenti Git sono cambiati durante la lettura. Aggiorna la cronologia.".into())
+    Err(crate::i18n::message("refs_changed_while_reading").into())
 }
 
 fn graph_once(
@@ -307,7 +307,7 @@ fn graph_once(
     let mut revs: Vec<String> = Vec::new();
     if let Some(reference) = present(&filter.reference) {
         if reference.starts_with('-') {
-            return Err("Riferimento non valido.".into());
+            return Err(crate::i18n::message("reference_invalid").into());
         }
         let sha = run_git(
             path,
@@ -319,7 +319,7 @@ fn graph_once(
                 &format!("{reference}^{{commit}}"),
             ],
         )
-        .map_err(|_| format!("Riferimento «{reference}» non trovato."))?;
+        .map_err(|_| crate::i18n::message("reference_not_found").param("reference", reference))?;
         revs.push(sha.trim().into());
     } else {
         revs.extend(
@@ -545,7 +545,7 @@ pub(crate) fn check_sha(sha: &str) -> Result<(), String> {
     if matches!(sha.len(), 40 | 64) && sha.bytes().all(|value| value.is_ascii_hexdigit()) {
         Ok(())
     } else {
-        Err("Identificatore del commit non valido.".into())
+        Err(crate::i18n::message("commit_id_invalid").into())
     }
 }
 
@@ -597,7 +597,7 @@ pub fn tags_at(path: &Path, sha: &str) -> Result<Vec<String>, String> {
 pub fn create_tag(path: &Path, sha: &str, name: &str, message: &str) -> Result<String, String> {
     check_sha(sha)?;
     if name.is_empty() || name.starts_with('-') {
-        return Err("Nome del tag non valido.".into());
+        return Err(crate::i18n::message("tag_name_invalid").into());
     }
     run_git(path, &["check-ref-format", &format!("refs/tags/{name}")])?;
     let mut args = vec!["tag"];
@@ -620,5 +620,5 @@ pub fn parent(path: &Path, sha: &str, number: usize) -> Result<String, String> {
     number
         .checked_sub(1)
         .and_then(|index| parents(path, sha).ok()?.into_iter().nth(index))
-        .ok_or("Genitore del commit non valido.".into())
+        .ok_or(crate::i18n::message("commit_parent_invalid").into())
 }

@@ -22,6 +22,7 @@ pub mod stash;
 pub mod terminal;
 pub mod worktree;
 
+use crate::i18n::message;
 use projects::{Candidate, Project};
 use std::collections::HashMap;
 use std::{
@@ -34,9 +35,9 @@ use tauri::{Manager, ipc::Channel};
 struct Registry(Mutex<PathBuf>);
 
 #[tauri::command]
-async fn choose_folder() -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        platform::choose_folder()
+async fn choose_folder(title: Option<String>) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        platform::choose_folder(title.as_deref().unwrap_or_default())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -100,7 +101,7 @@ async fn clone_remote_project(
     ssh: bool,
 ) -> Result<(Vec<Project>, PathBuf), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let repo = collaboration::remote_project(&path).ok_or("Il progetto non è un repository remoto.")?;
+        let repo = collaboration::remote_project(&path).ok_or(message("project_not_remote"))?;
         let target = provider_repos::clone(&collaboration::clone_url(&repo, ssh), &folder)?;
         relocate_project(app.state(), path, target)
     })
@@ -156,7 +157,7 @@ async fn clone_repository(
     group: String,
 ) -> Result<Vec<Project>, String> {
     if !destination.is_absolute() || destination.exists() {
-        return Err("Indica un percorso assoluto per una nuova cartella.".into());
+        return Err(message("absolute_path_new_folder").into());
     }
     tauri::async_runtime::spawn_blocking(move || {
         let result = Command::new("git")
@@ -386,7 +387,7 @@ fn write_terminal(
         .lock()
         .map_err(|error| error.to_string())?
         .get_mut(&id)
-        .ok_or("Terminale chiuso")?
+        .ok_or(message("terminal_closed"))?
         .write(&data)
 }
 
@@ -401,7 +402,7 @@ fn resize_terminal(
         .lock()
         .map_err(|error| error.to_string())?
         .get(&id)
-        .ok_or("Terminale chiuso")?
+        .ok_or(message("terminal_closed"))?
         .resize(cols, rows)
 }
 
@@ -725,7 +726,7 @@ async fn remote_action(
             "remove" => remotes::remove(path, &name),
             "fetch" => remotes::fetch(path, &name),
             "set_upstream" => remotes::set_upstream(path, &name),
-            _ => Err("Operazione non valida.".into()),
+            _ => Err(message("operation_invalid").into()),
         }
     })
     .await
@@ -748,7 +749,7 @@ async fn ref_action(
             "delete_remote_branch" => refs::delete_remote_branch(path, &name, &value),
             "delete_tag" => refs::delete_tag(path, &name),
             "reset_branch" => refs::reset_branch(path, &name, &value),
-            _ => Err("Operazione non valida.".into()),
+            _ => Err(message("operation_invalid").into()),
         }
     })
     .await
@@ -1250,7 +1251,7 @@ fn open_release_asset(link: String) -> Result<(), String> {
 #[tauri::command]
 fn open_repository_folder(path: PathBuf) -> Result<(), String> {
     if !path.is_absolute() || !path.is_dir() || !path.join(".git").exists() {
-        return Err("La cartella non è un repository Git.".into());
+        return Err(message("folder_not_git_repository").into());
     }
     platform::open_folder(&path)
 }
@@ -1267,7 +1268,7 @@ fn open_collaboration_link(link: String) -> Result<(), String> {
         || url.password().is_some()
         || url.port().is_some()
     {
-        return Err("Collegamento al provider non valido.".into());
+        return Err(message("provider_link_invalid").into());
     }
     platform::open_url(url.as_str())
 }

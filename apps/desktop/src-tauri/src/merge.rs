@@ -1,3 +1,4 @@
+use crate::i18n::message;
 use crate::history::{combined_output, git_output, run_git, run_git_write};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -101,7 +102,7 @@ pub fn preview(path: &Path, source: &str) -> Result<MergePreview, String> {
     let is_commit = crate::history::check_sha(source).is_ok()
         && run_git(path, &["rev-parse", "--verify", "--quiet", &format!("{source}^{{commit}}")]).is_ok();
     if !is_commit && !branches(path)?.iter().any(|branch| branch == source) {
-        return Err("Branch sorgente non disponibile.".into());
+        return Err(message("merge_source_unavailable").into());
     }
     let target = run_git(path, &["symbolic-ref", "--quiet", "HEAD"])?
         .trim()
@@ -126,27 +127,23 @@ pub fn preview(path: &Path, source: &str) -> Result<MergePreview, String> {
         .collect::<Vec<_>>();
     let mut blockers = Vec::new();
     if state(path)?.status != MergeStatus::Idle {
-        blockers.push("C'è già un’operazione Git in corso.".into());
+        blockers.push(message("merge_blocker_operation_in_progress").into());
     }
     let mut warnings = Vec::new();
     if !run_git(path, &["diff", "--cached", "--name-only", "-z"])?.is_empty() {
-        blockers.push("Ci sono modifiche nello staging. Fai un commit o rimuovile dallo staging prima di unire.".into());
+        blockers.push(message("merge_blocker_staged_changes").into());
     } else if !run_git(path, &["diff", "--name-only", "-z"])?.is_empty() {
-        warnings.push(
-            "Ci sono modifiche locali. Git interromperà il merge se rischia di sovrascriverle."
-                .into(),
-        );
+        warnings.push(message("merge_warning_local_changes").into());
     }
     if commits.is_empty() {
-        blockers.push("Il branch di destinazione contiene già i commit.".into());
+        blockers.push(message("merge_blocker_already_contained").into());
     }
     let fast_forward = base == head;
-    let prediction = if fast_forward {
-        "Fast-forward"
+    let prediction: String = if fast_forward {
+        "Fast-forward".into()
     } else {
-        "Verrà eseguito un merge a tre vie"
-    }
-    .into();
+        message("merge_prediction_three_way").into()
+    };
     let message = suggested_message(source, &target);
     Ok(MergePreview {
         message,
@@ -169,7 +166,7 @@ pub fn start(path: &Path, expected: &MergePreview) -> Result<MergeState, String>
         || live.target != expected.target
         || live.incoming != expected.incoming
     {
-        return Err("Il repository è cambiato. Riapri il confronto prima di unire.".into());
+        return Err(message("merge_repo_changed_reopen_compare").into());
     }
     if !live.blockers.is_empty() {
         return Err(live.blockers.join("\n"));
@@ -185,13 +182,13 @@ pub fn rebase(path: &Path, expected: &MergePreview) -> Result<MergeState, String
         || live.target != expected.target
         || live.incoming != expected.incoming
     {
-        return Err("Il repository è cambiato. Aggiorna il confronto prima di ribasare.".into());
+        return Err(message("merge_repo_changed_refresh_compare").into());
     }
     if state(path)?.operation.is_some() {
-        return Err("Completa prima l’operazione Git in corso.".into());
+        return Err(message("git_operation_finish_first").into());
     }
     if !run_git(path, &["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
-        return Err("Salva le modifiche locali prima del rebase.".into());
+        return Err(message("rebase_save_local_changes").into());
     }
     crate::recovery::save(path, "rebase", &live.head)?;
     run_operation(
@@ -224,22 +221,22 @@ pub fn apply_commit(
 ) -> Result<MergeState, String> {
     crate::history::check_sha(sha)?;
     let branch = run_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .map_err(|_| "Seleziona un branch di destinazione prima di continuare.")?;
+        .map_err(|_| message("apply_target_needed"))?;
     if branch.trim() != target {
         return Err(
-            "Il branch di destinazione è cambiato. Riapri il commit prima di applicarlo.".into(),
+            message("apply_target_changed").into(),
         );
     }
     if state(path)?.operation.is_some() {
         return Err(
-            "Completa l’operazione Git in corso prima di applicare un altro commit.".into(),
+            message("apply_operation_in_progress").into(),
         );
     }
     let parents = crate::history::parents(path, sha)?;
     if parents.len() > 1 {
         let number = mainline
             .filter(|number| (1..=parents.len()).contains(number))
-            .ok_or("Scegli il genitore da usare come base per il commit di merge.")?;
+            .ok_or(message("apply_mainline_needed"))?;
         return run_operation(
             path,
             &[
@@ -253,7 +250,7 @@ pub fn apply_commit(
         );
     }
     if mainline.is_some() {
-        return Err("Il commit selezionato non è un commit di merge.".into());
+        return Err(message("apply_not_a_merge_commit").into());
     }
     run_operation(path, &[command, "--no-edit", "--", sha])
 }
@@ -323,13 +320,13 @@ fn checked_file(path: &Path, file: &str) -> Result<std::path::PathBuf, String> {
             .components()
             .all(|part| matches!(part, Component::Normal(_)))
     {
-        return Err("Il file non è tra i conflitti dell’operazione attiva.".into());
+        return Err(message("conflict_file_not_listed").into());
     }
     let mut destination = path.to_path_buf();
     for part in Path::new(file).components() {
         destination.push(part.as_os_str());
         if fs::symlink_metadata(&destination).is_ok_and(|metadata| metadata.is_symlink()) {
-            return Err("Risolvi il collegamento simbolico da terminale.".into());
+            return Err(message("conflict_resolve_symlink_in_terminal").into());
         }
     }
     Ok(destination)
@@ -339,7 +336,7 @@ pub fn versions(path: &Path, file: &str) -> Result<Versions, String> {
     let destination = checked_file(path, file)?;
     let result = match fs::read_to_string(destination) {
         Ok(contents) if !contents.contains('\0') => Some(contents),
-        Ok(_) => return Err("Risolvi il file binario da terminale.".into()),
+        Ok(_) => return Err(message("conflict_resolve_binary_in_terminal").into()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error.to_string()),
     };
@@ -359,9 +356,9 @@ pub fn versions(path: &Path, file: &str) -> Result<Versions, String> {
             return Err(combined_output(&output));
         }
         let text = String::from_utf8(output.stdout)
-            .map_err(|_| "Risolvi il file con codifica diversa da UTF-8 da terminale.")?;
+            .map_err(|_| message("conflict_resolve_non_utf8_in_terminal"))?;
         if text.contains('\0') {
-            return Err("Risolvi il file binario da terminale.".into());
+            return Err(message("conflict_resolve_binary_in_terminal").into());
         }
         Ok(Some(text))
     };
@@ -414,14 +411,14 @@ pub fn resolve(
         Err(error) => return Err(error.to_string()),
     };
     if live.as_deref() != expected {
-        return Err("Il file è cambiato. Riapri il conflitto prima di salvare.".into());
+        return Err(message("conflict_file_changed").into());
     }
     let output = if let Some(text) = result {
         if text.contains('\0') {
-            return Err("Risolvi il file binario da terminale.".into());
+            return Err(message("conflict_resolve_binary_in_terminal").into());
         }
         if has_conflict_markers(text, marker_size(path, file)?) {
-            return Err("Rimuovi i marcatori di conflitto prima di salvare.".into());
+            return Err(message("conflict_markers_remain").into());
         }
         fs::write(destination, text).map_err(|error| error.to_string())?;
         run_git_write(path, &["add", "--", file])?
@@ -440,17 +437,17 @@ fn with_output(path: &Path, output: String) -> Result<MergeState, String> {
 pub fn finish(path: &Path, expected: Option<Operation>) -> Result<MergeState, String> {
     let current = state(path)?;
     if current.status != MergeStatus::Resolved {
-        return Err("Risolvi tutti i conflitti prima di continuare.".into());
+        return Err(message("conflicts_resolve_all").into());
     }
     if current.operation != expected {
-        return Err("L’operazione Git è cambiata. Riapri il riepilogo.".into());
+        return Err(message("operation_changed_reopen_summary").into());
     }
     let args: &[&str] = match current.operation {
         Some(Operation::Merge) => &["commit", "--no-edit"],
         Some(Operation::CherryPick) => &["-c", "core.editor=true", "cherry-pick", "--continue"],
         Some(Operation::Revert) => &["-c", "core.editor=true", "revert", "--continue"],
         Some(Operation::Rebase) => &["-c", "core.editor=true", "rebase", "--continue"],
-        None => return Err("Nessuna operazione in corso.".into()),
+        None => return Err(message("operation_none_in_progress").into()),
     };
     let result = git_output(path, args)?;
     let mut next = state(path)?;
@@ -469,14 +466,14 @@ pub fn finish(path: &Path, expected: Option<Operation>) -> Result<MergeState, St
 pub fn abort(path: &Path, expected: Option<Operation>) -> Result<MergeState, String> {
     let current = state(path)?;
     if current.operation != expected {
-        return Err("L’operazione Git è cambiata. Riapri il riepilogo.".into());
+        return Err(message("operation_changed_reopen_summary").into());
     }
     let args: &[&str] = match current.operation {
         Some(Operation::Merge) => &["merge", "--abort"],
         Some(Operation::CherryPick) => &["cherry-pick", "--abort"],
         Some(Operation::Revert) => &["revert", "--abort"],
         Some(Operation::Rebase) => &["rebase", "--abort"],
-        None => return Err("Nessuna operazione in corso.".into()),
+        None => return Err(message("operation_none_in_progress").into()),
     };
     with_output(path, run_git_write(path, args)?)
 }

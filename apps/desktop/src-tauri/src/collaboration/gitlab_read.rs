@@ -1,3 +1,4 @@
+use crate::i18n::message;
 use super::{PullEntry, PullPage, Repository, first_line, number, status, string, web};
 use serde_json::Value;
 use url::Url;
@@ -5,8 +6,9 @@ use url::Url;
 const PAGE_SIZE: u32 = 30;
 const COMMIT_SEARCH_PAGE_SIZE: u32 = 100;
 const MAX_COMMIT_SEARCH_PAGES: u32 = 100;
-const DIFF_LIMIT_WARNING: &str =
-    "Alcuni file o diff superano i limiti di visualizzazione di GitLab.";
+fn diff_limit_warning() -> String {
+    message("gitlab_diff_limits").into()
+}
 
 pub(super) fn collection(
     repo: &Repository,
@@ -25,7 +27,7 @@ pub(super) fn collection(
     )?;
     let headers = std::fs::read(headers.path()).map_err(|error| error.to_string())?;
     let rows: Vec<Value> =
-        serde_json::from_str(&body).map_err(|_| "Elenco di GitLab non valido.")?;
+        serde_json::from_str(&body).map_err(|_| message("gitlab_list_invalid"))?;
     let more = has_more(
         &String::from_utf8_lossy(&headers),
         page,
@@ -101,23 +103,23 @@ pub(super) fn pull_details(
             "commits" => "commits",
             "files" => "diffs",
             "checks" => "pipelines",
-            _ => return Err("Sezione della merge request non valida.".into()),
+            _ => return Err(message("gitlab_mr_section_invalid").into()),
         };
         mr_collection(repo, id, endpoint, page, PAGE_SIZE)?
     };
 
     let warning = if section == "files" {
         if rows.iter().any(diff_omitted) {
-            Some(DIFF_LIMIT_WARNING.into())
+            Some(diff_limit_warning())
         } else if !more && commit.is_none() {
             // GitLab can cap the file list separately from the paginated results.
             repo.json(&["merge_requests", id], &[]).ok().and_then(|mr| {
                 let returned = u64::from(page - 1) * u64::from(PAGE_SIZE) + rows.len() as u64;
                 let count = string(&mr, "/changes_count");
                 if exceeds_file_count(&count, returned) {
-                    Some(DIFF_LIMIT_WARNING.into())
+                    Some(diff_limit_warning())
                 } else if returned == 0 && string(&mr, "/detailed_merge_status") == "preparing" {
-                    Some("GitLab sta ancora preparando il diff della merge request.".into())
+                    Some(message("gitlab_diff_preparing").into())
                 } else {
                     None
                 }
@@ -191,10 +193,10 @@ fn merge_request_commit(
             return Ok(id.into());
         }
         if !more {
-            return Err("Il commit non è presente in questa merge request.".into());
+            return Err(message("gitlab_commit_not_in_mr").into());
         }
     }
-    Err("Limite di ricerca dei commit raggiunto. Apri la merge request su GitLab.".into())
+    Err(message("gitlab_commit_search_limit").into())
 }
 
 fn exceeds_file_count(count: &str, returned: u64) -> bool {
@@ -209,7 +211,7 @@ fn exceeds_file_count(count: &str, returned: u64) -> bool {
 fn commit_entry(row: &Value) -> Result<PullEntry, String> {
     let id = string(row, "/id");
     crate::history::check_sha(&id)
-        .map_err(|_| "Identificatore del commit di GitLab non valido.")?;
+        .map_err(|_| message("gitlab_commit_id_invalid"))?;
     Ok(PullEntry {
         id,
         name: first_line(status(row, &["/title", "/message"])),
@@ -221,7 +223,7 @@ fn commit_entry(row: &Value) -> Result<PullEntry, String> {
 fn pipeline_entry(row: &Value) -> Result<PullEntry, String> {
     let id = number(row, "/id");
     if id.is_empty() || id == "0" {
-        return Err("Identificatore della pipeline di GitLab non valido.".into());
+        return Err(message("gitlab_pipeline_id_invalid").into());
     }
     let display = row["iid"].as_u64().filter(|iid| *iid != 0);
     let display = display.map_or_else(|| id.clone(), |iid| iid.to_string());
@@ -258,7 +260,7 @@ fn diff_entry(row: &Value) -> Result<PullEntry, String> {
         new
     };
     if name.is_empty() {
-        return Err("Percorso del file di GitLab non valido.".into());
+        return Err(message("gitlab_file_path_invalid").into());
     }
     let patch = (!diff_omitted(row))
         .then(|| string(row, "/diff"))

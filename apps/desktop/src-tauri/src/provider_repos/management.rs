@@ -1,3 +1,4 @@
+use crate::i18n::message;
 use super::{
     paged,
     publication::{api_method, viewer},
@@ -46,9 +47,9 @@ fn configured(path: &Path, remote: &str) -> Result<(remotes::Remote, Repository)
         .remotes
         .into_iter()
         .find(|item| item.name == remote)
-        .ok_or("Il remote locale non esiste più.")?;
+        .ok_or(message("management_remote_gone"))?;
     let repo = Repository::parse(remote, &fields.url)
-        .ok_or("La gestione è disponibile per GitHub, Bitbucket Cloud e GitLab.com.")?;
+        .ok_or(message("management_unsupported_provider"))?;
     Ok((fields, repo))
 }
 
@@ -90,15 +91,15 @@ fn admin_blockers(
     data: &Value,
     id: &str,
 ) -> (Option<String>, Option<String>) {
-    const ADMIN: &str = "Serve l’accesso amministrativo al repository.";
+    let admin = || message("management_admin_needed").into();
     match repo.provider {
         Provider::GitHub => {
             let denied = data.pointer("/permissions/admin").and_then(Value::as_bool) == Some(false);
             // Organizations can grant some settings permissions through custom roles.
             let personal = data.pointer("/owner/type").and_then(Value::as_str) == Some("User");
             (
-                (denied && personal).then(|| ADMIN.into()),
-                denied.then(|| ADMIN.into()),
+                (denied && personal).then(admin),
+                denied.then(admin),
             )
         }
         Provider::Bitbucket => {
@@ -116,7 +117,7 @@ fn admin_blockers(
                     .map(|row| text(row, "/permission"))
             });
             let blocker =
-                matches!(level.as_deref(), Some("read" | "write")).then(|| ADMIN.to_owned());
+                matches!(level.as_deref(), Some("read" | "write")).then(admin);
             (blocker.clone(), blocker)
         }
         Provider::GitLab => {
@@ -139,13 +140,13 @@ fn admin_blockers(
                     .and_then(Value::as_bool)
                     == Some(false))
                 .then(|| {
-                    "L’account GitLab non può modificare le impostazioni del progetto.".into()
+                    message("management_gitlab_cannot_edit").into()
                 }),
                 (result
                     .pointer("/data/project/userPermissions/removeProject")
                     .and_then(Value::as_bool)
                     == Some(false))
-                .then(|| "L’account GitLab non può eliminare il progetto.".into()),
+                .then(|| message("management_gitlab_cannot_delete").into()),
             )
         }
     }
@@ -183,7 +184,7 @@ fn read(repo: &Repository, credential: &accounts::Credential) -> Result<RemoteSe
         || !full_name.eq_ignore_ascii_case(&format!("{}/{}", repo.owner, repo.name))
     {
         return Err(
-            "Il provider ha restituito un repository diverso dal remoto configurato.".into(),
+            message("management_repo_mismatch").into(),
         );
     }
     let (update_blocked, delete_blocked) = admin_blockers(repo, credential, &data, &id);
@@ -209,7 +210,7 @@ fn read(repo: &Repository, credential: &accounts::Credential) -> Result<RemoteSe
 pub fn settings(path: &Path, remote: &str) -> Result<RemoteSettings, String> {
     let (_, repo) = configured(path, remote)?;
     let credential = accounts::publication_credential(repo.provider)
-        .ok_or("Collega il provider in Impostazioni → Account.")?;
+        .ok_or(message("link_provider"))?;
     read(&repo, &credential)
 }
 
@@ -221,7 +222,7 @@ pub fn manage(
 ) -> Result<String, String> {
     let (fields, repo) = configured(path, remote)?;
     let credential = accounts::publication_credential(repo.provider)
-        .ok_or("Collega il provider in Impostazioni → Account.")?;
+        .ok_or(message("link_provider"))?;
     let current = read(&repo, &credential)?;
     let blocker = match &change {
         RemoteChange::Update { .. } => &current.update_blocked,
@@ -237,7 +238,7 @@ pub fn manage(
     };
     if current != expected {
         return Err(
-            "Il repository o l’account è cambiato. Riapri le impostazioni del remoto.".into(),
+            message("management_changed_reopen").into(),
         );
     }
     // Bitbucket's PUT can create a repository by slug. Target the existing UUID.
@@ -252,13 +253,13 @@ pub fn manage(
     match change {
         RemoteChange::Delete { confirmation } => {
             if confirmation != current.full_name {
-                return Err("Digita il nome completo del repository per confermare.".into());
+                return Err(message("management_type_name_to_confirm").into());
             }
             api_method("DELETE", &url, &credential, None)?;
             if repo.provider == Provider::GitLab {
-                return Ok("Eliminazione programmata su GitLab.com. Puoi scollegare il remote dal menu Gestisci remote.".into());
+                return Ok(message("management_deletion_scheduled").into());
             }
-            Ok("Repository eliminato dal provider. Puoi scollegare il remote dal menu Gestisci remote.".into())
+            Ok(message("management_deleted").into())
         }
         RemoteChange::Update {
             name,
@@ -267,12 +268,12 @@ pub fn manage(
         } => {
             let payload = update_payload(&repo, &current, &name, &description, &visibility)?;
             if payload.as_object().is_some_and(|fields| fields.is_empty()) {
-                return Ok("Nessuna modifica da salvare.".into());
+                return Ok(message("management_nothing_to_save").into());
             }
             let method = if github(&repo) { "PATCH" } else { "PUT" };
             let updated = api_method(method, &url, &credential, Some(&payload))?;
             if name == current.name {
-                return Ok("Impostazioni del repository salvate.".into());
+                return Ok(message("management_settings_saved").into());
             }
             let slug = text(
                 &updated,
@@ -283,23 +284,19 @@ pub fn manage(
                 },
             );
             if slug == repo.name {
-                return Ok("Impostazioni del repository salvate.".into());
+                return Ok(message("management_settings_saved").into());
             }
             let actual = full_name(&repo, &updated);
             let renamed = !slug.is_empty()
                 && actual.eq_ignore_ascii_case(&format!("{}/{}", repo.owner, slug));
             if !renamed {
                 return Ok(
-                    "Impostazioni salvate sul provider. Controlla l’URL del remote locale.".into(),
+                    message("management_saved_check_url").into(),
                 );
             }
             match update_local_urls(path, &fields, &repo, &slug) {
-                Ok(()) => Ok(format!(
-                    "Repository rinominato in {actual}. URL del remote aggiornato."
-                )),
-                Err(error) => Ok(format!(
-                    "Repository rinominato in {actual}. Aggiorna l’URL del remote locale. {error}"
-                )),
+                Ok(()) => Ok(message("management_renamed_url_updated").param("actual", actual).into()),
+                Err(error) => Ok(message("management_renamed_update_url").param("actual", actual).detail(error).into()),
             }
         }
     }
@@ -321,7 +318,7 @@ fn update_payload(
                 .bytes()
                 .all(|ch| ch.is_ascii_alphanumeric() || b"._-".contains(&ch))
         {
-            return Err("Usa lettere, numeri, punti, trattini o underscore nel nome.".into());
+            return Err(message("management_name_chars").into());
         }
         payload["name"] = json!(name);
         if repo.provider == Provider::GitLab {
@@ -330,13 +327,13 @@ fn update_payload(
     }
     if description != current.description {
         if description.chars().count() > 350 {
-            return Err("La descrizione è troppo lunga.".into());
+            return Err(message("management_description_too_long").into());
         }
         payload["description"] = json!(description);
     }
     if visibility != current.visibility {
         if !matches!(visibility, "public" | "private") {
-            return Err("Visibilità non valida.".into());
+            return Err(message("management_visibility_invalid").into());
         }
         if repo.provider != Provider::Bitbucket {
             payload["visibility"] = json!(visibility);
@@ -369,7 +366,7 @@ fn update_local_urls(
     repo: &Repository,
     slug: &str,
 ) -> Result<(), String> {
-    let renamed = renamed_url(&remote.url, repo, slug).ok_or("URL locale inatteso.")?;
+    let renamed = renamed_url(&remote.url, repo, slug).ok_or(message("management_local_url_unexpected"))?;
     let changes = [
         ("url", remote.url.as_str(), renamed),
         (
@@ -397,7 +394,7 @@ fn update_local_urls(
                     old,
                 ],
             )
-            .map_err(|_| "Impossibile aggiornare la configurazione Git locale.")?;
+            .map_err(|_| message("management_local_config_failed"))?;
         }
     }
     Ok(())

@@ -1,3 +1,4 @@
+use crate::i18n::message;
 use crate::agent_status::{Monitor, Status};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::{
@@ -75,13 +76,13 @@ impl Session {
         }
         if let Some(prompt) = prompt.map(str::trim).filter(|prompt| !prompt.is_empty()) {
             if matches!(program, Program::Shell) {
-                return Err("La shell non accetta istruzioni iniziali.".into());
+                return Err(message("shell_no_startup_commands").into());
             }
             // The positional prompt goes last, after any option the status monitor added.
             command.arg(prompt);
         }
         let session = Self::open_command(path, command, monitor, send)
-            .map_err(|error| format!("Impossibile avviare {executable}: {error}"))?;
+            .map_err(|error| message("program_start_failed").param("program", &executable).param("error", error))?;
         if let Some(monitor) = &session.monitor {
             monitor.watch(status)?;
         }

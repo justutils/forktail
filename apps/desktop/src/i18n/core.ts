@@ -56,9 +56,9 @@ export function decodeMessage(text: string): Coded | null {
 }
 
 /** Text for a message from the backend: a coded one is translated, anything else shown as it is. */
-export function backendMessage(catalog: Readonly<Record<string, string>>, language: string, text: string) {
+export function backendMessage(catalog: Readonly<Record<string, string>>, language: string, text: string): string {
   const coded = decodeMessage(text);
   if (!coded) return text;
   const body = translate(catalog, language, `error.${coded.code}`, coded.params);
-  return coded.detail ? `${body}\n\n${coded.detail}` : body;
+  return coded.detail ? `${body}\n\n${backendMessage(catalog, language, coded.detail)}` : body;
 }

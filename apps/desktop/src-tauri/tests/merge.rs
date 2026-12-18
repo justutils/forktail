@@ -218,7 +218,7 @@ fn configured_markers_must_be_removed_before_saving_crlf_resolution() {
     )
     .err()
     .unwrap();
-    assert!(error.contains("marcatori"));
+    assert_eq!(progressive_delivery_desktop::i18n::code_of(&error).as_deref(), Some("conflict_markers_remain"));
     assert_eq!(fs::read(path.join("file")).unwrap(), original.as_bytes());
     assert_eq!(merge::state(path).unwrap().status, MergeStatus::Conflict);
 

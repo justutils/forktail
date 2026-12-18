@@ -1,4 +1,5 @@
 //! Repositories of a connected provider account: list them, then clone the chosen ones.
+use crate::i18n::message;
 use crate::{
     accounts,
     collaboration::{Provider, Repository, remotes},
@@ -96,11 +97,11 @@ fn bitbucket_entry(row: &Value) -> Entry {
 fn get(url: &str, credential: &accounts::Credential) -> Result<Value, String> {
     let (status, body) = accounts::get(url, credential)?;
     match status {
-        200 => serde_json::from_str(&body).map_err(|_| "Risposta del provider non valida.".into()),
+        200 => serde_json::from_str(&body).map_err(|_| message("provider_response_invalid").into()),
         401 | 403 if url.starts_with("https://gitlab.com/") => Err(gitlab_denied(status, &body)),
-        401 => Err("Il provider rifiuta il token: controllalo in Impostazioni → Account.".into()),
-        403 => Err("Il token non ha i permessi per leggere questo elenco.".into()),
-        _ => Err(format!("Il provider ha risposto con l’errore {status}.")),
+        401 => Err(message("provider_rejects_token_settings").into()),
+        403 => Err(message("token_cannot_read_list").into()),
+        _ => Err(message("provider_error_status").param("status", status).into()),
     }
 }
 
@@ -110,17 +111,17 @@ fn gitlab_denied(status: u16, body: &str) -> String {
     let kind = data["error"].as_str().unwrap_or_default();
     let detail = data["error_description"].as_str().or_else(|| data["message"].as_str()).map(str::trim).filter(|text| !text.is_empty());
     let message = if status == 401 {
-        "GitLab rifiuta il token: potrebbe essere scaduto, revocato o copiato in modo incompleto. Creane uno in GitLab → Preferences → Access tokens e salvalo in Impostazioni → Account."
+        message("gitlab_token_rejected")
     } else if kind == "insufficient_granular_scope" {
-        "Al token GitLab manca un permesso. Aggiungilo in GitLab → Preferences → Access tokens: l'elenco dei progetti è un'operazione dell'utente, quindi Projects → Project → Read va spuntato nella sezione «User», non solo in quelle di gruppo o progetto."
+        message("gitlab_scope_granular")
     } else if kind.contains("insufficient_scope") {
-        "Il token GitLab non ha lo scope necessario: crea un token con lo scope api (read_api basta per la sola lettura)."
+        message("gitlab_scope_missing")
     } else {
-        "GitLab non permette al token di leggere i tuoi progetti. Serve lo scope api o read_api su un token personale: i token di progetto o di gruppo non elencano i progetti. Con un token granulare serve Projects → Project → Read nella sezione «User»."
+        message("gitlab_scope_projects")
     };
     match detail {
-        Some(detail) if status == 403 => format!("{message}\n\n{detail}"),
-        _ => message.to_owned(),
+        Some(detail) if status == 403 => message.detail(detail).into(),
+        _ => message.into(),
     }
 }
 
@@ -129,7 +130,7 @@ fn numbered(base: &str, credential: &accounts::Credential, entry: fn(&Value) -> 
     let mut all = Vec::new();
     for page in 1..=MAX_PAGES {
         let data = get(&format!("{base}&per_page=100&page={page}"), credential)?;
-        let rows = data.as_array().ok_or("Risposta del provider non valida.")?;
+        let rows = data.as_array().ok_or(message("provider_response_invalid"))?;
         all.extend(rows.iter().map(entry));
         if rows.len() < 100 {
             break;
@@ -146,7 +147,7 @@ fn paged(first: String, credential: &accounts::Credential) -> Result<Vec<Value>,
         // The token is only ever sent to the API host.
         let Some(url) = next.filter(|url| url.starts_with("https://api.bitbucket.org/")) else { break };
         let data = get(&url, credential)?;
-        all.extend(data["values"].as_array().ok_or("Risposta del provider non valida.")?.iter().cloned());
+        all.extend(data["values"].as_array().ok_or(message("provider_response_invalid"))?.iter().cloned());
         next = data["next"].as_str().map(str::to_owned);
     }
     Ok(all)
@@ -169,10 +170,10 @@ fn bitbucket(credential: &accounts::Credential, known: BTreeSet<String>) -> Resu
     let slugs: BTreeSet<String> = match listed {
         Ok(rows) => rows.iter().map(workspace_slug).collect(),
         Err(error) if known.is_empty() => {
-            return Err(format!("{error} Per l’elenco dei repository il token deve poter leggere workspace e repository."));
+            return Err(message("bitbucket_workspaces_unreadable").detail(error).into());
         }
         Err(_) => {
-            warning = Some("Il token non può elencare i workspace: mostro solo quelli dei repository già importati.".into());
+            warning = Some(message("bitbucket_workspaces_not_listed").into());
             known
         }
     };
@@ -181,7 +182,7 @@ fn bitbucket(credential: &accounts::Credential, known: BTreeSet<String>) -> Resu
         let url = format!("https://api.bitbucket.org/2.0/repositories/{slug}?role=member&pagelen=100");
         match paged(url, credential) {
             Ok(rows) => all.extend(rows.iter().map(bitbucket_entry)),
-            Err(error) => warning = Some(format!("Workspace {slug}: {error}")),
+            Err(error) => warning = Some(message("bitbucket_workspace_error").param("slug", slug).detail(error).into()),
         }
     }
     if all.is_empty() && let Some(problem) = warning {
@@ -196,9 +197,9 @@ pub fn list(provider: &str, imported_paths: &[PathBuf]) -> Result<Listing, Strin
         "github" => Provider::GitHub,
         "bitbucket" => Provider::Bitbucket,
         "gitlab" => Provider::GitLab,
-        _ => return Err("Provider non valido.".into()),
+        _ => return Err(message("provider_invalid").into()),
     };
-    let credential = accounts::resolve(provider).ok_or("Collega l’account in Impostazioni → Account.")?;
+    let credential = accounts::resolve(provider).ok_or(message("link_account"))?;
     let local: Vec<Repository> = imported_paths
         .iter()
         .flat_map(|path| remotes(path).unwrap_or_default())
@@ -239,9 +240,9 @@ fn mark_imported(entries: &mut [Entry], local: &[Repository]) {
 /// A folder that already holds that same repository is used as it is; anything else is left alone.
 pub fn prepare(url: &str, parent: &Path) -> Result<(PathBuf, bool), String> {
     // Only provider URLs are accepted, so no local paths or Git transport helpers.
-    let wanted = Repository::parse("origin", url).ok_or("Indirizzo del repository non valido.")?;
+    let wanted = Repository::parse("origin", url).ok_or(message("repository_url_invalid"))?;
     if !parent.is_absolute() {
-        return Err("Indica un percorso assoluto per la cartella di destinazione.".into());
+        return Err(message("clone_parent_absolute").into());
     }
     let target = parent.join(&wanted.name);
     let empty = std::fs::read_dir(&target).map(|mut entries| entries.next().is_none()).unwrap_or(false);
@@ -253,7 +254,7 @@ pub fn prepare(url: &str, parent: &Path) -> Result<(PathBuf, bool), String> {
     if same {
         Ok((target, false))
     } else {
-        Err(format!("La cartella {} esiste già e contiene altro: non è stata toccata.", target.display()))
+        Err(message("clone_folder_not_empty").param("path", target.display()).into())
     }
 }
 
@@ -285,13 +286,19 @@ mod tests {
     #[test]
     fn gitlab_refusals_say_which_token_to_create() {
         let granular = gitlab_denied(403, r#"{"error":"insufficient_granular_scope","error_description":"Missing permission: Project Read"}"#);
-        assert!(granular.contains("sezione «User»") && granular.ends_with("Missing permission: Project Read"));
+        let code = |text: &str| crate::i18n::code_of(text);
+        assert_eq!(code(&granular).as_deref(), Some("gitlab_scope_granular"));
+        assert!(granular.contains("Missing permission: Project Read"));
         let classic = gitlab_denied(403, r#"{"error":"insufficient_scope","error_description":"requires api or read_api"}"#);
-        assert!(classic.contains("scope api") && classic.ends_with("requires api or read_api"));
+        assert_eq!(code(&classic).as_deref(), Some("gitlab_scope_missing"));
+        assert!(classic.contains("requires api or read_api"));
         let other = gitlab_denied(403, "{}");
-        assert!(other.contains("token di progetto o di gruppo") && !other.contains('\n'));
-        assert!(gitlab_denied(401, r#"{"message":"401 Unauthorized"}"#).contains("scaduto"));
-        assert!(gitlab_denied(403, "not json").contains("api o read_api"));
+        assert_eq!(code(&other).as_deref(), Some("gitlab_scope_projects"));
+        assert!(!other.contains("detail"));
+        let rejected = gitlab_denied(401, r#"{"message":"401 Unauthorized"}"#);
+        assert_eq!(code(&rejected).as_deref(), Some("gitlab_token_rejected"));
+        assert!(!rejected.contains("401 Unauthorized"));
+        assert_eq!(code(&gitlab_denied(403, "not json")).as_deref(), Some("gitlab_scope_projects"));
     }
 
     #[test]

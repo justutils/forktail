@@ -1,3 +1,4 @@
+use crate::i18n::message;
 use super::{CreatePull, PullDraft, Repository, assemble_pull_draft, local_pull_tip, string};
 use crate::history::{check_sha, run_git};
 use serde_json::{Value, json};
@@ -16,7 +17,7 @@ impl Branch {
         let name = string(row, "/name");
         let sha = string(row, "/commit/id");
         if name.is_empty() || check_sha(&sha).is_err() {
-            return Err("Il provider ha restituito un branch senza nome o commit valido.".into());
+            return Err(message("gitlab_branch_without_commit").into());
         }
         Ok(Self {
             name,
@@ -76,10 +77,7 @@ pub(super) fn draft(path: &Path, repo: &Repository, source: String) -> Result<Pu
 
 fn blocked_reason(repo: &Repository) -> Option<String> {
     if crate::accounts::resolve(repo.provider).is_none() {
-        return Some(
-            "Collega un account GitLab in Impostazioni → Account per creare la merge request."
-                .into(),
-        );
+        return Some(message("gitlab_link_account_for_mr").into());
     }
     let variables = json!({ "path": format!("{}/{}", repo.owner, repo.name) });
     let result = super::gitlab_actions::graphql_query(
@@ -91,7 +89,7 @@ fn blocked_reason(repo: &Repository) -> Option<String> {
         .pointer("/project/userPermissions/createMergeRequestIn")
         .and_then(Value::as_bool)
         == Some(false))
-    .then(|| "L’account GitLab non può creare merge request in questo progetto.".into())
+    .then(|| message("gitlab_cannot_create_mr").into())
 }
 
 pub(super) fn payload(draft: &CreatePull, title: &str) -> Value {
@@ -106,14 +104,14 @@ pub(super) fn payload(draft: &CreatePull, title: &str) -> Value {
 pub(super) fn verify(path: &Path, repo: &Repository, draft: &CreatePull) -> Result<(), String> {
     for branch in [&draft.source, &draft.destination] {
         run_git(path, &["check-ref-format", &format!("refs/heads/{branch}")])
-            .map_err(|_| "Nome del branch non valido.")?;
+            .map_err(|_| message("branch_name_invalid"))?;
     }
     if draft.source == draft.destination {
-        return Err("Scegli un branch di destinazione diverso dal sorgente.".into());
+        return Err(message("gitlab_target_differs").into());
     }
     let destination = repo.json(&["repository", "branches", &draft.destination], &[])?;
     if string(&destination, "/name") != draft.destination {
-        return Err("Il branch di destinazione non è più disponibile.".into());
+        return Err(message("gitlab_target_gone").into());
     }
     let source = Branch::from_json(&repo.json(&["repository", "branches", &draft.source], &[])?)?;
     let local = local_pull_tip(path, &draft.source);
@@ -127,7 +125,7 @@ fn verify_source(
     local: Option<&str>,
 ) -> Result<(), String> {
     if remote.name != source || remote.sha != expected || local.is_some_and(|sha| sha != expected) {
-        return Err("Il branch sorgente è cambiato. Pubblica i commit e riapri il modulo.".into());
+        return Err(message("gitlab_source_changed_publish").into());
     }
     Ok(())
 }

@@ -55,7 +55,7 @@ pub(super) fn overview_details(repo: &Repository, id: &str) -> Result<Value, Str
     data.pointer("/project/mergeRequest")
         .filter(|mr| mr.is_object())
         .cloned()
-        .ok_or_else(|| "Dettagli della merge request non disponibili su GitLab.".into())
+        .ok_or_else(|| crate::i18n::message("gitlab_mr_details_unavailable").into())
 }
 
 pub(super) fn permissions(flags: &Value) -> Option<PullPermissions> {
@@ -78,7 +78,7 @@ fn permission_flags(repo: &Repository, id: &str) -> Result<Value, String> {
     data.pointer("/project/mergeRequest/userPermissions")
         .filter(|flags| flags.is_object())
         .cloned()
-        .ok_or_else(|| "Permessi della merge request non disponibili su GitLab.".into())
+        .ok_or_else(|| crate::i18n::message("gitlab_mr_permissions_unavailable").into())
 }
 
 pub(super) fn graphql_query(
@@ -103,7 +103,7 @@ fn graphql_data(response: Value) -> Result<Value, String> {
         .get("data")
         .filter(|data| data.is_object())
         .cloned()
-        .ok_or_else(|| "Risposta GraphQL di GitLab non valida.".into())
+        .ok_or_else(|| crate::i18n::message("gitlab_graphql_invalid").into())
 }
 
 fn check_graphql_errors(response: &Value) -> Result<(), String> {
@@ -113,7 +113,7 @@ fn check_graphql_errors(response: &Value) -> Result<(), String> {
     {
         let error = provider_error_message(response);
         return Err(if error.is_empty() {
-            "GitLab ha rifiutato la richiesta.".into()
+            crate::i18n::message("gitlab_request_refused").into()
         } else {
             error.chars().take(500).collect()
         });
@@ -131,7 +131,7 @@ fn current_request(
     let current = repo.json(&[MERGE_REQUESTS, id], &[])?;
     if !review_head_matches(Provider::GitLab, &current, sha, target) {
         return Err(
-            "La merge request è cambiata. Aggiorna l’elenco e ricontrolla le modifiche.".into(),
+            crate::i18n::message("gitlab_mr_changed_recheck").into(),
         );
     }
     Ok(current)
@@ -160,7 +160,7 @@ fn merge_requirements(current: &Value) -> MergePreview {
     if current.pointer("/user/can_merge") == Some(&Value::Bool(false)) {
         result
             .blockers
-            .push("L’account GitLab non può eseguire il merge su questo branch.".into());
+            .push(crate::i18n::message("gitlab_cannot_merge_here").into());
     }
 
     let detailed_status = string(current, "/detailed_merge_status");
@@ -170,12 +170,12 @@ fn merge_requirements(current: &Value) -> MergePreview {
     {
         result
             .blockers
-            .push("La merge request è ancora in bozza.".into());
+            .push(crate::i18n::message("gitlab_mr_still_draft").into());
     }
     if current["has_conflicts"] == true || detailed_status == "conflict" {
         result
             .blockers
-            .push("La merge request contiene conflitti di merge.".into());
+            .push(crate::i18n::message("gitlab_mr_has_conflicts").into());
     }
 
     let pipeline_required = matches!(
@@ -186,9 +186,9 @@ fn merge_requirements(current: &Value) -> MergePreview {
     if pipeline_required || (detailed_status == "mergeable" && !pipeline_status.is_empty()) {
         result.checks.push(MergeCheck {
             name: match detailed_status.as_str() {
-                "security_policy_pipeline_check" => "Pipeline richieste dalle regole di sicurezza",
-                "ci_must_pass" if pipeline_status.is_empty() => "Pipeline obbligatoria assente",
-                _ => "Pipeline GitLab CI/CD",
+                "security_policy_pipeline_check" => crate::i18n::message("gitlab_check_security_pipelines"),
+                "ci_must_pass" if pipeline_status.is_empty() => crate::i18n::message("gitlab_check_pipeline_missing"),
+                _ => crate::i18n::message("gitlab_check_pipeline"),
             }
             .into(),
             state: if pipeline_status.is_empty() && detailed_status == "ci_still_running" {
@@ -208,33 +208,25 @@ fn merge_requirements(current: &Value) -> MergePreview {
         | "ci_must_pass"
         | "ci_still_running"
         | "security_policy_pipeline_check" => None,
-        "approvals_syncing" | "checking" | "preparing" | "unchecked" => {
-            Some("GitLab sta ancora verificando i requisiti. Aggiorna la merge request.")
-        }
-        "not_approved" => Some("Mancano le approvazioni richieste da GitLab."),
-        "requested_changes" => Some("Uno o più revisori hanno chiesto modifiche."),
-        "discussions_not_resolved" => Some("Risolvi le discussioni ancora aperte."),
-        "need_rebase" => Some("Esegui il rebase del branch sorgente sulla destinazione."),
-        "commits_status" => Some("Il branch sorgente deve esistere e contenere commit da unire."),
-        "merge_request_blocked" => Some("Un’altra merge request blocca il merge."),
-        "merge_time" => Some("GitLab consentirà il merge all’ora programmata."),
-        "not_open" => Some("La merge request è chiusa."),
-        "jira_association_missing" => {
-            Some("La merge request deve fare riferimento a un issue Jira.")
-        }
-        "security_policy_violations" => Some("Le regole di sicurezza GitLab bloccano il merge."),
-        "status_checks_must_pass" => Some("I controlli di stato GitLab devono essere superati."),
-        "locked_paths" | "locked_lfs_files" => {
-            Some("Sblocca i file o i percorsi bloccati per eseguire il merge.")
-        }
-        "title_regex" => Some("Il titolo non rispetta le regole del progetto GitLab."),
+        "approvals_syncing" | "checking" | "preparing" | "unchecked" => Some(crate::i18n::message("gitlab_merge_checking")),
+        "not_approved" => Some(crate::i18n::message("gitlab_merge_approvals_missing")),
+        "requested_changes" => Some(crate::i18n::message("gitlab_merge_changes_requested")),
+        "discussions_not_resolved" => Some(crate::i18n::message("gitlab_merge_discussions_open")),
+        "need_rebase" => Some(crate::i18n::message("gitlab_merge_need_rebase")),
+        "commits_status" => Some(crate::i18n::message("gitlab_merge_commits_status")),
+        "merge_request_blocked" => Some(crate::i18n::message("gitlab_merge_blocked_by_other")),
+        "merge_time" => Some(crate::i18n::message("gitlab_merge_scheduled")),
+        "not_open" => Some(crate::i18n::message("gitlab_mr_closed")),
+        "jira_association_missing" => Some(crate::i18n::message("gitlab_merge_needs_jira")),
+        "security_policy_violations" => Some(crate::i18n::message("gitlab_merge_security_policy")),
+        "status_checks_must_pass" => Some(crate::i18n::message("gitlab_merge_status_checks")),
+        "locked_paths" | "locked_lfs_files" => Some(crate::i18n::message("gitlab_merge_locked_paths")),
+        "title_regex" => Some(crate::i18n::message("gitlab_merge_title_regex")),
         _ => {
             result.warning = Some(if detailed_status.is_empty() {
-                "Stato di merge non disponibile. GitLab verificherà i requisiti al merge.".into()
+                crate::i18n::message("gitlab_merge_status_unavailable").into()
             } else {
-                format!(
-                    "Stato di merge GitLab non riconosciuto ({detailed_status}). GitLab verificherà i requisiti al merge."
-                )
+                crate::i18n::message("gitlab_merge_status_unknown").param("status", &detailed_status).into()
             });
             None
         }
@@ -285,9 +277,12 @@ pub(super) fn review(
     let action = review.action.as_str();
     if action == "comment" {
         if body.is_empty() {
-            return Err("Scrivi il testo del commento.".into());
+            return Err(crate::i18n::message("comment_text_needed").into());
         }
-        let message = post_note(repo, id, &plain_markdown(body))?;
+        let message = match post_note(repo, id, &plain_markdown(body))? {
+            Note::Comment => crate::i18n::message("comment_posted"),
+            Note::Reaction => crate::i18n::message("reaction_posted"),
+        };
         return Ok(ReviewOutcome {
             message: message.into(),
             merged: false,
@@ -295,12 +290,12 @@ pub(super) fn review(
         });
     }
     if !matches!(action, "approve" | "request_changes" | "merge") {
-        return Err("Azione di review non valida.".into());
+        return Err(crate::i18n::message("review_action_invalid").into());
     }
     let sha = review.sha.as_str();
     let target = review.target.as_deref();
     if action == "merge" && !review.strategy.is_empty() {
-        return Err("GitLab usa il metodo di merge configurato nel progetto.".into());
+        return Err(crate::i18n::message("gitlab_uses_project_merge_method").into());
     }
     let current = current_request(repo, id, sha, target)?;
     if action == "merge" {
@@ -309,40 +304,52 @@ pub(super) fn review(
             return Err(reason.clone());
         }
         if let Some(check) = preview.checks.iter().find(|check| check.blocking) {
-            return Err(format!("Merge bloccato dal check «{}».", check.name));
+            let blocked = match crate::i18n::code_of(&check.name).as_deref() {
+                Some("gitlab_check_security_pipelines") => crate::i18n::message("merge_blocked_by_security_pipelines"),
+                Some("gitlab_check_pipeline_missing") => crate::i18n::message("merge_blocked_by_missing_pipeline"),
+                Some("gitlab_check_pipeline") => crate::i18n::message("merge_blocked_by_pipeline"),
+                _ => crate::i18n::message("merge_blocked_by_check").param("name", &check.name),
+            };
+            return Err(blocked.into());
         }
         if review.delete_source && !can_delete_source(repo, id, &current, sha) {
-            return Err("GitLab non consente di eliminare questo branch sorgente.".into());
+            return Err(crate::i18n::message("gitlab_source_branch_not_deletable").into());
         }
         return merge(repo, id, sha, review.delete_source);
     }
 
-    let mut message = if action == "approve" {
+    let approve = action == "approve";
+    if approve {
         write_request(
             repo,
             "POST",
             &[MERGE_REQUESTS, id, "approve"],
             &json!({ "sha": sha }),
         )?;
-        "Approvazione inviata.".to_owned()
     } else {
         request_changes(repo, id)?;
-        "Richiesta di modifiche inviata.".to_owned()
-    };
+    }
     let mut comment_pending = None;
-    if !body.is_empty() {
-        match post_note(repo, id, &plain_markdown(body)) {
-            Ok(note) => message.push_str(&format!(" {note}")),
-            Err(error) => {
+    let message = if body.is_empty() {
+        if approve { crate::i18n::message("approval_sent") } else { crate::i18n::message("changes_request_sent") }
+    } else {
+        match (post_note(repo, id, &plain_markdown(body)), approve) {
+            (Ok(Note::Comment), true) => crate::i18n::message("approval_sent_comment_posted"),
+            (Ok(Note::Reaction), true) => crate::i18n::message("approval_sent_reaction_posted"),
+            (Ok(Note::Comment), false) => crate::i18n::message("changes_request_sent_comment_posted"),
+            (Ok(Note::Reaction), false) => crate::i18n::message("changes_request_sent_reaction_posted"),
+            (Err(error), approve) => {
                 comment_pending = Some(true);
-                message.push_str(&format!(
-                    " Esito del commento da verificare nella discussione. {error}"
-                ));
+                if approve {
+                    crate::i18n::message("approval_sent_comment_unverified").detail(error)
+                } else {
+                    crate::i18n::message("changes_request_sent_comment_unverified").detail(error)
+                }
             }
         }
-    }
+    };
     Ok(ReviewOutcome {
-        message,
+        message: message.into(),
         merged: false,
         comment_pending,
     })
@@ -368,7 +375,12 @@ pub(super) fn plain_markdown(body: &str) -> String {
     escaped
 }
 
-fn post_note(repo: &Repository, id: &str, body: &str) -> Result<&'static str, String> {
+enum Note {
+    Comment,
+    Reaction,
+}
+
+fn post_note(repo: &Repository, id: &str, body: &str) -> Result<Note, String> {
     let response = write_request(
         repo,
         "POST",
@@ -376,15 +388,15 @@ fn post_note(repo: &Repository, id: &str, body: &str) -> Result<&'static str, St
         &json!({ "body": body }),
     )?;
     let note: Value = serde_json::from_str(&response).map_err(
-        |_| "Risposta del commento non leggibile. Controlla la discussione prima di riprovare.",
+        |_| crate::i18n::message("gitlab_comment_response_unreadable"),
     )?;
     if note["awardable_type"] == "MergeRequest" {
-        return Ok("Reazione pubblicata.");
+        return Ok(Note::Reaction);
     }
     if note["id"].as_u64().is_some() && note["body"].is_string() {
-        return Ok("Commento pubblicato.");
+        return Ok(Note::Comment);
     }
-    Err("Pubblicazione del commento non confermata da GitLab. Controlla la discussione prima di riprovare.".into())
+    Err(crate::i18n::message("gitlab_comment_unconfirmed").into())
 }
 
 fn request_changes(repo: &Repository, id: &str) -> Result<(), String> {
@@ -395,7 +407,7 @@ fn request_changes(repo: &Repository, id: &str) -> Result<(), String> {
     });
     let body = repo.request_url("POST", &url, false, "application/json", Some(&payload))?;
     let response = serde_json::from_str(&body).map_err(
-        |_| "Risposta della review non leggibile. Aggiorna la merge request prima di riprovare.",
+        |_| crate::i18n::message("gitlab_review_response_unreadable"),
     )?;
     confirm_request_changes(graphql_data(response)?)
 }
@@ -404,7 +416,7 @@ fn confirm_request_changes(data: Value) -> Result<(), String> {
     let result = &data["mergeRequestRequestChanges"];
     check_graphql_errors(result)?;
     if !result["mergeRequest"]["iid"].is_string() {
-        return Err("GitLab non ha confermato la richiesta di modifiche.".into());
+        return Err(crate::i18n::message("gitlab_changes_request_unconfirmed").into());
     }
     Ok(())
 }
@@ -422,18 +434,18 @@ fn merge(
         &json!({ "sha": sha, "should_remove_source_branch": delete_source }),
     )?;
     let outcome: Value = serde_json::from_str(&response).map_err(
-        |_| "Risposta del merge non leggibile. Aggiorna la merge request prima di riprovare.",
+        |_| crate::i18n::message("gitlab_merge_response_unreadable"),
     )?;
     if outcome["state"] != "merged" {
         return Err(
-            "Merge non confermato da GitLab. Aggiorna la merge request prima di riprovare.".into(),
+            crate::i18n::message("gitlab_merge_unconfirmed").into(),
         );
     }
     Ok(ReviewOutcome {
         message: if delete_source {
-            "Merge completato. Eliminazione del branch richiesta a GitLab."
+            crate::i18n::message("gitlab_merge_completed_delete_requested")
         } else {
-            "Merge completato."
+            crate::i18n::message("merge_completed")
         }
         .into(),
         merged: true,

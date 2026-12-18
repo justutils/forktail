@@ -1,15 +1,16 @@
 //! Branch, tag and HEAD actions offered by the history context menus.
 
+use crate::i18n::message;
 use crate::history::{check_sha, run_git, run_git_write};
 use std::path::Path;
 
 fn check_branch_name(path: &Path, name: &str) -> Result<(), String> {
     if name.is_empty() || name.starts_with('-') {
-        return Err("Nome del branch non valido.".into());
+        return Err(message("branch_name_invalid").into());
     }
     run_git(path, &["check-ref-format", &format!("refs/heads/{name}")])
         .map(|_| ())
-        .map_err(|_| format!("«{name}» non è un nome di branch valido."))
+        .map_err(|_| message("branch_name_not_valid_named").param("name", name).into())
 }
 
 fn exists(path: &Path, reference: &str) -> bool {
@@ -18,7 +19,7 @@ fn exists(path: &Path, reference: &str) -> bool {
 
 fn idle(path: &Path) -> Result<(), String> {
     if crate::merge::state(path)?.operation.is_some() {
-        return Err("Completa prima l’operazione Git in corso.".into());
+        return Err(message("git_operation_finish_first").into());
     }
     Ok(())
 }
@@ -27,11 +28,11 @@ fn idle(path: &Path) -> Result<(), String> {
 pub fn checkout_remote(path: &Path, remote: &str) -> Result<String, String> {
     idle(path)?;
     if remote.starts_with('-') || !exists(path, &format!("refs/remotes/{remote}")) {
-        return Err("Branch remoto non disponibile.".into());
+        return Err(message("remote_branch_unavailable").into());
     }
-    let local = remote.split_once('/').map(|(_, name)| name).ok_or("Branch remoto non valido.")?;
+    let local = remote.split_once('/').map(|(_, name)| name).ok_or(message("remote_branch_invalid"))?;
     if exists(path, &format!("refs/heads/{local}")) {
-        return Err(format!("Esiste già un branch locale «{local}». Passa a quello."));
+        return Err(message("branch_exists_locally_switch").param("name", local).into());
     }
     run_git_write(path, &["switch", "--track", &format!("refs/remotes/{remote}")])
         .or_else(|_| run_git_write(path, &["switch", "-c", local, "--track", remote]))
@@ -47,11 +48,11 @@ pub fn checkout_detached(path: &Path, sha: &str) -> Result<String, String> {
 pub fn rename_branch(path: &Path, from: &str, to: &str) -> Result<String, String> {
     let to = to.trim();
     if from.starts_with('-') || !exists(path, &format!("refs/heads/{from}")) {
-        return Err("Branch non disponibile.".into());
+        return Err(message("branch_unavailable").into());
     }
     check_branch_name(path, to)?;
     if exists(path, &format!("refs/heads/{to}")) {
-        return Err(format!("Il branch «{to}» esiste già."));
+        return Err(message("branch_exists").param("name", to).into());
     }
     run_git_write(path, &["branch", "-m", "--", from, to])
 }
@@ -87,7 +88,7 @@ fn remote_of(path: &Path, name: &str) -> Option<String> {
 /// What deleting `name` would lose, shown before asking for confirmation.
 pub fn branch_info(path: &Path, name: &str) -> Result<BranchInfo, String> {
     if name.starts_with('-') || !exists(path, &format!("refs/heads/{name}")) {
-        return Err("Branch non disponibile.".into());
+        return Err(message("branch_unavailable").into());
     }
     let current = run_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"]).is_ok_and(|head| head.trim() == name);
     let own = format!("refs/heads/{name}");
@@ -122,11 +123,11 @@ pub fn delete_branch(
     check_branch_name(path, name)?;
     let reference = format!("refs/heads/{name}");
     if run_git(path, &["symbolic-ref", "--quiet", "HEAD"]).is_ok_and(|head| head.trim() == reference) {
-        return Err("Non puoi eliminare il branch corrente: passa prima a un altro branch.".into());
+        return Err(message("branch_delete_current").into());
     }
     let remote_branch = if let Some(remote) = remote {
         if remote_of(path, name).as_deref() != Some(remote.name.as_str()) {
-            return Err("Il branch remoto associato è cambiato. Riapri la conferma.".into());
+            return Err(message("branch_delete_remote_changed").into());
         }
         let (server, reference) = prepare_remote_delete(path, &remote.name, &remote.sha)?;
         Some((remote, server, reference))
@@ -144,7 +145,11 @@ pub fn delete_branch(
             }
             Err(error) => return Ok(BranchDeletion {
                 status: "partial",
-                output: format!("Il branch locale «{name}» è stato eliminato. Git non ha confermato l’eliminazione del branch remoto «{}».\n\n{output}\n{error}", remote.name),
+                output: message("branch_delete_partial")
+                    .param("name", name)
+                    .param("remote", &remote.name)
+                    .detail(format!("{output}\n{error}"))
+                    .into(),
             }),
         }
     }
@@ -154,7 +159,7 @@ pub fn delete_branch(
 fn remote_tip(path: &Path, remote_branch: &str) -> Result<String, String> {
     run_git(path, &["show-ref", "--hash", "--verify", &format!("refs/remotes/{remote_branch}")])
         .map(|sha| sha.trim().to_owned())
-        .map_err(|_| "Branch remoto non disponibile.".into())
+        .map_err(|_| message("remote_branch_unavailable").into())
 }
 
 fn prepare_remote_delete<'a>(
@@ -164,14 +169,14 @@ fn prepare_remote_delete<'a>(
 ) -> Result<(&'a str, String), String> {
     check_sha(expected)?;
     if remote_tip(path, remote_branch)? != expected {
-        return Err("Il branch remoto è cambiato. Aggiorna la cronologia e riapri la conferma.".into());
+        return Err(message("remote_branch_deletion_changed").into());
     }
-    let (remote, branch) = remote_branch.split_once('/').ok_or("Branch remoto non valido.")?;
+    let (remote, branch) = remote_branch.split_once('/').ok_or(message("remote_branch_invalid"))?;
     if remote.starts_with('-') || !run_git(path, &["remote"])?.lines().any(|name| name == remote) {
-        return Err("Remoto non configurato.".into());
+        return Err(message("remote_not_configured").into());
     }
     let reference = format!("refs/heads/{branch}");
-    run_git(path, &["check-ref-format", &reference]).map_err(|_| "Branch remoto non valido.")?;
+    run_git(path, &["check-ref-format", &reference]).map_err(|_| message("remote_branch_invalid"))?;
     Ok((remote, reference))
 }
 
@@ -182,24 +187,23 @@ fn push_remote_delete(path: &Path, remote: &str, reference: &str, expected: &str
     run_git_write(path, &[
         "push", "--no-follow-tags", "--recurse-submodules=no", &lease, "--", remote, &deletion,
     ])
-    .map_err(|error| {
+}
+
+/// Deletes `remote/branch` on the server only at the confirmed tip.
+pub fn delete_remote_branch(path: &Path, remote_branch: &str, expected: &str) -> Result<String, String> {
+    let (remote, reference) = prepare_remote_delete(path, remote_branch, expected)?;
+    push_remote_delete(path, remote, &reference, expected).map_err(|error| {
         if error.contains("(stale info)") {
-            format!("Il branch sul remoto è cambiato. Esegui un fetch e riapri la conferma.\n\n{error}")
+            message("remote_branch_changed_fetch").detail(error).into()
         } else {
             error
         }
     })
 }
 
-/// Deletes `remote/branch` on the server only at the confirmed tip.
-pub fn delete_remote_branch(path: &Path, remote_branch: &str, expected: &str) -> Result<String, String> {
-    let (remote, reference) = prepare_remote_delete(path, remote_branch, expected)?;
-    push_remote_delete(path, remote, &reference, expected)
-}
-
 pub fn delete_tag(path: &Path, name: &str) -> Result<String, String> {
     if name.starts_with('-') || !exists(path, &format!("refs/tags/{name}")) {
-        return Err("Tag non disponibile.".into());
+        return Err(message("tag_unavailable").into());
     }
     run_git_write(path, &["tag", "-d", "--", name])
 }
@@ -212,9 +216,9 @@ pub fn reset_branch(path: &Path, sha: &str, mode: &str) -> Result<String, String
     let flag = match mode {
         "soft" => "--soft",
         "mixed" => "--mixed",
-        _ => return Err("Tipo di reset non valido.".into()),
+        _ => return Err(message("reset_type_invalid").into()),
     };
-    run_git(path, &["symbolic-ref", "--quiet", "HEAD"]).map_err(|_| "Passa a un branch prima del reset.")?;
+    run_git(path, &["symbolic-ref", "--quiet", "HEAD"]).map_err(|_| message("reset_switch_to_branch"))?;
     let head = run_git(path, &["rev-parse", "--verify", "HEAD"])?.trim().to_owned();
     crate::recovery::save(path, "reset", &head)?;
     run_git_write(path, &["reset", flag, sha, "--"])

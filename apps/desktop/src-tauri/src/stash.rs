@@ -1,3 +1,4 @@
+use crate::i18n::message;
 use crate::history::{run_git, run_git_write};
 use serde::Serialize;
 use std::path::Path;
@@ -26,7 +27,7 @@ fn verify(path: &Path, sha: &str) -> Result<(), String> {
     if list(path)?.iter().any(|entry| entry.sha == sha) {
         Ok(())
     } else {
-        Err("Lo stash non è più disponibile. Aggiorna l’elenco.".into())
+        Err(message("stash_unavailable").into())
     }
 }
 

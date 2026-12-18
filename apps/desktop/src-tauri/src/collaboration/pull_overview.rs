@@ -1,5 +1,6 @@
 //! Summary of a pull request for its page: state, branches, description, reviewers and labels.
 
+use crate::i18n::message;
 use super::{gitlab_actions, pull_id, status, string, Provider, Repository};
 use serde::Serialize;
 use serde_json::Value;
@@ -153,7 +154,7 @@ fn github_reviews(repo: &Repository, id: &str) -> Result<Value, String> {
     data.pointer("/data/repository/pullRequest")
         .filter(|pr| pr.is_object())
         .cloned()
-        .ok_or_else(|| "Revisioni GitHub non disponibili.".into())
+        .ok_or_else(|| message("github_reviews_unavailable").into())
 }
 
 fn bitbucket(repo: &Repository, id: &str) -> Result<PullOverview, String> {
@@ -238,7 +239,7 @@ fn gitlab_overview(
         Some("closed" | "locked") => "closed",
         Some("opened") if draft => "draft",
         Some("opened") => "open",
-        _ => return Err("Stato della merge request di GitLab non valido.".into()),
+        _ => return Err(message("gitlab_mr_state_invalid").into()),
     };
     let mut reviewers = Vec::new();
     for user in gitlab_array(&pr["reviewers"]) {

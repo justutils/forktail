@@ -1,3 +1,4 @@
+use crate::i18n::message;
 use crate::history::{run_git, run_git_write};
 use serde::Serialize;
 use std::{
@@ -94,22 +95,22 @@ pub fn action(parent: &Path, relative: &str, action: &str) -> Result<String, Str
             .components()
             .all(|component| matches!(component, Component::Normal(_)))
     {
-        return Err("Percorso del submodule non valido.".into());
+        return Err(message("submodule_path_invalid").into());
     }
     let entry = list(parent)?
         .into_iter()
         .find(|entry| entry.path == relative)
-        .ok_or("Il submodule non è registrato nel repository padre.")?;
+        .ok_or(message("submodule_not_registered"))?;
     if entry.conflicted {
         return Err(
-            "Risolvi prima il conflitto sul riferimento del submodule nel repository padre.".into(),
+            message("submodule_resolve_conflict_first").into(),
         );
     }
     if entry.initialized {
         let base = crate::paths::canonical(parent)?;
         let directory = crate::paths::canonical(&entry.directory)?;
         if directory != crate::paths::join_git(&base, relative) {
-            return Err("La cartella del submodule contiene un collegamento simbolico.".into());
+            return Err(message("submodule_symlink_folder").into());
         }
     }
     match action {
@@ -127,7 +128,7 @@ pub fn action(parent: &Path, relative: &str, action: &str) -> Result<String, Str
         ),
         "align" if entry.initialized => {
             if entry.dirty {
-                return Err("Salva le modifiche locali nel submodule prima di allinearlo.".into());
+                return Err(message("submodule_save_local_changes").into());
             }
             if let (None, Some(current), Some(expected)) =
                 (&entry.branch, &entry.current, &entry.expected)
@@ -144,7 +145,7 @@ pub fn action(parent: &Path, relative: &str, action: &str) -> Result<String, Str
                 .is_empty()
             {
                 return Err(
-                    "Crea un branch dal commit corrente del submodule prima di allinearlo.".into(),
+                    message("submodule_create_branch_first").into(),
                 );
             }
             run_git_write(
@@ -152,6 +153,6 @@ pub fn action(parent: &Path, relative: &str, action: &str) -> Result<String, Str
                 &["submodule", "update", "--checkout", "--", relative],
             )
         }
-        _ => Err("Azione indisponibile per questo submodule.".into()),
+        _ => Err(message("submodule_action_unavailable").into()),
     }
 }

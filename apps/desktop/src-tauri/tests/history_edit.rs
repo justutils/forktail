@@ -81,10 +81,10 @@ fn refuses_published_commits_and_unchanged_plans() {
     git(&path, &["push", "-q", "-u", "origin", "main"]);
     let local = commit(&path, "c.txt", "Local");
 
-    assert!(preview(&path, &pushed).err().unwrap().contains("già stato inviato"));
+    assert_eq!(progressive_delivery_desktop::i18n::code_of(&preview(&path, &pushed).err().unwrap()).as_deref(), Some("history_edit_already_pushed"));
     let edit = preview(&path, &local).unwrap();
     let unchanged = EditPlan { branch: edit.branch.clone(), head: edit.head.clone(), base: pushed.clone(), steps: vec![step(&local, &[], None)] };
-    assert!(apply(&path, &unchanged).err().unwrap().contains("Nessuna modifica"));
+    assert_eq!(progressive_delivery_desktop::i18n::code_of(&apply(&path, &unchanged).err().unwrap()).as_deref(), Some("history_edit_no_changes"));
 
     fs::write(path.join("c.txt"), "dirty").unwrap();
     assert!(preview(&path, &local).unwrap().dirty);

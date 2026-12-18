@@ -49,7 +49,7 @@ fn identity_comes_from_the_repository_then_the_provider_then_git() {
 
     git(&project, &["config", "remote.origin.url", "git@github.com:me/repo.git"]);
     assert_eq!(email(&project), "global@example.invalid");
-    assert_eq!(identity::read(&project, &config).name.inherited.source, "Git globale");
+    assert_eq!(progressive_delivery_desktop::i18n::code_of(&identity::read(&project, &config).name.inherited.source).as_deref(), Some("identity_source_global"));
     assert!(identity::save_provider(&config, "github", "-x", "").is_err());
 
     identity::save_provider(&config, "bitbucket", "", "").unwrap();

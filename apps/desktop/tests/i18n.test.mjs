@@ -72,6 +72,11 @@ test('a coded backend message is translated, with its raw detail after it', () =
   assert.equal(backendMessage(catalog, 'it', coded('remote_missing', { name: 'o' }, 'fatal: x')), 'Il remote «o» non esiste.\n\nfatal: x');
 });
 
+test('a coded detail is translated too, so an inner provider error never shows as raw JSON', () => {
+  const catalog = { 'error.outer': 'Fallito.', 'error.inner': 'Token scaduto.' };
+  assert.equal(backendMessage(catalog, 'it', coded('outer', {}, coded('inner'))), 'Fallito.\n\nToken scaduto.');
+});
+
 test('plain backend text, such as git output, is shown untouched', () => {
   assert.equal(backendMessage({}, 'en', 'fatal: not a repository'), 'fatal: not a repository');
   assert.equal(decodeMessage('\u001fi18n:{broken'), null);

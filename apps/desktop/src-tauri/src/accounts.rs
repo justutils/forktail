@@ -1,4 +1,5 @@
 //! Tokens of the Git providers: saved in the system keyring, with environment variables and `gh` as fallback.
+use crate::i18n::message;
 use crate::collaboration::Provider;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -48,7 +49,7 @@ fn key(provider: Provider) -> &'static str {
 }
 
 fn parse_provider(name: &str) -> Result<Provider, String> {
-    PROVIDERS.into_iter().find(|&provider| key(provider) == name).ok_or("Provider non valido.".into())
+    PROVIDERS.into_iter().find(|&provider| key(provider) == name).ok_or(message("provider_invalid").into())
 }
 
 /// Keyring reads are remembered: pipelines are polled often and each read goes through D-Bus.
@@ -59,7 +60,7 @@ fn entry(provider: Provider) -> Result<keyring::Entry, String> {
 }
 
 fn keyring_error(error: keyring::Error) -> String {
-    format!("Portachiavi di sistema non disponibile: {error}")
+    message("keyring_unavailable").param("error", error).into()
 }
 
 fn saved(provider: Provider) -> Result<Option<Credential>, String> {
@@ -216,10 +217,10 @@ pub(crate) fn request_method(method: &str, url: &str, credential: &Credential, p
         drop(body);
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     };
-    let output = run().map_err(|error| format!("Impossibile avviare curl: {error}"))?;
+    let output = run().map_err(|error| message("curl_start_failed").param("error", error))?;
     let (body, status) = output.rsplit_once('\n').unwrap_or(("", &output));
     match status.trim().parse() {
-        Ok(0) | Err(_) => Err("Il provider non è raggiungibile.".into()),
+        Ok(0) | Err(_) => Err(message("provider_unreachable").into()),
         Ok(status) => Ok((status, body.to_owned())),
     }
 }
@@ -236,11 +237,11 @@ fn check(provider: Provider, credential: &Credential) -> Check {
 fn credential(provider: Provider, token: &str, email: &str) -> Result<Credential, String> {
     let (token, email) = (token.trim(), email.trim());
     if !valid_token(token) {
-        return Err("Il token contiene caratteri non ammessi o è vuoto.".into());
+        return Err(message("token_invalid").into());
     }
     let email = (provider == Provider::Bitbucket && !email.is_empty()).then(|| email.to_owned());
     if email.as_deref().is_some_and(|email| !valid_email(email)) {
-        return Err("Email non valida.".into());
+        return Err(message("email_invalid").into());
     }
     Ok(Credential { token: token.into(), email })
 }
@@ -251,12 +252,12 @@ pub fn save(provider: &str, token: &str, email: &str) -> Result<String, String> 
     let credential = credential(provider, token, email)?;
     let message = match check(provider, &credential) {
         Check::Rejected if provider == Provider::Bitbucket && credential.email.is_none() => {
-            return Err("Bitbucket rifiuta il token. Per un API token Atlassian serve anche l’email dell’account.".into());
+            return Err(message("bitbucket_token_needs_email").into());
         }
-        Check::Rejected => return Err("Il provider rifiuta queste credenziali: controlla il token e che non sia scaduto.".into()),
-        Check::Accepted(Some(name)) => format!("Collegato come {name}."),
-        Check::Accepted(None) => "Token accettato e salvato.".into(),
-        Check::Unknown => "Token salvato, ma non è stato possibile verificarlo ora.".into(),
+        Check::Rejected => return Err(message("provider_rejects_credentials").into()),
+        Check::Accepted(Some(name)) => message("account_connected_as").param("name", name).into(),
+        Check::Accepted(None) => message("token_accepted_saved").into(),
+        Check::Unknown => message("token_saved_unverified").into(),
     };
     let text = serde_json::to_string(&credential).map_err(|error| error.to_string())?;
     entry(provider)?.set_password(&text).map_err(keyring_error)?;

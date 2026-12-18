@@ -1,6 +1,7 @@
 //! Interactive history editing: reorder, combine, drop and reword the
 //! unpublished commits of the current branch through `git rebase -i`.
 
+use crate::i18n::message;
 use crate::history::{check_sha, run_git};
 use crate::merge::{self, MergeState};
 use serde::{Deserialize, Serialize};
@@ -75,44 +76,42 @@ fn commits(path: &Path, revisions: &[&str]) -> Result<Vec<EditableCommit>, Strin
 pub fn preview(path: &Path, first: &str) -> Result<EditPreview, String> {
     check_sha(first)?;
     if merge::state(path)?.operation.is_some() {
-        return Err("Completa prima l’operazione Git in corso.".into());
+        return Err(message("git_operation_finish_first").into());
     }
     let branch = run_git(path, &["symbolic-ref", "--quiet", "HEAD"])
-        .map_err(|_| "Passa a un branch per modificarne la cronologia.")?
+        .map_err(|_| message("history_edit_branch_needed"))?
         .trim()
         .to_owned();
     let name = branch.trim_start_matches("refs/heads/").to_owned();
     let head = run_git(path, &["rev-parse", "--verify", "HEAD"])?.trim().to_owned();
     if run_git(path, &["merge-base", "--is-ancestor", first, &head]).is_err() {
-        return Err(format!("Il commit non fa parte della cronologia di {name}."));
+        return Err(message("history_edit_not_in_branch").param("name", &name).into());
     }
     let base = run_git(path, &["rev-parse", "--verify", "--quiet", &format!("{first}^")])
-        .map_err(|_| "Il commit iniziale del repository non si può modificare.")?
+        .map_err(|_| message("history_edit_root_commit"))?
         .trim()
         .to_owned();
     let range = format!("{base}..{head}");
     if !run_git(path, &["rev-list", "--merges", &range, "--"])?.trim().is_empty() {
-        return Err("La cronologia scelta contiene commit di merge, che l’editor non gestisce.".into());
+        return Err(message("history_edit_has_merges").into());
     }
     let published = run_git(path, &["for-each-ref", "--contains", first, "--format=%(refname:short)", "refs/remotes"])?;
     if let Some(remote) = published.lines().next() {
-        return Err(format!(
-            "Il commit è già stato inviato al remoto ({remote}). Si possono modificare solo i commit non ancora inviati."
-        ));
+        return Err(message("history_edit_already_pushed").param("remote", remote).into());
     }
     let list = commits(path, &[&range])?;
     if list.len() > MAX_COMMITS {
-        return Err(format!("Si possono modificare al massimo {MAX_COMMITS} commit alla volta."));
+        return Err(message("history_edit_too_many").param("max", MAX_COMMITS).into());
     }
-    let base = commits(path, &["-1", &base])?.pop().ok_or("Commit di base non trovato.")?;
+    let base = commits(path, &["-1", &base])?.pop().ok_or(message("history_edit_base_missing"))?;
     let dirty = !run_git(path, &["status", "--porcelain", "--untracked-files=no"])?.is_empty();
     Ok(EditPreview { branch, name, head, base, commits: list, dirty })
 }
 
 fn quote(path: &Path) -> Result<String, String> {
-    let text = path.to_str().ok_or("Percorso non valido.")?;
+    let text = path.to_str().ok_or(message("path_invalid"))?;
     if text.contains('\'') {
-        return Err("Il percorso del repository contiene un apice, non supportato.".into());
+        return Err(message("history_edit_quote_in_path").into());
     }
     Ok(format!("'{text}'"))
 }
@@ -125,28 +124,28 @@ pub fn apply(path: &Path, plan: &EditPlan) -> Result<MergeState, String> {
         .lines()
         .map(str::to_owned)
         .collect();
-    let first = original.first().ok_or("Nessun commit da modificare.")?;
+    let first = original.first().ok_or(message("history_edit_nothing"))?;
     let live = preview(path, first)?;
     if live.head != plan.head || live.branch != plan.branch || live.base.sha != plan.base {
-        return Err("Il branch è cambiato. Riapri l’editor della cronologia.".into());
+        return Err(message("history_edit_branch_changed").into());
     }
     if live.dirty {
-        return Err("Salva o metti da parte le modifiche locali prima di applicare.".into());
+        return Err(message("save_or_stash_local_changes").into());
     }
     let known: HashSet<&str> = original.iter().map(String::as_str).collect();
     let mut seen = HashSet::new();
     for sha in plan.steps.iter().flat_map(|step| std::iter::once(&step.sha).chain(&step.combined)) {
         if !known.contains(sha.as_str()) || !seen.insert(sha.as_str()) {
-            return Err("Il piano contiene commit non validi o ripetuti.".into());
+            return Err(message("history_edit_plan_invalid").into());
         }
     }
     if plan.steps.iter().any(|step| step.message.as_deref().is_some_and(|m| m.trim().is_empty())) {
-        return Err("Il messaggio di un commit non può essere vuoto.".into());
+        return Err(message("history_edit_message_empty").into());
     }
     let unchanged = plan.steps.len() == original.len()
         && plan.steps.iter().zip(&original).all(|(step, sha)| &step.sha == sha && step.combined.is_empty() && step.message.is_none());
     if unchanged {
-        return Err("Nessuna modifica da applicare.".into());
+        return Err(message("history_edit_no_changes").into());
     }
 
     let folder = run_git(path, &["rev-parse", "--path-format=absolute", "--git-path", "progressive-delivery-edit"])?;

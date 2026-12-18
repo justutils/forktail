@@ -1,3 +1,4 @@
+use crate::i18n::message;
 use crate::history::{run_git, run_git_write};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -42,10 +43,10 @@ fn entries(project: &Path) -> Result<Vec<(String, LinkedWorktree)>, String> {
 
 pub fn add(project: &Path, destination: &Path, branch: &str) -> Result<String, String> {
     if !destination.is_absolute() || destination.symlink_metadata().is_ok() {
-        return Err("Indica un percorso assoluto per una nuova cartella.".into());
+        return Err(message("absolute_path_new_folder").into());
     }
     if branch.starts_with('-') {
-        return Err("Nome del branch non valido.".into());
+        return Err(message("branch_name_invalid").into());
     }
     run_git(
         project,
@@ -53,7 +54,7 @@ pub fn add(project: &Path, destination: &Path, branch: &str) -> Result<String, S
     )?;
     let path = destination
         .to_str()
-        .ok_or("Percorso del worktree non valido.")?;
+        .ok_or(message("worktree_path_invalid"))?;
     run_git_write(
         project,
         &["worktree", "add", "-b", branch, "--", path, "HEAD"],
@@ -64,14 +65,14 @@ pub fn add(project: &Path, destination: &Path, branch: &str) -> Result<String, S
 /// a worktree with changes or locked, so nothing is lost.
 pub fn remove(project: &Path, target: &Path) -> Result<String, String> {
     let trees = entries(project)?;
-    let (_, main) = trees.first().ok_or("Nessun worktree trovato.")?;
+    let (_, main) = trees.first().ok_or(message("worktree_none_found"))?;
     if target == main.path {
-        return Err("Il worktree principale non si può rimuovere.".into());
+        return Err(message("worktree_main_not_removable").into());
     }
     let (reported, _) = trees
         .iter()
         .find(|(_, tree)| tree.path == target)
-        .ok_or("Worktree sconosciuto.")?;
+        .ok_or(message("worktree_unknown"))?;
     run_git_write(project, &["worktree", "remove", "--", reported])
 }
 

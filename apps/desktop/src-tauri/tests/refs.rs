@@ -40,7 +40,7 @@ fn branch_tag_and_reset_actions_keep_work_recoverable() {
     refs::delete_branch(&path, "renamed", false, None).unwrap();
     git(&path, &["switch", "-q", "-c", "unmerged"]);
     let lost = commit(&path, "b.txt", "unmerged work");
-    assert!(refs::delete_branch(&path, "unmerged", true, None).unwrap_err().contains("corrente"));
+    assert_eq!(progressive_delivery_desktop::i18n::code_of(&refs::delete_branch(&path, "unmerged", true, None).unwrap_err()).as_deref(), Some("branch_delete_current"));
     git(&path, &["switch", "-q", "main"]);
     let info = refs::branch_info(&path, "unmerged").unwrap();
     assert_eq!((info.unique_commits, info.current), (1, false));
@@ -112,18 +112,21 @@ fn remote_deletion_honors_confirmed_tip_and_reports_partial_result() {
     let advanced = commit(&peer, "notes.txt", "Advanced");
     git(&peer, &["push", "-q", "origin", "shared"]);
     assert_eq!(git(&repo, &["rev-parse", "refs/remotes/origin/shared"]), initial);
-    assert!(refs::delete_remote_branch(&repo, &confirmed.name, &confirmed.sha).unwrap_err().contains("stale info"));
+    let stale = refs::delete_remote_branch(&repo, &confirmed.name, &confirmed.sha).unwrap_err();
+    assert_eq!(progressive_delivery_desktop::i18n::code_of(&stale).as_deref(), Some("remote_branch_changed_fetch"));
+    assert!(stale.contains("stale info"));
     assert_eq!(git(&remote, &["rev-parse", "refs/heads/shared"]), advanced);
 
     let result = refs::delete_branch(&repo, "shared", false, Some(&confirmed)).unwrap();
     assert_eq!(result.status, "partial");
-    assert!(result.output.contains("Il branch locale «shared» è stato eliminato"));
-    assert!(result.output.contains("origin/shared"));
+    assert_eq!(progressive_delivery_desktop::i18n::code_of(&result.output).as_deref(), Some("branch_delete_partial"));
+    assert_eq!(progressive_delivery_desktop::i18n::param_of(&result.output, "name").as_deref(), Some("shared"));
+    assert_eq!(progressive_delivery_desktop::i18n::param_of(&result.output, "remote").as_deref(), Some("origin/shared"));
     assert!(refs::branch_info(&repo, "shared").is_err());
     assert_eq!(git(&remote, &["rev-parse", "refs/heads/shared"]), advanced);
 
     git(&repo, &["fetch", "-q", "origin"]);
-    assert!(refs::delete_remote_branch(&repo, &confirmed.name, &confirmed.sha).unwrap_err().contains("riapri la conferma"));
+    assert_eq!(progressive_delivery_desktop::i18n::code_of(&refs::delete_remote_branch(&repo, &confirmed.name, &confirmed.sha).unwrap_err()).as_deref(), Some("remote_branch_deletion_changed"));
     refs::delete_remote_branch(&repo, &confirmed.name, &advanced).unwrap();
     assert!(git(&remote, &["for-each-ref", "refs/heads/shared"]).is_empty());
     assert!(recovery::list(&repo).unwrap().iter().any(|entry| entry.sha == advanced));

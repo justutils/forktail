@@ -1,5 +1,6 @@
 //! Name and email used for commits: per repository (`.git/config`), per provider (an `includeIf`
 //! in the global Git config, so terminals and agents use it too), then Git's own global value.
+use crate::i18n::message;
 use crate::history::{run_git, run_git_write};
 use serde::Serialize;
 use std::{
@@ -31,7 +32,7 @@ fn provider_file(directory: &Path, provider: &str) -> PathBuf {
 fn clean(value: &str) -> Result<&str, String> {
     let value = value.trim();
     if value.starts_with('-') || value.contains(['\n', '\r', '<', '>']) {
-        Err("Nome o email contengono caratteri non ammessi.".into())
+        Err(message("identity_chars_invalid").into())
     } else {
         Ok(value)
     }
@@ -40,7 +41,7 @@ fn clean(value: &str) -> Result<&str, String> {
 #[derive(Serialize, Default, Debug, PartialEq)]
 pub struct Value {
     pub value: String,
-    /// "repository", a provider name, or "Git globale"; empty when there is no value.
+    /// "repository", a provider name, or the coded message `identity_source_global`; empty when there is no value.
     pub source: String,
 }
 
@@ -63,7 +64,7 @@ fn source_of(directory: &Path, origin: &str) -> String {
     PROVIDERS
         .iter()
         .find(|(key, _, _)| file == provider_file(directory, key))
-        .map_or("Git globale".into(), |(_, name, _)| (*name).into())
+        .map_or_else(|| crate::i18n::message("identity_source_global").into(), |(_, name, _)| (*name).into())
 }
 
 fn field(path: &Path, directory: &Path, key: &str) -> Field {
@@ -143,11 +144,11 @@ pub fn save_provider(directory: &Path, provider: &str, name: &str, email: &str) 
     let (key, _, hosts) = PROVIDERS
         .iter()
         .find(|(key, _, _)| *key == provider)
-        .ok_or("Provider non valido.")?;
+        .ok_or(message("provider_invalid"))?;
     let (name, email) = (clean(name)?, clean(email)?);
     fs::create_dir_all(directory).map_err(|error| error.to_string())?;
     let file = provider_file(directory, key);
-    let target = file.to_str().ok_or("Percorso della configurazione non valido.")?;
+    let target = file.to_str().ok_or(message("identity_config_path_invalid"))?;
     // Links are removed and added again so they stay after any `[user]` section, which they override.
     for host in *hosts {
         for pattern in patterns(host) {

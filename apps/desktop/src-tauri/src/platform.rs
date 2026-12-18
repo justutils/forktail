@@ -1,13 +1,14 @@
+use crate::i18n::message;
 use std::process::Command;
 
 #[cfg(target_os = "macos")]
-fn folder_command() -> Command {
+fn folder_command(title: &str) -> Command {
     let mut command = Command::new("osascript");
     command.args([
         "-e",
         "try",
         "-e",
-        "return POSIX path of (choose folder with prompt \"Seleziona una cartella\")",
+        &format!("return POSIX path of (choose folder with prompt \"{title}\")"),
         "-e",
         "on error number -128",
         "-e",
@@ -28,46 +29,53 @@ fn powershell() -> Command {
 }
 
 #[cfg(windows)]
-fn folder_command() -> Command {
+fn folder_command(title: &str) -> Command {
     let mut command = powershell();
     command.args([
         "-Command",
-        r#"
+        &r#"
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Windows.Forms
 $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
 try {
-    $dialog.Description = 'Seleziona una cartella'
+    $dialog.Description = '{title}'
     if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         [Console]::Write($dialog.SelectedPath)
     }
 } finally { $dialog.Dispose() }
-"#,
+"#
+        .replace("{title}", title),
     ]);
     command
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-fn folder_command() -> Command {
+fn folder_command(title: &str) -> Command {
     let mut command = Command::new("zenity");
     command.args([
         "--file-selection",
         "--directory",
-        "--title=Seleziona una cartella",
+        &format!("--title={title}"),
     ]);
     command
 }
 
-pub fn choose_folder() -> Result<Option<String>, String> {
-    let result = folder_command()
+/// Keeps a window title from breaking out of the script or quoting it ends up in.
+fn plain_title(title: &str) -> String {
+    let cleaned: String = title.chars().filter(|c| !matches!(c, '"' | '\'' | '\\' | '`' | '$' | '{' | '}' | '\n' | '\r')).collect();
+    if cleaned.trim().is_empty() { "Select a folder".to_owned() } else { cleaned }
+}
+
+pub fn choose_folder(title: &str) -> Result<Option<String>, String> {
+    let result = folder_command(&plain_title(title))
         .output()
-        .map_err(|_| "Selettore di cartelle non disponibile. Inserisci il percorso nel campo.")?;
+        .map_err(|_| message("folder_picker_unavailable"))?;
     if cfg!(target_os = "linux") && result.status.code() == Some(1) {
         return Ok(None);
     }
     if !result.status.success() {
-        return Err("Impossibile aprire il selettore di cartelle.".into());
+        return Err(message("folder_picker_failed").into());
     }
     let path = String::from_utf8(result.stdout).map_err(|error| error.to_string())?;
     let path = path.strip_suffix('\n').unwrap_or(&path);

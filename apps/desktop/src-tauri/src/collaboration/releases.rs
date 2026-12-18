@@ -1,3 +1,4 @@
+use crate::i18n::message;
 use super::{Provider, Repository, string};
 use crate::accounts;
 use serde::Serialize;
@@ -69,7 +70,7 @@ pub fn releases(
     continuation: Option<&str>,
 ) -> Result<ReleasePage, String> {
     if page == 0 || page > 100 {
-        return Err("Pagina delle release non valida.".into());
+        return Err(message("releases_page_invalid").into());
     }
     let limit = PAGE_SIZE.to_string();
     if repo.provider == Provider::Bitbucket {
@@ -77,7 +78,7 @@ pub fn releases(
         let url = match continuation {
             Some(cursor) => repo.collection_cursor(&endpoint, cursor)?,
             None if page == 1 => repo.api(&endpoint, &[("pagelen", &limit)]),
-            None => return Err("Pagina successiva dei download non disponibile.".into()),
+            None => return Err(message("downloads_next_page_unavailable").into()),
         };
         let data = repo.json_url(&url)?;
         let next = data["next"]
@@ -86,7 +87,7 @@ pub fn releases(
             .transpose()?;
         let rows = data["values"]
             .as_array()
-            .ok_or("Elenco dei download non valido.")?;
+            .ok_or(message("downloads_list_invalid"))?;
         let assets = rows
             .iter()
             .filter_map(|row| {
@@ -101,7 +102,7 @@ pub fn releases(
             .collect();
         return Ok(ReleasePage {
             releases: vec![Release {
-                title: "Download del repository".into(),
+                title: message("repository_download").into(),
                 tag: String::new(),
                 date: String::new(),
                 notes: String::new(),
@@ -114,7 +115,7 @@ pub fn releases(
     }
     let page = page.to_string();
     let data = repo.json(&["releases"], &[("page", &page), ("per_page", &limit)])?;
-    let rows = data.as_array().ok_or("Elenco delle release non valido.")?;
+    let rows = data.as_array().ok_or(message("releases_list_invalid"))?;
     let releases = rows
         .iter()
         .filter(|row| row["draft"] != true)
@@ -228,7 +229,7 @@ pub fn download(
     name: &str,
 ) -> Result<PathBuf, String> {
     if !safe_filename(name) {
-        return Err("Nome del file non valido per il download.".into());
+        return Err(message("download_filename_invalid").into());
     }
     let url = match repo.provider {
         Provider::GitHub if key.parse::<u64>().is_ok() => {
@@ -237,12 +238,12 @@ pub fn download(
         Provider::Bitbucket if key == name => repo.api(&["downloads", key], &[]),
         Provider::GitLab => gitlab_archive(repo, key)
             .or_else(|| gitlab_direct(repo, key))
-            .ok_or("URL del file GitLab non valido.")?,
-        _ => return Err("File non valido per questo provider.".into()),
+            .ok_or(message("gitlab_file_url_invalid"))?,
+        _ => return Err(message("download_file_invalid_for_provider").into()),
     };
     let destination = directory.join(name);
     if destination.exists() {
-        return Err("Esiste già un file con questo nome nella cartella Download.".into());
+        return Err(message("download_file_exists").into());
     }
     let file = tempfile::NamedTempFile::new_in(directory).map_err(|error| error.to_string())?;
     let mut command = Command::new("curl");
@@ -290,10 +291,10 @@ pub fn download(
         let result = child
             .stdin
             .take()
-            .ok_or("Autenticazione non disponibile.")
+            .ok_or(message("authentication_unavailable"))
             .and_then(|mut input| {
                 writeln!(input, "{}", credential.curl_config())
-                    .map_err(|_| "Autenticazione non disponibile.")
+                    .map_err(|_| message("authentication_unavailable"))
             });
         if let Err(error) = result {
             let _ = child.wait();
@@ -304,10 +305,9 @@ pub fn download(
         .wait_with_output()
         .map_err(|error| error.to_string())?;
     if !output.status.success() {
-        return Err(format!(
-            "Download non riuscito. {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        return Err(message("download_failed")
+            .detail(String::from_utf8_lossy(&output.stderr).trim())
+            .into());
     }
     file.persist_noclobber(&destination)
         .map_err(|error| error.error.to_string())?;
@@ -315,7 +315,7 @@ pub fn download(
 }
 
 pub fn open_asset_link(link: &str) -> Result<(), String> {
-    let link = https_link(link).ok_or("Collegamento al file non valido.")?;
+    let link = https_link(link).ok_or(message("file_link_invalid"))?;
     crate::platform::open_url(&link)
 }
 

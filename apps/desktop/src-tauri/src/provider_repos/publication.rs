@@ -1,3 +1,4 @@
+use crate::i18n::message;
 use super::{
     MAX_PAGES, bitbucket_entry, github_entry, gitlab_entry, paged, text, valid_slug, workspace_slug,
 };
@@ -55,10 +56,10 @@ fn credential(provider: &str) -> Result<(Provider, accounts::Credential), String
         "github" => Provider::GitHub,
         "bitbucket" => Provider::Bitbucket,
         "gitlab" => Provider::GitLab,
-        _ => return Err("Provider di pubblicazione non supportato.".into()),
+        _ => return Err(message("publication_unsupported_provider").into()),
     };
     let credential = accounts::publication_credential(provider)
-        .ok_or("Collega il provider in Impostazioni → Account.")?;
+        .ok_or(message("link_provider"))?;
     Ok((provider, credential))
 }
 
@@ -94,10 +95,10 @@ pub(super) fn api_method(
         .or_else(|| data.get("message"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    Err(format!(
-        "Risposta del provider ({status}). {}",
-        reason.chars().take(400).collect::<String>()
-    ))
+    Err(message("provider_response_status")
+        .param("status", status)
+        .detail(reason.chars().take(400).collect::<String>())
+        .into())
 }
 
 pub(super) fn viewer(
@@ -129,19 +130,19 @@ pub(super) fn viewer(
         (text(&user, "/display_name"), text(&user, "/uuid"))
     };
     if name.is_empty() || identity.is_empty() {
-        return Err("Il provider non ha restituito l’identità dell’account.".into());
+        return Err(message("provider_no_account_identity").into());
     }
     Ok((name, identity))
 }
 
 fn local_state(path: &Path) -> Result<(String, String), String> {
     if !run_git(path, &["remote"])?.trim().is_empty() {
-        return Err("Il repository ha già un remoto configurato.".into());
+        return Err(message("publication_already_has_remote").into());
     }
     let branch = run_git(path, &["symbolic-ref", "--short", "HEAD"])
-        .map_err(|_| "Passa a un branch locale prima di pubblicare.")?;
+        .map_err(|_| message("publication_switch_to_branch"))?;
     let sha = run_git(path, &["rev-parse", "--verify", "HEAD"])
-        .map_err(|_| "Crea il primo commit prima di pubblicare il repository.")?;
+        .map_err(|_| message("publication_first_commit"))?;
     Ok((branch.trim().to_owned(), sha.trim().to_owned()))
 }
 
@@ -180,7 +181,7 @@ pub fn destinations(path: &Path, provider: &str) -> Result<Destinations, String>
         for page in 1..=MAX_PAGES {
             let url = format!("https://gitlab.com/api/v4/namespaces?per_page=100&page={page}");
             let data = api(&url, &credential, None)?;
-            let rows = data.as_array().ok_or("Elenco dei namespace non valido.")?;
+            let rows = data.as_array().ok_or(message("namespace_list_invalid"))?;
             destinations.extend(rows.iter().filter_map(gitlab_namespace));
             if rows.len() < 100 {
                 break;
@@ -211,7 +212,7 @@ pub fn destinations(path: &Path, provider: &str) -> Result<Destinations, String>
 
 pub fn projects(owner: &str) -> Result<Vec<Destination>, String> {
     if !valid_slug(owner) {
-        return Err("Workspace non valido.".into());
+        return Err(message("workspace_invalid").into());
     }
     let (_, credential) = credential("bitbucket")?;
     let rows = paged(
@@ -251,7 +252,7 @@ pub fn publish(path: &Path, draft: Publication) -> Result<PublicationResult, Str
     let (branch, sha) = local_state(path)?;
     if branch != draft.branch || sha != draft.sha {
         return Err(
-            "Il branch o il commit è cambiato. Riapri la pubblicazione e controlla i dati.".into(),
+            message("publication_changed_reopen").into(),
         );
     }
     let (provider, credential) = credential(&draft.provider)?;
@@ -261,11 +262,11 @@ pub fn publish(path: &Path, draft: Publication) -> Result<PublicationResult, Str
         || (provider == Provider::Bitbucket
             && (!valid_slug(&draft.project) || draft.name != draft.name.to_ascii_lowercase()))
     {
-        return Err("Nome, destinazione o descrizione non validi.".into());
+        return Err(message("publication_fields_invalid").into());
     }
     let (account, identity) = viewer(provider, &credential)?;
     if identity != draft.identity {
-        return Err("L’account attivo è cambiato. Controlla di nuovo la destinazione.".into());
+        return Err(message("publication_account_changed").into());
     }
     let (api_url, payload) = if provider == Provider::GitHub {
         let url = if account.eq_ignore_ascii_case(&draft.owner) {
@@ -278,11 +279,11 @@ pub fn publish(path: &Path, draft: Publication) -> Result<PublicationResult, Str
             json!({"name": draft.name, "description": draft.description, "private": draft.private, "auto_init": false}),
         )
     } else if provider == Provider::GitLab {
-        let id = draft.namespace_id.ok_or("Scegli un namespace GitLab.")?;
+        let id = draft.namespace_id.ok_or(message("gitlab_choose_namespace"))?;
         let url = format!("https://gitlab.com/api/v4/namespaces/{id}");
         let namespace = gitlab_namespace(&api(&url, &credential, None)?)
             .filter(|namespace| namespace.key == draft.owner && namespace.namespace_id == Some(id))
-            .ok_or("Il namespace GitLab è cambiato. Controlla di nuovo la destinazione.")?;
+            .ok_or(message("gitlab_namespace_changed"))?;
         (
             "https://gitlab.com/api/v4/projects".into(),
             json!({"namespace_id": namespace.namespace_id, "name": draft.name, "path": draft.name,
@@ -323,11 +324,11 @@ pub fn publish(path: &Path, draft: Publication) -> Result<PublicationResult, Str
         });
     let outcome = (|| {
         if !valid_url {
-            return Err("Il provider ha restituito un URL di clone inatteso.".into());
+            return Err(message("clone_url_unexpected").into());
         }
         let current = local_state(path)?;
         if current != (branch.clone(), sha.clone()) {
-            return Err("Il branch o il commit locale è cambiato.".into());
+            return Err(message("publication_local_changed").into());
         }
         run_git_write(path, &["remote", "add", "origin", &result.url])?;
         result.linked = true;
@@ -337,17 +338,16 @@ pub fn publish(path: &Path, draft: Publication) -> Result<PublicationResult, Str
     match outcome {
         Ok(()) => {
             result.pushed = true;
-            result.message = format!("Repository creato e branch {branch} pubblicato.");
+            result.message = message("publication_done_branch_published").param("branch", &branch).into();
         }
         Err(error) => {
-            result.message = format!(
-                "Repository remoto creato. {}\n{error}",
-                if result.linked {
-                    "Il primo push è fallito. Puoi riprovare da qui."
-                } else {
-                    "Il collegamento locale è fallito. Puoi aggiungere il remoto manualmente."
-                }
-            );
+            result.message = if result.linked {
+                message("publication_created_push_failed")
+            } else {
+                message("publication_created_link_failed")
+            }
+            .detail(error)
+            .into();
         }
     }
     Ok(result)
@@ -357,7 +357,7 @@ pub fn retry_push(path: &Path, url: &str, branch: &str, sha: &str) -> Result<(),
     let push_url = run_git(path, &["remote", "get-url", "--push", "origin"])?;
     if push_url.trim() != url {
         return Err(
-            "Il remoto origin è cambiato. Controlla la destinazione prima di inviare.".into(),
+            message("publication_remote_origin_changed").into(),
         );
     }
     let reference = format!("refs/heads/{branch}");
@@ -365,7 +365,7 @@ pub fn retry_push(path: &Path, url: &str, branch: &str, sha: &str) -> Result<(),
     let tip = run_git(path, &["rev-parse", "--verify", "HEAD"])?;
     if head.trim() != reference || tip.trim() != sha {
         return Err(
-            "Il branch o il commit è cambiato. Controlla il contenuto prima di inviare.".into(),
+            message("publication_content_changed").into(),
         );
     }
     run_git_write(

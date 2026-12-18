@@ -48,9 +48,9 @@ pub fn restore_branch(path: &Path, reference: &str, branch: &str) -> Result<Stri
     let entry = list(path)?
         .into_iter()
         .find(|entry| entry.reference == reference)
-        .ok_or("Punto di recupero non disponibile.")?;
+        .ok_or(crate::i18n::message("recovery_point_unavailable"))?;
     if branch.is_empty() || branch.starts_with('-') {
-        return Err("Nome del branch non valido.".into());
+        return Err(crate::i18n::message("branch_name_invalid").into());
     }
     run_git(path, &["check-ref-format", &format!("refs/heads/{branch}")])?;
     run_git_write(path, &["branch", "--", branch, &entry.sha])
@@ -72,7 +72,7 @@ pub fn preview_squash(path: &Path, first: &str) -> Result<SquashPreview, String>
         .trim()
         .to_owned();
     let base = run_git(path, &["rev-parse", "--verify", &format!("{first}^")])
-        .map_err(|_| "Lo squash del commit iniziale non è supportato.")?;
+        .map_err(|_| crate::i18n::message("squash_root_unsupported"))?;
     let range = format!("{}..{head}", base.trim());
     let commits = run_git(path, &["rev-list", "--first-parent", &range])?;
     let count = commits.lines().count();
@@ -81,7 +81,7 @@ pub fn preview_squash(path: &Path, first: &str) -> Result<SquashPreview, String>
         || !run_git(path, &["rev-list", "--merges", &range])?.is_empty()
     {
         return Err(
-            "Scegli il primo di almeno due commit consecutivi e senza merge fino a HEAD.".into(),
+            crate::i18n::message("squash_choose_consecutive").into(),
         );
     }
     for commit in commits.lines() {
@@ -99,7 +99,7 @@ pub fn preview_squash(path: &Path, first: &str) -> Result<SquashPreview, String>
         .is_empty()
         {
             return Err(
-                "Lo squash è disponibile per commit senza riferimenti remoti o tag locali.".into(),
+                crate::i18n::message("squash_published_refs").into(),
             );
         }
     }
@@ -119,14 +119,14 @@ pub fn squash(
 ) -> Result<String, String> {
     let live = preview_squash(path, first)?;
     if live.head != expected_head || live.branch != expected_branch {
-        return Err("Il branch è cambiato. Riapri l’anteprima.".into());
+        return Err(crate::i18n::message("branch_changed_reopen_preview").into());
     }
     if message.trim().is_empty()
         || crate::merge::state(path)?.operation.is_some()
         || !run_git(path, &["status", "--porcelain", "--untracked-files=no"])?.is_empty()
     {
         return Err(
-            "Completa le operazioni in corso, salva le modifiche e inserisci un messaggio.".into(),
+            crate::i18n::message("squash_finish_and_message").into(),
         );
     }
     let base = run_git(path, &["rev-parse", "--verify", &format!("{first}^")])?;
@@ -156,5 +156,5 @@ pub fn squash(
             &live.head,
         ],
     )?;
-    Ok(format!("{} commit accorpati in {created}", live.count))
+    Ok(crate::i18n::message("squash_done").param("count", live.count).param("name", created).into())
 }

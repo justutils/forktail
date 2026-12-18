@@ -27,6 +27,10 @@
     "targets": "all",
     "license": "AGPL-3.0-or-later",
     "homepage": "https://github.com/justutils/forktail",
+    "resources": {
+      "../../../LICENSE": "LICENSE",
+      "../../../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md"
+    },
     "linux": {
       "deb": {
         "depends": ["git (>= 2.31)", "curl (>= 7.76)", "xdg-utils"]

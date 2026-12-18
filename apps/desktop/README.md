@@ -53,6 +53,14 @@ Da questa directory, esegui `bash create-demo-repo.sh` per generare una copia se
 - In **CI e collaborazione**, apri **Build dimostrativa** per consultare il job, il log e l’artefatto `demo-build.zip`. Puoi aprire la stessa pipeline dal commit «Imposta il timeout a 60 secondi». I dati CI della demo sono locali e predefiniti.
 - Per ripartire dallo scenario iniziale, genera un’altra copia.
 
+## Licenze di terzi
+
+Dopo aver cambiato le dipendenze, rigenera le note incluse nei pacchetti:
+
+```sh
+node scripts/third-party-notices.mjs
+```
+
 ## Build multipiattaforma
 
 Il workflow **Desktop builds** esegue i test del client e produce pacchetti di

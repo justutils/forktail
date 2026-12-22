@@ -4,7 +4,6 @@ use std::{
     collections::{BTreeSet, HashSet},
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 #[derive(Clone, serde::Deserialize, Serialize)]
@@ -101,7 +100,7 @@ pub fn refresh_providers(mut projects: Vec<Project>) -> Vec<Project> {
 fn project(path: &Path, group: &str) -> Result<Project, String> {
     let path = crate::paths::canonical(path)?;
     let valid = path.join(".git").exists()
-        && Command::new("git")
+        && crate::system_env::command("git")
             .current_dir(&path)
             .args(["rev-parse", "--is-inside-work-tree"])
             .output()

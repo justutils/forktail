@@ -130,7 +130,7 @@ mod tests {
 
     #[test]
     fn monitor_delivers_status_written_to_its_local_file() {
-        let mut command = CommandBuilder::new("claude");
+        let mut command = crate::system_env::terminal_command("claude");
         let monitor = Monitor::create(&mut command, false).unwrap();
         let (sender, receiver) = std::sync::mpsc::channel();
         monitor

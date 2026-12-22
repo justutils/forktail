@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
-use std::{path::{Path, PathBuf}, process::Command};
+use std::path::{Path, PathBuf};
 
 #[derive(Serialize, Clone)]
 pub struct GraphLine {
@@ -40,7 +40,7 @@ pub fn run_git(path: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 pub fn git_output(path: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-    let mut command = Command::new("git");
+    let mut command = crate::system_env::command("git");
     // Stash uses Git's own pathspecs internally when removing saved untracked files.
     if args.first() != Some(&"stash") {
         command.arg("--literal-pathspecs");

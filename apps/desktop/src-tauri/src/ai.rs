@@ -4,7 +4,7 @@ use crate::history::run_git;
 use serde::Serialize;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 #[derive(Serialize)]
@@ -109,7 +109,7 @@ pub fn clean_message(reply: &str) -> String {
 }
 
 fn run(program: &Path, args: &[&str], input: &str, cwd: &Path) -> Result<String, String> {
-    let mut child = Command::new(program)
+    let mut child = crate::system_env::command(program)
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::piped())

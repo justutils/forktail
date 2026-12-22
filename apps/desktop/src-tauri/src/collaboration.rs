@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{
     io::Write,
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
 };
 use url::Url;
 
@@ -137,7 +137,7 @@ impl Repository {
         payload: Option<&Value>,
         headers: Option<&Path>,
     ) -> Result<String, String> {
-        let mut command = Command::new("curl");
+        let mut command = crate::system_env::command("curl");
         let error_body = method != "GET" || payload.is_some() || self.provider == Provider::GitLab;
         command.args([
             "--disable",
@@ -322,7 +322,7 @@ pub fn clone_url(repo: &Repository, ssh: bool) -> String {
 /// Whether `name` is a valid branch name. Runs outside any repository, so it also serves remote projects.
 fn valid_branch(name: &str) -> bool {
     !name.starts_with('-')
-        && Command::new("git")
+        && crate::system_env::command("git")
             .args(["check-ref-format", &format!("refs/heads/{name}")])
             .stdin(Stdio::null())
             .output()

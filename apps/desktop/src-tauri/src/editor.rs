@@ -40,7 +40,7 @@ fn configured(command: &str, search: &str) -> Result<Command, String> {
     } else {
         None
     };
-    let mut result = Command::new(program.ok_or_else(|| message("editor_not_found").param("command", &name))?);
+    let mut result = crate::system_env::command(program.ok_or_else(|| message("editor_not_found").param("command", &name))?);
     result.args(words);
     Ok(result)
 }
@@ -48,25 +48,25 @@ fn configured(command: &str, search: &str) -> Result<Command, String> {
 /// The system's own editor for plain text.
 #[cfg(target_os = "macos")]
 fn system() -> Result<Command, String> {
-    let mut command = Command::new("open");
+    let mut command = crate::system_env::command("open");
     command.arg("-t");
     Ok(command)
 }
 
 #[cfg(windows)]
 fn system() -> Result<Command, String> {
-    Ok(Command::new("notepad.exe"))
+    Ok(crate::system_env::command("notepad.exe"))
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
 fn system() -> Result<Command, String> {
     let missing = || String::from(message("editor_default_missing"));
-    let output = Command::new("xdg-mime").args(["query", "default", "text/plain"]).output().map_err(|_| missing())?;
+    let output = crate::system_env::command("xdg-mime").args(["query", "default", "text/plain"]).output().map_err(|_| missing())?;
     let entry = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     if entry.is_empty() {
         return Err(missing());
     }
-    let mut command = Command::new("gtk-launch");
+    let mut command = crate::system_env::command("gtk-launch");
     command.arg(entry);
     Ok(command)
 }

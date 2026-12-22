@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashSet},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 use url::Url;
 
@@ -263,7 +263,7 @@ pub fn clone(url: &str, parent: &Path) -> Result<PathBuf, String> {
     let (target, needed) = prepare(url, parent)?;
     if needed {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        let result = Command::new("git")
+        let result = crate::system_env::command("git")
             .args(["clone", "--", url])
             .arg(&target)
             .env("GIT_TERMINAL_PROMPT", "0")

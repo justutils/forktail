@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::{
     collections::HashMap,
     io::Write,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{LazyLock, Mutex},
 };
 
@@ -89,7 +89,7 @@ fn from_environment(provider: Provider) -> Option<(Credential, &'static str)> {
 }
 
 fn from_gh() -> Option<Credential> {
-    let output = Command::new("gh").args(["auth", "token", "--hostname", "github.com"]).output().ok()?;
+    let output = crate::system_env::command("gh").args(["auth", "token", "--hostname", "github.com"]).output().ok()?;
     let token = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     (output.status.success() && valid_token(&token)).then_some(Credential { token, email: None })
 }
@@ -193,7 +193,7 @@ pub(crate) fn request(url: &str, credential: &Credential, payload: Option<&Value
 
 pub(crate) fn request_method(method: &str, url: &str, credential: &Credential, payload: Option<&Value>) -> Result<(u16, String), String> {
     let run = || -> std::io::Result<String> {
-        let mut command = Command::new("curl");
+        let mut command = crate::system_env::command("curl");
         command.args(["--request", method]);
         let body = if let Some(payload) = payload {
             let mut file = tempfile::NamedTempFile::new()?;

@@ -1,5 +1,6 @@
 pub mod i18n;
 pub mod submodules;
+mod system_env;
 mod accounts;
 mod agent_status;
 pub mod ai;
@@ -28,7 +29,6 @@ use projects::{Candidate, Project};
 use std::collections::HashMap;
 use std::{
     path::PathBuf,
-    process::Command,
     sync::{Arc, Mutex},
 };
 use tauri::{Manager, ipc::Channel};
@@ -161,7 +161,7 @@ async fn clone_repository(
         return Err(message("absolute_path_new_folder").into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let result = Command::new("git")
+        let result = crate::system_env::command("git")
             .args(["clone", "--", &url])
             .arg(&destination)
             .output()
@@ -1037,7 +1037,7 @@ async fn demo_ci_commit(path: PathBuf) -> Result<Option<String>, String> {
         return Ok(None);
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let output = Command::new("git")
+        let output = crate::system_env::command("git")
             .args(["config", "--local", "--get", "forktail.demo-ci-commit"])
             .current_dir(path)
             .output()

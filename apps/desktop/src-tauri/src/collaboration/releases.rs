@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::{
     io::Write,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 use url::Url;
 
@@ -246,7 +246,7 @@ pub fn download(
         return Err(message("download_file_exists").into());
     }
     let file = tempfile::NamedTempFile::new_in(directory).map_err(|error| error.to_string())?;
-    let mut command = Command::new("curl");
+    let mut command = crate::system_env::command("curl");
     command
         .args([
             "--disable",

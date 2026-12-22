@@ -31,7 +31,7 @@ try {
 
 #[cfg(target_os = "macos")]
 fn folder_command(title: &str) -> Command {
-    let mut command = Command::new("osascript");
+    let mut command = crate::system_env::command("osascript");
     command.args(["-e", &mac_picker_script(title)]);
     command
 }
@@ -39,7 +39,7 @@ fn folder_command(title: &str) -> Command {
 #[cfg(windows)]
 fn powershell() -> Command {
     use std::os::windows::process::CommandExt;
-    let mut command = Command::new("powershell.exe");
+    let mut command = crate::system_env::command("powershell.exe");
     command.creation_flags(0x08000000);
     command.args(["-NoProfile", "-NonInteractive", "-STA"]);
     command
@@ -54,7 +54,7 @@ fn folder_command(title: &str) -> Command {
 
 #[cfg(not(any(target_os = "macos", windows)))]
 fn folder_command(title: &str) -> Command {
-    let mut command = Command::new("zenity");
+    let mut command = crate::system_env::command("zenity");
     command.args(["--file-selection", "--directory", &format!("--title={title}")]);
     command
 }
@@ -83,11 +83,11 @@ pub fn choose_folder(title: &str) -> Result<Option<String>, String> {
 /// Shows a folder in the system file manager.
 pub fn open_folder(path: &std::path::Path) -> Result<(), String> {
     let mut command = if cfg!(target_os = "macos") {
-        Command::new("open")
+        crate::system_env::command("open")
     } else if cfg!(windows) {
-        Command::new("explorer.exe")
+        crate::system_env::command("explorer.exe")
     } else {
-        Command::new("xdg-open")
+        crate::system_env::command("xdg-open")
     };
     command.arg(path);
     let mut child = command.spawn().map_err(|error| error.to_string())?;
@@ -100,7 +100,7 @@ pub fn open_folder(path: &std::path::Path) -> Result<(), String> {
 pub fn open_url(url: &str) -> Result<(), String> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     let mut command = {
-        let mut command = Command::new(if cfg!(target_os = "macos") {
+        let mut command = crate::system_env::command(if cfg!(target_os = "macos") {
             "open"
         } else {
             "xdg-open"
@@ -118,7 +118,7 @@ pub fn open_url(url: &str) -> Result<(), String> {
     };
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     let mut command = {
-        let mut command = Command::new("xdg-open");
+        let mut command = crate::system_env::command("xdg-open");
         command.arg(url);
         command
     };

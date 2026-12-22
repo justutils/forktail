@@ -46,11 +46,11 @@ export const misc = {
   // Minimal view
   'minimal.menu.label': 'Menu',
   'minimal.menu.clone': 'Clona da URL…',
-  'minimal.menu.import': 'Importa repository…',
+  'minimal.menu.import': 'Apri repository…',
   'minimal.menu.options': 'Opzioni',
   'minimal.menu.full': 'Passa alla vista completa',
   'minimal.title': 'Repository',
-  'minimal.empty': 'Apri il menu per importare o clonare un repository.',
+  'minimal.empty': 'Usa il menu per aprire o clonare un repository.',
   'minimal.missing': 'Cartella non disponibile',
   'minimal.pull.incoming.one': 'Pull · {count} commit da ricevere',
   'minimal.pull.incoming.other': 'Pull · {count} commit da ricevere',

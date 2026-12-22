@@ -40,7 +40,7 @@ impl Session {
         shell: &str,
         send: impl Fn(Option<Vec<u8>>) -> bool + Send + 'static,
     ) -> Result<Self, String> {
-        Self::open_command(path, CommandBuilder::new(shell), None, send)
+        Self::open_command(path, crate::system_env::terminal_command(shell), None, send)
     }
 
     /// Starts a shell or an agent CLI. `prompt` is given to agents as their first instruction.
@@ -54,7 +54,7 @@ impl Session {
         status: impl Fn(Status) -> bool + Send + 'static,
     ) -> Result<Self, String> {
         let executable = program.executable();
-        let mut command = CommandBuilder::new(&executable);
+        let mut command = crate::system_env::terminal_command(&executable);
         let monitor = match program {
             // Cursor offers no status hooks: its tab shows an open session without a live state.
             Program::Shell | Program::Cursor => None,

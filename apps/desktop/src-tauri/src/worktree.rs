@@ -6,7 +6,7 @@ use std::{
     collections::BTreeMap,
     io::Write,
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 #[derive(Default, Serialize)]
@@ -94,7 +94,7 @@ pub fn stage_hunk(path: &Path, file: &str, expected: &[u8; 32], hunk: usize) -> 
     let offsets = hunk_offsets(&live).collect::<Vec<_>>();
     let start = *offsets.get(hunk).ok_or(message("hunk_unavailable"))?;
     let end = offsets.get(hunk + 1).copied().unwrap_or(live.len());
-    let mut child = Command::new("git")
+    let mut child = crate::system_env::command("git")
         .args(["apply", "--cached", "--whitespace=nowarn", "-"])
         .current_dir(path)
         .stdin(Stdio::piped())

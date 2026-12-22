@@ -20,7 +20,7 @@ mkdir -p src-tauri/target/standalone
 cp src-tauri/target/debug/forktail src-tauri/target/standalone/
 ```
 
-Usa **Importa repository…** per aprire direttamente un repository oppure cercare i progetti dentro una cartella di lavoro. Nella lista, i repository già registrati rimangono spuntati. La scansione si ferma alla radice di ogni repository trovato. Il menu su ogni riga permette di spostare il progetto in un gruppo.
+Usa **Apri repository…** per aprire direttamente un repository locale oppure cercare i progetti dentro una cartella di lavoro. Nella lista, i repository già registrati rimangono spuntati. La scansione si ferma alla radice di ogni repository trovato. Il menu su ogni riga permette di spostare il progetto in un gruppo.
 
 Da **Importa da un provider…**, **Aggiungi come remoti** registra i repository selezionati senza clonarli. Nella lista hanno una piccola nuvola sul logo del provider. Aprendoli vedi solo pull request, pipeline e release, letti tramite le API del provider. Dopo il merge puoi eliminare il branch sorgente anche senza clone. La creazione di pull request, la cronologia e le modifiche locali richiedono un clone. **Clona per lavorarci in locale** lo crea e mantiene gruppo e posizione nella lista. Senza account collegato la riga appare attenuata. I repository remoti non compaiono nella vista minimal.
 
@@ -46,7 +46,7 @@ Dal confronto tra branch, **Ribasa** riposiziona i commit del branch attivo sul 
 
 ## Repository di prova
 
-Da questa directory, esegui `bash create-demo-repo.sh` per generare una copia separata su cui provare il client. Importa il percorso indicato come **Repository**. Il remote `origin` punta a un repository bare locale.
+Da questa directory, esegui `bash create-demo-repo.sh` per generare una copia separata su cui provare il client. Apri il percorso indicato come **Repository**. Il remote `origin` punta a un repository bare locale.
 
 - Seleziona il worktree **prova** per applicare il commit di `feature/docs` con **Cherry-pick…** nel dettaglio del commit.
 - Il commit di `feature/timeout` entra in conflitto con `main` e con il branch `prova` finché il loro timeout resta a 60 secondi. Usalo per provare l’editor dei conflitti con un merge o un cherry-pick.
@@ -71,9 +71,19 @@ I pacchetti sono artefatti del workflow. Gli agenti richiedono le rispettive
 CLI nel PATH. Su macOS conviene avviare il client da terminale se il PATH
 della sessione grafica non include la directory di installazione delle CLI.
 
+## Pubblicare una versione
+
+1. Aggiorna la versione in `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`,
+   `src-tauri/Cargo.toml` e `src-tauri/Cargo.lock`, poi unisci la modifica in `master`.
+2. Crea su `master` un tag con la stessa versione, per esempio `v1.2.3`, e pubblicalo.
+   Il workflow si ferma se il tag e la versione dell'app non coincidono.
+3. Se build e test passano su tutte le piattaforme, il workflow crea una release in bozza
+   con i pacchetti e il file `SHA256SUMS`.
+4. Prova i pacchetti, rivedi le note e pubblica la bozza da GitHub.
+
 ## Giro unico di prova su Linux
 
-Genera il repository di prova con `bash create-demo-repo.sh` e importalo. Le
+Genera il repository di prova con `bash create-demo-repo.sh` e aprilo con **Apri repository…**. Le
 operazioni modificano solo quella copia.
 
 1. Apri il grafo, seleziona un commit e controlla file e diff. Cambia branch e

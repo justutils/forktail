@@ -48,11 +48,11 @@ export const misc: Record<keyof typeof it, string> = {
   // Minimal view
   'minimal.menu.label': 'Menu',
   'minimal.menu.clone': 'Clone from URL…',
-  'minimal.menu.import': 'Import repository…',
+  'minimal.menu.import': 'Open repository…',
   'minimal.menu.options': 'Options',
   'minimal.menu.full': 'Switch to the full view',
   'minimal.title': 'Repositories',
-  'minimal.empty': 'Open the menu to import or clone a repository.',
+  'minimal.empty': 'Use the menu to open or clone a repository.',
   'minimal.missing': 'Folder unavailable',
   'minimal.pull.incoming.one': 'Pull · {count} commit to receive',
   'minimal.pull.incoming.other': 'Pull · {count} commits to receive',

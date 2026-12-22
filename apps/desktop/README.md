@@ -1,6 +1,6 @@
 # Forktail desktop
 
-Prima versione Linux del client Git. Per lo sviluppo servono Git, curl, Node.js, Rust e le dipendenze Linux di Tauri, fra cui WebKitGTK 4.1. Il pacchetto .deb dichiara Git 2.31+, curl 7.76+ e xdg-utils come dipendenze. Il selettore grafico usa Zenity quando disponibile. Puoi anche inserire direttamente il percorso.
+Prima versione Linux del client Git. Per lo sviluppo servono Git, curl, Node.js, Rust e le dipendenze Linux di Tauri, fra cui WebKitGTK 4.1. Il pacchetto .deb dichiara Git 2.31+, curl 7.76+ e xdg-utils come dipendenze. Il pacchetto .rpm dichiara gli stessi programmi senza versione minima. Il selettore grafico usa Zenity quando disponibile. Puoi anche inserire direttamente il percorso.
 
 Da `apps/desktop`:
 
@@ -64,7 +64,7 @@ node scripts/third-party-notices.mjs
 ## Build multipiattaforma
 
 Il workflow **Desktop builds** esegue i test del client e produce pacchetti di
-prova per Linux (.deb e AppImage), macOS (.app in ZIP) e Windows (installer NSIS).
+prova per Linux (.deb, .rpm e AppImage), macOS (.app in ZIP) e Windows (installer NSIS).
 I pacchetti sono artefatti del workflow. Gli agenti richiedono le rispettive
 CLI nel PATH. Su macOS conviene avviare il client da terminale se il PATH
 della sessione grafica non include la directory di installazione delle CLI.

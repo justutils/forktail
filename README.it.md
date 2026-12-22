@@ -41,7 +41,7 @@ Per esplorare l'app senza rischi, genera un repository di prova con branch, un c
 bash create-demo-repo.sh
 ```
 
-I pacchetti per Linux (`.deb` e AppImage), macOS e Windows vengono costruiti dal workflow **Desktop builds** e pubblicati come artefatti del workflow. La [guida allo sviluppo](apps/desktop/README.md) spiega il resto, compreso un giro guidato del repository di prova.
+I pacchetti per Linux (`.deb`, `.rpm` e AppImage), macOS e Windows vengono costruiti dal workflow **Desktop builds** e pubblicati come artefatti del workflow. La [guida allo sviluppo](apps/desktop/README.md) spiega il resto, compreso un giro guidato del repository di prova.
 
 ## Struttura del repository
 

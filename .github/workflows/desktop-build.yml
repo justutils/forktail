@@ -17,7 +17,7 @@ jobs:
       matrix:
         include:
           - runner: ubuntu-22.04
-            bundle: deb,appimage
+            bundle: deb,rpm,appimage
           - runner: macos-latest
             bundle: app
           - runner: windows-latest
@@ -38,7 +38,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf rpm xdg-utils
       - name: Keep line endings untouched in test repositories
         if: runner.os == 'Windows'
         run: git config --global core.autocrlf false
@@ -54,6 +54,10 @@ jobs:
           for package in git curl xdg-utils; do
             printf '%s\n' "$deps" | tr ',' '\n' | awk '{print $1}' | grep -Fx "$package"
           done
+          requires=$(rpm -qp --requires src-tauri/target/release/bundle/rpm/*.rpm)
+          for package in git curl xdg-utils; do
+            printf '%s\n' "$requires" | grep -Fx "$package"
+          done
       - name: Archive macOS app
         if: runner.os == 'macOS'
         run: ditto -c -k --keepParent "src-tauri/target/release/bundle/macos/Forktail.app" "src-tauri/target/release/Forktail-macos.zip"
@@ -63,6 +67,7 @@ jobs:
           if-no-files-found: error
           path: |
             apps/desktop/src-tauri/target/release/bundle/deb/*.deb
+            apps/desktop/src-tauri/target/release/bundle/rpm/*.rpm
             apps/desktop/src-tauri/target/release/bundle/appimage/*.AppImage
             apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
             apps/desktop/src-tauri/target/release/Forktail-macos.zip

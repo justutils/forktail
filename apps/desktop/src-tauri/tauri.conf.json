@@ -34,6 +34,9 @@
     "linux": {
       "deb": {
         "depends": ["git (>= 2.31)", "curl (>= 7.76)", "xdg-utils"]
+      },
+      "rpm": {
+        "depends": ["git", "curl", "xdg-utils"]
       }
     },
     "icon": [

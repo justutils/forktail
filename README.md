@@ -42,7 +42,7 @@ To explore the app safely, generate a demo repository with branches, a conflict,
 bash create-demo-repo.sh
 ```
 
-Packages for Linux (`.deb`, `.rpm` and AppImage), macOS and Windows are built by the **Desktop builds** workflow and published as workflow artifacts. The [development guide](apps/desktop/README.md) covers the rest, including a step by step tour of the demo repository.
+Packages for Linux (`.deb`, `.rpm` and AppImage), macOS and Windows are built by the **Desktop builds** workflow and attached to a draft release when a version tag is pushed. The [development guide](apps/desktop/README.md) covers the rest, including a step by step tour of the demo repository.
 
 ## Repository layout
 

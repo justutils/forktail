@@ -71,6 +71,16 @@ I pacchetti sono artefatti del workflow. Gli agenti richiedono le rispettive
 CLI nel PATH. Su macOS conviene avviare il client da terminale se il PATH
 della sessione grafica non include la directory di installazione delle CLI.
 
+## Pubblicare una versione
+
+1. Aggiorna la versione in `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`,
+   `src-tauri/Cargo.toml` e `src-tauri/Cargo.lock`, poi unisci la modifica in `master`.
+2. Crea su `master` un tag con la stessa versione, per esempio `v1.2.3`, e pubblicalo.
+   Il workflow si ferma se il tag e la versione dell'app non coincidono.
+3. Se build e test passano su tutte le piattaforme, il workflow crea una release in bozza
+   con i pacchetti e il file `SHA256SUMS`.
+4. Prova i pacchetti, rivedi le note e pubblica la bozza da GitHub.
+
 ## Giro unico di prova su Linux
 
 Genera il repository di prova con `bash create-demo-repo.sh` e aprilo con **Apri repository…**. Le

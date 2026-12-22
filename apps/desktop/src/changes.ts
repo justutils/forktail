@@ -161,7 +161,7 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     close.setAttribute('aria-label', t('changes.diff.close'));
     header.append(node('h3', file), close);
     const pre = node('pre');
-    renderPatch(pre, patch);
+    renderPatch(pre, patch, file);
     const hunks = node('div');
     hunks.className = 'actions hunk-actions';
     diff.hidden = false;

@@ -1,7 +1,9 @@
 import { icon } from './icons';
 import { t } from './i18n';
 import { buildText, chosenLines, hasConflictMarkers, parseConflicts, restoreEditorText, type Choice, type Conflict } from './conflict-model';
-import { sideBySide, type Piece } from './text-diff';
+import { appendTokens, loadSyntax } from './syntax';
+import { colorSides, mergePieces, type Colorer, type Token } from './syntax-model';
+import { sideBySide, type Piece, type Row } from './text-diff';
 
 export type Versions = { current: string | null; incoming: string | null; result: string | null; marker_size: number };
 type Options = {
@@ -35,15 +37,27 @@ function button(text: string, action: () => void, className = '') {
   return node;
 }
 
-function codeLine(number: number | null, text: string | null, kind: string, pieces?: Piece[]) {
+function codeLine(number: number | null, text: string | null, kind: string, tokens?: Token[], pieces?: Piece[]) {
   const row = element('div', 'code-line ' + kind);
   row.append(element('span', 'code-number', number === null ? '' : String(number)));
   const content = element('span', 'code-text');
   if (text === null) content.classList.add('code-empty');
-  else if (pieces) for (const piece of pieces) content.append(piece.changed ? element('mark', '', piece.text) : document.createTextNode(piece.text));
+  else if (pieces) {
+    for (const piece of mergePieces(tokens ?? [{ text, kind: '' }], pieces)) {
+      const part = piece.changed ? element('mark') : content;
+      appendTokens(part, piece.tokens);
+      if (part !== content) content.append(part);
+    }
+  } else if (text && tokens) appendTokens(content, tokens);
   else content.textContent = text || ' ';
   row.append(content);
   return row;
+}
+
+/** One side of an aligned row; `tokens` are those of the lines from `start` on. */
+function sideLine(side: Row['left'], tokens: Token[][] | null | undefined, start: number) {
+  if (!side) return codeLine(null, null, 'filler');
+  return codeLine(side.line, side.text, side.changed ? 'changed' : 'same', tokens?.[side.line - start], side.pieces);
 }
 
 /**
@@ -71,6 +85,9 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
   let rawInitial = '';
   let saving = false;
   const expanded = new Set<number>();
+  /** Syntax colours, once loaded, and both sides of the current `segments` painted with them. */
+  let color: Colorer | null = null;
+  let painted: ReturnType<typeof colorSides> = null;
 
   const bar = element('div', 'resolver-bar');
   const title = element('div', 'resolver-file');
@@ -112,9 +129,14 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
       choices = segments.filter(segment => segment.kind === 'conflict').map(() => null);
       editing = -1;
       expanded.clear();
+      paint();
     }
     raw = value;
     render();
+  }
+
+  function paint() {
+    painted = color && colorSides(segments, color);
   }
 
   function jump(direction: 1 | -1) {
@@ -158,14 +180,14 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
     let cursor = 0;
     for (const [from, to] of shown) {
       if (from > cursor) block.append(button(t('resolver.showUnchanged', { count: from - cursor }), () => { expanded.add(index); render(); }, 'shared-more'));
-      for (let line = from; line < to; line++) block.append(codeLine(start + line, lines[line], 'same'));
+      for (let line = from; line < to; line++) block.append(codeLine(start + line, lines[line], 'same', painted?.current[index][line]));
       cursor = to;
     }
     if (cursor < lines.length) block.append(button(t('resolver.showUnchanged', { count: lines.length - cursor }), () => { expanded.add(index); render(); }, 'shared-more'));
     return block;
   }
 
-  function conflictCard(conflict: Conflict, index: number) {
+  function conflictCard(conflict: Conflict, index: number, segment: number) {
     const choice = choices[index];
     const card = element('section', 'conflict-card');
     card.dataset.open = String(!choice);
@@ -194,7 +216,12 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
       const result = element('div', 'conflict-result-code');
       const lines = chosenLines(conflict, choice);
       if (!lines.length) result.append(element('p', 'conflict-empty', t('resolver.emptyResult')));
-      lines.forEach((line, offset) => result.append(codeLine(conflict.currentStart + offset, line, 'chosen')));
+      const ours = painted?.current[segment] ?? [];
+      const theirs = painted?.incoming[segment] ?? [];
+      const tokens = typeof choice === 'object' ? color?.(lines.join('\n'))
+        : choice === 'current' ? ours : choice === 'incoming' ? theirs
+        : choice === 'current-incoming' ? [...ours, ...theirs] : [...theirs, ...ours];
+      lines.forEach((line, offset) => result.append(codeLine(conflict.currentStart + offset, line, 'chosen', tokens?.[offset])));
       card.append(result);
       return card;
     }
@@ -217,8 +244,8 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
       card.append(element('p', 'conflict-empty', t('resolver.tooLarge')));
     }
     for (const row of rows) {
-      left.append(row.left ? codeLine(row.left.line, row.left.text, row.left.changed ? 'changed' : 'same', row.left.pieces) : codeLine(null, null, 'filler'));
-      right.append(row.right ? codeLine(row.right.line, row.right.text, row.right.changed ? 'changed' : 'same', row.right.pieces) : codeLine(null, null, 'filler'));
+      left.append(sideLine(row.left, painted?.current[segment], conflict.currentStart));
+      right.append(sideLine(row.right, painted?.incoming[segment], conflict.incomingStart));
     }
     if (!conflict.current.length) left.append(element('p', 'conflict-empty', t('resolver.emptySide')));
     if (!conflict.incoming.length) right.append(element('p', 'conflict-empty', t('resolver.emptySide')));
@@ -228,7 +255,8 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
     card.append(sides);
     if (conflict.base) {
       const base = element('details', 'conflict-base');
-      base.append(element('summary', '', t('resolver.base')), ...conflict.base.map((line, offset) => codeLine(offset + 1, line, 'same')));
+      const baseTokens = color?.(conflict.base.join('\n'));
+      base.append(element('summary', '', t('resolver.base')), ...conflict.base.map((line, offset) => codeLine(offset + 1, line, 'same', baseTokens?.[offset])));
       card.append(base);
     }
     const actions = element('div', 'conflict-actions');
@@ -261,6 +289,8 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
     const result = text.split('\n');
     const current = (versions.current ?? '').split('\n');
     const rows = sideBySide(current, result);
+    const currentTokens = color?.(current.join('\n'));
+    const resultTokens = color?.(result.join('\n'));
     const changed = rows.filter(row => row.left?.changed || row.right?.changed).length;
     const incomplete = rows.some(row => row.uncompared);
     const summary = incomplete ? t('resolver.review.partial')
@@ -292,8 +322,8 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
     rows.forEach((row, index) => {
       if (!keep[index]) { folded++; return; }
       flushFold();
-      codeLeft.append(row.left ? codeLine(row.left.line, row.left.text, row.left.changed ? 'changed' : 'same', row.left.pieces) : codeLine(null, null, 'filler'));
-      codeRight.append(row.right ? codeLine(row.right.line, row.right.text, row.right.changed ? 'changed' : 'same', row.right.pieces) : codeLine(null, null, 'filler'));
+      codeLeft.append(sideLine(row.left, currentTokens, 1));
+      codeRight.append(sideLine(row.right, resultTokens, 1));
     });
     flushFold();
     left.append(headLeft, codeLeft);
@@ -316,7 +346,7 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
           line += segment.lines.length;
         } else {
           const choice = choices[conflictIndex];
-          nodes.push(conflictCard(segment, conflictIndex));
+          nodes.push(conflictCard(segment, conflictIndex, index));
           line += choice ? chosenLines(segment, choice).length : segment.current.length;
           conflictIndex++;
         }
@@ -347,7 +377,10 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
     const card = element('section', 'conflict-card');
     card.append(element('div', 'conflict-card-head', t('resolver.deleted', { deleted: deletedSide, kept: keptSide })));
     const code = element('div', 'conflict-result-code');
-    kept.split('\n').slice(0, 200).forEach((line, offset) => code.append(codeLine(offset + 1, line, 'same')));
+    const show = (tokens?: Token[][] | null) => code.replaceChildren(...kept.split('\n').slice(0, 200)
+      .map((line, offset) => codeLine(offset + 1, line, 'same', tokens?.[offset])));
+    show();
+    void loadSyntax(options.file).then(loaded => { if (loaded) show(loaded(kept)); });
     const actions = element('div', 'conflict-actions');
     actions.append(button(t('resolver.keepFile', { side: keptSide.toLowerCase() }), () => void options.resolve(kept), 'primary'),
       button(t('resolver.deleteFile'), () => void options.resolve(null)));
@@ -356,6 +389,13 @@ export function renderConflictFile(host: HTMLElement, options: Options) {
   }
 
   render();
+  void loadSyntax(options.file).then(loaded => {
+    if (!loaded || !view.isConnected) return;
+    color = loaded;
+    paint();
+    // Redrawing would lose what is being typed: the colours then show with the next change.
+    if (editing < 0 && !raw) render();
+  });
   queueMicrotask(() => list.querySelector<HTMLElement>('.conflict-card[data-open=true]')?.scrollIntoView({ block: 'start' }));
   return {
     /** The user made choices or edits that a reload would discard. */

@@ -446,7 +446,7 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
       try {
         const patch = await invoke<string>('read_patch', { path: repo, sha: selection.sha, file, parent: selection.parent });
         if (current === generation && request === detailGeneration && selected?.file === file) {
-          renderPatch(diff, patch);
+          renderPatch(diff, patch, file);
         }
       } catch (error) {
         if (current === generation && request === detailGeneration && selected?.file === file) diff.textContent = errorText(error);

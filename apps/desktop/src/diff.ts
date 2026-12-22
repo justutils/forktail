@@ -1,16 +1,51 @@
 import { t } from './i18n';
+import { appendTokens, loadSyntax } from './syntax';
+import { colorHunk, isPlain, parsePatch, type PatchLine } from './syntax-model';
 
-export function renderPatch(target: HTMLElement, patch: string) {
+const rowClass: Record<PatchLine['kind'], string> = {
+  meta: 'diff-meta', hunk: 'diff-hunk', added: 'added', removed: 'removed', context: '', note: '',
+};
+
+/** Shows a patch at once and colours its code right after. `file` names the code when the patch does not. */
+export function renderPatch(target: HTMLElement, patch: string, file: string) {
   target.classList.add('diff');
-  target.replaceChildren(...patch.split('\n').map(line => {
+  const lines = parsePatch(patch, file);
+  const rows = lines.map(line => {
     const row = document.createElement('span');
-    row.textContent = line + '\n';
-    if (/^(diff --git|index |--- |\+\+\+ )/.test(line)) row.className = 'diff-meta';
-    else if (line.startsWith('@@')) row.className = 'diff-hunk';
-    else if (line.startsWith('+')) row.className = 'added';
-    else if (line.startsWith('-')) row.className = 'removed';
+    row.textContent = line.text + '\n';
+    row.className = rowClass[line.kind];
     return row;
-  }));
+  });
+  target.replaceChildren(...rows);
+  if (!isPlain(patch)) void colorPatch(target, lines, rows);
+}
+
+/** Works hunk by hunk and lets the window breathe in between; stops when the panel shows something else. */
+async function colorPatch(target: HTMLElement, lines: PatchLine[], rows: HTMLElement[]) {
+  const hunks = new Map<number, number[]>();
+  lines.forEach((line, index) => {
+    if (line.hunk === undefined) return;
+    const hunk = hunks.get(line.hunk);
+    if (hunk) hunk.push(index); else hunks.set(line.hunk, [index]);
+  });
+  let started = performance.now();
+  for (const indexes of hunks.values()) {
+    const color = await loadSyntax(lines[indexes[0]].file!);
+    if (performance.now() - started > 12) {
+      await new Promise(resolve => window.setTimeout(resolve));
+      started = performance.now();
+    }
+    if (rows[indexes[0]].parentNode !== target) return;
+    const colored = color && colorHunk(indexes.map(index => lines[index]), color);
+    if (!colored) continue;
+    indexes.forEach((index, position) => {
+      const row = rows[index];
+      row.replaceChildren(lines[index].text.slice(0, 1));
+      appendTokens(row, colored[position]);
+      row.append('\n');
+      row.classList.add('syntax');
+    });
+  }
 }
 
 /**

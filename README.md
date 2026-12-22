@@ -16,6 +16,7 @@
 ## What it does
 
 - **Graph and history.** Browse commits, files and diffs. Compare any branch with the current one.
+- **Readable code.** Syntax colours in diffs and conflicts, whole files in read-only view, and your own editor one click away.
 - **Guided merges.** A conflict editor for text files. Continue or abort merge, cherry-pick and revert from the app.
 - **Rewrite with a safety net.** Rebase, squash and tag from the commit view. History recovery brings back the branch as it was before.
 - **Worktrees and stash.** Create linked worktrees, each with its own terminal. Stash tracked and untracked files.

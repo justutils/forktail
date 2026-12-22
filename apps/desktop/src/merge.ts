@@ -3,6 +3,7 @@ import { setTabBadge } from './tab-badges';
 import { invoke } from '@tauri-apps/api/core';
 import { logGit } from './output';
 import { icon } from './icons';
+import { renderPatch } from './diff';
 import { renderConflictFile, type Versions } from './conflict-editor';
 import { delegateConflicts } from './conflict-agent';
 import { assistantButton } from './assistant-picker';
@@ -313,7 +314,7 @@ export function showMerge(host: HTMLElement, path: string | undefined, refreshHi
               ? invoke<string>('read_patch', { path: repo, sha: commit.sha, file })
               : invoke<string>('compare_patch', { path: repo, source, file });
             const isSelected = () => !signal.aborted && request === revision && ticket === selection && selected === diffRequest;
-            void result.then(text => { if (isSelected()) diff.textContent = text; })
+            void result.then(text => { if (isSelected()) renderPatch(diff, text, file); })
               .catch(reason => { if (isSelected()) diff.textContent = errorText(reason); });
           }));
         }

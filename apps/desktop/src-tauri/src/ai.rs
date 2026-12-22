@@ -24,7 +24,7 @@ const KNOWN: [(&str, &str, &str, bool); 4] = [
     ("ollama", "Ollama (locale)", "ollama", false),
 ];
 
-fn find(program: &str, search: &str) -> Option<PathBuf> {
+pub(crate) fn find(program: &str, search: &str) -> Option<PathBuf> {
     let names: Vec<String> = if cfg!(windows) {
         vec![format!("{program}.exe"), format!("{program}.cmd"), program.to_owned()]
     } else {

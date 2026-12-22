@@ -9,6 +9,7 @@ import { showCreatePull } from './create-pull';
 import { providerRead } from './provider-read';
 import { pullTerms, type PullProvider } from './pull-model';
 import { refChips, renderPatch } from './diff';
+import { fileActions } from './file-viewer';
 import { makeResizable } from './resize';
 import { openHistoryEditor } from './history-editor';
 import { askChoice, askForm, askText, showContextMenu, type MenuItem } from './context-menu';
@@ -389,6 +390,8 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     filesTitle.textContent = t('graph.detail.files');
     const files = document.createElement('div');
     files.className = 'files';
+    const tools = document.createElement('div');
+    tools.className = 'actions file-tools';
     const diff = document.createElement('pre');
     const message = document.createElement('p');
     message.setAttribute('role', 'alert');
@@ -437,16 +440,17 @@ export function showHistory(container: HTMLElement, path: string | undefined, se
     detail.replaceChildren(header, actions, basePicker,
       tagPanel(repo, selection.sha, () => { onCommitOperation(false); void selectCommit(selection); }),
       squashPanel(repo, selection.sha, () => { onCommitOperation(false); close.click(); }),
-      filesTitle, files, diff, message);
+      filesTitle, files, tools, diff, message);
 
     async function selectFile(file: string) {
       choose({ ...selection, file });
       for (const item of files.querySelectorAll<HTMLButtonElement>('button')) item.setAttribute('aria-pressed', String(item.dataset.file === file));
+      tools.replaceChildren(...fileActions({ repo, file, sha: selection.sha }, text => { message.textContent = text; }));
       diff.textContent = t('graph.detail.loadingDiff');
       try {
         const patch = await invoke<string>('read_patch', { path: repo, sha: selection.sha, file, parent: selection.parent });
         if (current === generation && request === detailGeneration && selected?.file === file) {
-          renderPatch(diff, patch);
+          renderPatch(diff, patch, file);
         }
       } catch (error) {
         if (current === generation && request === detailGeneration && selected?.file === file) diff.textContent = errorText(error);

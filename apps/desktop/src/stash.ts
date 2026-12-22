@@ -1,6 +1,7 @@
 import { refreshButton } from './refresh-button';
 import { invoke } from '@tauri-apps/api/core';
 import { logGit } from './output';
+import { renderPatch } from './diff';
 import { errorText, t } from './i18n';
 
 type Entry = { sha: string; reference: string; message: string };
@@ -86,7 +87,9 @@ export function stashPanel(path: string, refresh: () => void, refreshChanges: ()
     if (!sha) return;
     try {
       const diff = await invoke<string>('preview_stash', { path, sha });
-      if (!signal.aborted && current === revision) patch.textContent = diff || t('stash.emptyDiff');
+      if (signal.aborted || current !== revision) return;
+      if (diff) renderPatch(patch, diff, '');
+      else patch.textContent = t('stash.emptyDiff');
     } catch (error) {
       if (!signal.aborted && current === revision) patch.textContent = errorText(error);
     }

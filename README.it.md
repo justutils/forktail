@@ -16,6 +16,7 @@
 ## Cosa fa
 
 - **Grafo e cronologia.** Sfoglia commit, file e diff. Confronta qualsiasi branch con quello corrente.
+- **Codice leggibile.** Sintassi colorata nei diff e nei conflitti, file interi in sola lettura e il tuo editor a un clic.
 - **Merge guidati.** Un editor dei conflitti per i file di testo. Continua o annulla merge, cherry-pick e revert dall'app.
 - **Riscrivere la storia senza paura.** Rebase, squash e tag dal dettaglio del commit. Il recupero della cronologia ricrea il branch com'era prima.
 - **Worktree e stash.** Crea worktree collegati, ognuno con il proprio terminale. Metti da parte file tracciati e non tracciati.

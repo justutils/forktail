@@ -209,7 +209,7 @@ export function pullDetail(context: PullContext, onMerged: (message: string) => 
         return;
       }
       const lines = content.split('\n');
-      renderPatch(patch, lines.slice(0, 8000).join('\n'));
+      renderPatch(patch, lines.slice(0, 8000).join('\n'), row.name);
       if (lines.length > 8000) patch.append(node('span', '\n' + t('pull.diff.partial', { short: terms.short })));
       patch.scrollIntoView({ block: 'nearest' });
     } catch (error) {

@@ -26,6 +26,8 @@ export type Settings = {
   fetchOnOpen: boolean;
   /** View shown when switching to another repository. */
   openView: 'history' | 'work';
+  /** Command of the external editor; empty uses the system text editor. */
+  editor: string;
   git: GitSettings;
   /** Window width in pixels under which the minimal view starts by itself; 0 disables it. */
   minimalBelow: number;
@@ -50,6 +52,7 @@ export const defaults: Settings = {
   autoFetch: 0,
   fetchOnOpen: true,
   openView: 'history',
+  editor: '',
   git: gitDefaults,
   minimalBelow: 640,
   ai: {

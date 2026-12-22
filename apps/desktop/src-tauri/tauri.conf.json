@@ -33,7 +33,7 @@
     },
     "linux": {
       "deb": {
-        "depends": ["git (>= 2.31)", "curl (>= 7.76)", "xdg-utils"]
+        "depends": ["git (>= 2.31)", "curl (>= 7.76)", "xdg-utils", "libgtk-3-bin"]
       }
     },
     "icon": [

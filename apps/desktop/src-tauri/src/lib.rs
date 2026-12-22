@@ -4,6 +4,8 @@ mod accounts;
 mod agent_status;
 pub mod ai;
 mod collaboration;
+mod editor;
+pub mod files;
 mod platform;
 pub mod history;
 pub mod identity;
@@ -313,6 +315,21 @@ async fn read_commit_files(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn read_file(path: PathBuf, file: String, sha: Option<String>) -> Result<files::FileContent, String> {
+    tauri::async_runtime::spawn_blocking(move || files::read(&path, &file, sha.as_deref()))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// Opens a worktree file in the editor of the settings, or the system one when `command` is empty.
+#[tauri::command]
+async fn open_in_editor(path: PathBuf, file: String, command: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || editor::open(&files::locate(&path, &file)?, &command))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -1341,6 +1358,8 @@ pub fn run() {
             create_tag,
             read_commit_parents,
             read_commit_files,
+            read_file,
+            open_in_editor,
             list_stashes,
             preview_stash,
             save_stash,

@@ -26,6 +26,8 @@ Da **Importa da un provider…**, **Aggiungi come remoti** registra i repository
 
 Seleziona un progetto per aprire il grafo, il terminale o confrontare un branch con quello corrente. Il client ricorda il commit e il file selezionati per progetto. Un merge in sospeso è indicato nella lista progetti e nella vista del repository. L'editor risolve i conflitti nei file di testo. Per binari e collegamenti simbolici, usa il terminale.
 
+Accanto al diff di un file, **Vedi file** lo mostra intero in sola lettura, com’era nel commit o com’è nel worktree. **Apri nell’editor** apre il file del worktree con il comando scelto in **Impostazioni → Comportamento → Editor esterno**, per esempio `code`. Se il campo è vuoto, usa l’editor di testo del sistema.
+
 Il pannello **Output** nella barra in fondo alla finestra mostra le operazioni Git recenti per il repository attivo, con esito e messaggi del comando. Il riepilogo dell’ultima operazione resta visibile anche a pannello chiuso. Il log è disponibile per la durata della sessione dell’app.
 
 Il selettore **Worktree** apre il worktree principale o uno collegato. **Nuovo worktree…** crea un branch dal commit corrente in una nuova cartella. Il progetto ricorda l’ultimo worktree selezionato e ciascun worktree ha il proprio terminale.

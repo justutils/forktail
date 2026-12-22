@@ -29,22 +29,27 @@ async function colorPatch(target: HTMLElement, lines: PatchLine[], rows: HTMLEle
     if (hunk) hunk.push(index); else hunks.set(line.hunk, [index]);
   });
   let started = performance.now();
+  const breathe = async () => {
+    if (performance.now() - started <= 12) return;
+    await new Promise(resolve => window.setTimeout(resolve));
+    started = performance.now();
+  };
   for (const indexes of hunks.values()) {
     const color = await loadSyntax(lines[indexes[0]].file!);
-    if (performance.now() - started > 12) {
-      await new Promise(resolve => window.setTimeout(resolve));
-      started = performance.now();
-    }
+    await breathe();
     if (rows[indexes[0]].parentNode !== target) return;
     const colored = color && colorHunk(indexes.map(index => lines[index]), color);
     if (!colored) continue;
-    indexes.forEach((index, position) => {
+    for (const [position, index] of indexes.entries()) {
+      // A new file is one hunk of any length, so its rows take turns too.
+      if (position % 200 === 0) await breathe();
       const row = rows[index];
+      if (row.parentNode !== target) return;
       row.replaceChildren(lines[index].text.slice(0, 1));
       appendTokens(row, colored[position]);
       row.append('\n');
       row.classList.add('syntax');
-    });
+    }
   }
 }
 

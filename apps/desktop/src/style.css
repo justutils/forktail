@@ -499,13 +499,27 @@ pre:empty { display: none; }
 .hljs-emphasis { font-style: italic; }
 .hljs-strong { font-weight: 700; }
 
+/* Read-only file */
+.file-viewer { width: min(1100px, 94vw); height: 88vh; padding: 0; }
+.file-viewer[open] { display: flex; flex-direction: column; }
+.file-viewer .settings-header { gap: .6rem; }
+.file-viewer .settings-header > div { flex: 1; min-width: 0; }
+.file-viewer h2 { overflow-wrap: anywhere; }
+.file-viewer small { color: var(--text-muted); }
+.file-viewer > p { padding: .8rem 1.2rem; }
+.file-viewer-body { display: flex; flex: 1; min-height: 0; overflow: auto; background: var(--bg); font: var(--code-size)/1.55 var(--mono); }
+.file-viewer-body:focus-visible { outline-offset: -2px; }
+.file-viewer-body:empty { display: none; }
+.file-viewer-body pre { height: max-content; margin: 0; padding: .55rem .75rem; font: inherit; white-space: pre; tab-size: 4; }
+.file-viewer-numbers { position: sticky; left: 0; flex: none; text-align: right; color: var(--text-faint); background: var(--surface); border-right: 1px solid var(--border); -webkit-user-select: none; user-select: none; }
+
 /* ───────────── Changes ───────────── */
 .changes-panel .sync-actions { margin-bottom: .2rem; }
 .changes-body { display: flex; gap: 1rem; align-items: flex-start; }
 .file-list { flex: 1 1 320px; min-width: 0; }
 .changes-diff { flex: 1.4 1 0; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-2); animation: none; }
 .changes-diff pre { max-height: 60vh; }
-.hunk-actions:empty { display: none; }
+.hunk-actions:empty, .file-tools:empty { display: none; }
 .file-row {
   display: flex; align-items: center; gap: .5rem; height: 30px; padding: 0 .25rem 0 .5rem; border-radius: var(--radius-sm);
 }

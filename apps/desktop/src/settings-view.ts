@@ -194,6 +194,7 @@ export function openSettings(initial: Section = 'appearance') {
         row(t('settings.openView.label'), '', segmented<'history' | 'work'>([
           { value: 'history', label: t('app.views.history') }, { value: 'work', label: t('app.views.work') },
         ], current.openView, value => set(draft => { draft.openView = value; }))),
+        row(t('settings.editor.label'), t('settings.editor.hint'), editorField(current.editor)),
         row(t('settings.minimal.label'), t('settings.minimal.hint'), select(
           [['0', t('settings.minimal.off')], ...[560, 640, 760, 900].map((width): [string, string] => [String(width), t('settings.minimal.below', { width })])],
           String(current.minimalBelow), value => set(draft => { draft.minimalBelow = Number(value); }), t('settings.minimal.label'))),
@@ -222,6 +223,16 @@ export function openSettings(initial: Section = 'appearance') {
       rows.push(...aiSection(current));
     }
     content.replaceChildren(title, ...rows);
+  }
+
+  function editorField(value: string) {
+    const input = element('input');
+    input.value = value;
+    input.placeholder = t('settings.editor.placeholder');
+    input.spellcheck = false;
+    input.setAttribute('aria-label', t('settings.editor.label'));
+    input.onchange = () => updateSettings(draft => { draft.editor = input.value.trim(); });
+    return input;
   }
 
   function accentPicker(value: Accent, change: (value: Accent) => void) {

@@ -4,6 +4,7 @@ import { logGit } from './output';
 import { stashPanel } from './stash';
 import { icon, type Icon } from './icons';
 import { renderPatch } from './diff';
+import { fileActions } from './file-viewer';
 import { makeResizable } from './resize';
 import { suggestCommitMessage } from './commit-ai';
 import { assistantButton } from './assistant-picker';
@@ -165,7 +166,13 @@ export function showChanges(host: HTMLElement, path: string | undefined, refresh
     const hunks = node('div');
     hunks.className = 'actions hunk-actions';
     diff.hidden = false;
-    diff.replaceChildren(header, hunks, pre);
+    const tools = node('div');
+    tools.className = 'actions file-tools';
+    tools.append(...fileActions({ repo, file }, text => {
+      // The panel clears its own message at every refresh, the app's one stays.
+      document.dispatchEvent(new CustomEvent('app-error', { detail: text }));
+    }));
+    diff.replaceChildren(header, tools, hunks, pre);
     for (let hunk = 0; hunk < count; hunk++) {
       hunks.append(actionButton(t('changes.hunk.add', { number: hunk + 1 }), () => void run(async () => {
         await logGit(repo, t('changes.log.stageHunk', { file, number: hunk + 1 }), 'stage_hunk', { path: repo, file, expected: snapshot, hunk });

@@ -51,11 +51,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           deps=$(dpkg-deb -f src-tauri/target/release/bundle/deb/*.deb Depends)
-          for package in git curl xdg-utils; do
+          for package in git curl xdg-utils libgtk-3-bin; do
             printf '%s\n' "$deps" | tr ',' '\n' | awk '{print $1}' | grep -Fx "$package"
           done
           requires=$(rpm -qp --requires src-tauri/target/release/bundle/rpm/*.rpm)
-          for package in git curl xdg-utils; do
+          for package in git curl xdg-utils /usr/bin/gtk-launch; do
             printf '%s\n' "$requires" | grep -Fx "$package"
           done
       - name: Archive macOS app

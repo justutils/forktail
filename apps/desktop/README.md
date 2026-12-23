@@ -20,6 +20,13 @@ mkdir -p src-tauri/target/standalone
 cp src-tauri/target/debug/forktail src-tauri/target/standalone/
 ```
 
+Cargo non elimina mai le vecchie versioni compilate da `src-tauri/target`. Su Linux, ogni `npm run tauri` cancella prima
+quelle che la build dello stesso profilo non usa più da almeno 3 giorni. Per vedere cosa verrebbe eliminato:
+
+```sh
+npm run prune-target -- --dry-run
+```
+
 Usa **Apri repository…** per aprire direttamente un repository locale oppure cercare i progetti dentro una cartella di lavoro. Nella lista, i repository già registrati rimangono spuntati. La scansione si ferma alla radice di ogni repository trovato. Il menu su ogni riga permette di spostare il progetto in un gruppo.
 
 Da **Importa da un provider…**, **Aggiungi come remoti** registra i repository selezionati senza clonarli. Nella lista hanno una piccola nuvola sul logo del provider. Aprendoli vedi solo pull request, pipeline e release, letti tramite le API del provider. Dopo il merge puoi eliminare il branch sorgente anche senza clone. La creazione di pull request, la cronologia e le modifiche locali richiedono un clone. **Clona per lavorarci in locale** lo crea e mantiene gruppo e posizione nella lista. Senza account collegato la riga appare attenuata. I repository remoti non compaiono nella vista minimal.

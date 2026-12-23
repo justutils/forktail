@@ -8,6 +8,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "prune-target": "node scripts/prune-target.mjs",
+    "pretauri": "npm run --silent prune-target",
     "tauri": "tauri",
     "test": "node --test"
   },

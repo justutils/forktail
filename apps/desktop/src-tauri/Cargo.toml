@@ -32,6 +32,14 @@ keyring = "4.2.0"
 dunce = "1.0.5"
 
 
+# Keep target/ small: backtraces still show file and line, but a debugger
+# cannot inspect variables. Set debug = true here when you need that.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
 codegen-units = 1
